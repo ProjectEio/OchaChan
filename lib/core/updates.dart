@@ -1,168 +1,142 @@
-import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
 
-import 'package:crypto/crypto.dart' show sha256;
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'models.dart';
+import 'plugin_index.dart';
+import 'release_client.dart';
 import 'trust.dart';
 
 class Updates {
-  Updates(this.base);
+  Updates(this.base, {this.client = const ReleaseClient()});
+
   final String base;
+  final ReleaseClient client;
   static const repository = 'ProjectEio/OchanChan-Plugin';
   static const _installer = MethodChannel('dev.ocha/update');
+  static final index = Uri.https(
+    'github.com',
+    '/$repository/releases/latest/download/manifest.json',
+  );
+  static final _origin = Uri.https(
+    'raw.githubusercontent.com',
+    '/$repository/main/channel.json',
+  );
+  static final _mirror = Uri.https(
+    'cdn.jsdelivr.net',
+    '/gh/$repository@main/channel.json',
+  );
+
   Channel? channel;
   String? error;
+  List<StorePlugin> _plugins = const [];
+  List<StorePlugin> get plugins =>
+      channel?.current == true ? _plugins : const [];
+  Future<void>? _loading;
   Future<void>? _checking;
-  bool get available =>
-      channel != null && channel!.current && channel!.build > appBuild;
+  bool get available {
+    final latest = channel;
+    return latest != null && latest.current && latest.build > appBuild;
+  }
+
   File get _file => File('$base/channel.json');
 
-  // Both endpoints deliver the same root-signed bytes. No network response
-  // can choose the repository, package ID or file path.
   Future<void> refresh() =>
       _checking ??= _refresh().whenComplete(() => _checking = null);
 
-  Future<void> _refresh() async {
-    Channel? previous = channel;
-    if (previous == null && _file.existsSync()) {
-      try {
-        previous = await Channel.decode(await _file.readAsBytes());
-      } catch (_) {
-        // Ignore corrupt cache. Never use an unverified revocation list.
-      }
-    }
-    error = null;
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 4);
+  Future<Channel?> _readCache() async {
     try {
-      Future<(Channel, Uint8List)> check(String url) async {
-        final response = await _get(client, url);
-        final bytes = BytesBuilder(copy: false);
-        await for (final part in response) {
-          requireTrust(bytes.length + part.length <= 2 << 20, '更新清单过大');
-          bytes.add(part);
-        }
-        final raw = bytes.takeBytes();
-        final next = await Channel.decode(raw);
-        next.validate(previous);
-        requireTrust(next.build >= appBuild, '更新源版本过旧');
-        return (next, raw);
-      }
+      if (!await _file.exists() ||
+          await _file.length() > ReleaseClient.maxChannelSize)
+        return null;
+      return await Channel.decode(await _file.readAsBytes());
+    } on FileSystemException {
+      return null;
+    } on FormatException {
+      return null;
+    }
+  }
 
-      final sources = [
-        'https://raw.githubusercontent.com/$repository/main/channel.json',
-        'https://cdn.jsdelivr.net/gh/$repository@main/channel.json',
-      ];
-      // Prefer the origin over a potentially older cached mirror.
-      Future<(Channel, Uint8List)> resolve() async {
-        try {
-          return await check(sources.first).timeout(const Duration(seconds: 4));
-        } on FormatException {
-          rethrow;
-        } on Exception {
-          return check(sources.last).timeout(const Duration(seconds: 3));
-        }
-      }
+  Future<Uint8List> _fetch() async {
+    // Retry a transport failure once. Invalid signatures and stale data
+    // are never retried against a potentially older mirror.
+    try {
+      return await client.readChannel(_origin, const Duration(seconds: 4));
+    } on IOException {
+      return client.readChannel(_mirror, const Duration(seconds: 3));
+    }
+  }
 
-      final (next, raw) = await resolve();
+  bool _usableOffline(Channel? previous) {
+    if (previous == null || !previous.current || previous.build < appBuild)
+      return false;
+    final stat = _file.statSync();
+    if (stat.type != FileSystemEntityType.file) return false;
+    final age = DateTime.now().difference(stat.modified);
+    return !age.isNegative && age < const Duration(days: 7);
+  }
+
+  Future<void> _refresh() async {
+    final previous = channel ?? await _readCache();
+    final Uint8List raw;
+    error = null;
+    try {
+      raw = await _fetch();
+      final next = await Channel.decode(raw);
+      next.validate(previous);
+      requireTrust(next.build >= appBuild, '更新清单早于当前版本');
+      if (channel?.fingerprint != next.fingerprint) _plugins = const [];
       channel = next;
+    } on Exception catch (e) {
+      channel = _usableOffline(previous) ? previous : null;
+      if (channel == null) _plugins = const [];
+      final reason = e is FormatException ? '更新清单无效' : '无法连接更新服务';
+      error = channel == null
+          ? '$reason，插件已暂停加载。请联网重试。'
+          : '$reason，正在使用已验证的本地清单。';
+      return;
+    }
+
+    try {
       final tmp = File('${_file.path}.next');
       await tmp.writeAsBytes(raw, flush: true);
       await tmp.rename(_file.path);
-    } catch (_) {
-      if (channel != null && channel != previous) {
-        error = '已检查，但未能保存更新清单';
-      } else {
-        final fresh =
-            previous != null &&
-            previous.current &&
-            previous.build >= appBuild &&
-            _file.existsSync() &&
-            DateTime.now().difference(_file.lastModifiedSync()).abs() <
-                const Duration(days: 7);
-        channel = fresh ? previous : null;
-        error = fresh ? '本次检查失败，使用最近 7 天内验证的吊销列表' : '无法验证吊销列表，已暂停加载插件。请联网重试';
-      }
-    } finally {
-      client.close(force: true);
+    } on FileSystemException {
+      error = '已检查更新，无法保存清单。请检查剩余空间。';
     }
   }
 
-  Future<HttpClientResponse> _get(HttpClient client, String url) async {
-    var uri = Uri.parse(url);
-    for (var i = 0; i <= 5; i++) {
-      requireTrust(uri.scheme == 'https' && uri.userInfo.isEmpty, '不安全的更新地址');
-      final request = await client.getUrl(uri);
-      request.followRedirects = false;
-      final response = await request.close();
-      if (response.statusCode == 200) return response;
-      final location = response.headers.value(HttpHeaders.locationHeader);
-      if (!response.isRedirect || location == null)
-        throw HttpException('下载失败 (${response.statusCode})');
-      uri = uri.resolve(location);
-    }
-    throw const HttpException('重定向次数过多');
+  Future<void> refreshStore() =>
+      _loading ??= _loadStore().whenComplete(() => _loading = null);
+
+  Future<void> _loadStore() async {
+    final policy = channel;
+    if (policy == null || !policy.current)
+      throw const FormatException('请联网刷新证书状态');
+    final verified = await client.readIndex(index, policy);
+    requireTrust(
+      policy.current && policy.fingerprint == channel?.fingerprint,
+      '证书状态已变化，请刷新商店',
+    );
+    _plugins = verified;
   }
 
-  Future<File> _download(
-    String url,
-    ReleaseAsset asset,
-    File file,
-    void Function(double) progress,
-  ) async {
-    final client = HttpClient()
-      ..connectionTimeout = const Duration(seconds: 12);
-    final part = File('${file.path}.part');
-    await file.parent.create(recursive: true);
-    try {
-      final response = await _get(
-        client,
-        url,
-      ).timeout(const Duration(seconds: 25));
-      var size = 0;
-      final output = part.openWrite();
-      try {
-        await for (final data in response.timeout(
-          const Duration(seconds: 25),
-        )) {
-          size += data.length;
-          requireTrust(size <= asset.size, '下载超过清单大小');
-          output.add(data);
-          progress(size / asset.size);
-        }
-      } finally {
-        await output.close();
-      }
-      final hash = await sha256.bind(part.openRead()).first;
-      requireTrust(
-        size == asset.size && hash.toString() == asset.hash,
-        '文件校验失败，已取消安装',
-      );
-      return await part.rename(file.path);
-    } finally {
-      client.close(force: true);
-      if (await part.exists()) await part.delete();
-    }
+  void requireListed(StorePlugin plugin) {
+    requireTrust(plugins.contains(plugin), '商店已更新，请刷新');
   }
 
   Future<File> downloadPlugin(
-    Listing plugin,
+    StorePlugin plugin,
     void Function(double) progress,
   ) async {
-    final current = channel;
-    if (current == null ||
-        !current.current ||
-        !current.available.contains(plugin)) {
-      throw const FormatException('商店清单已变更，请刷新');
-    }
+    requireListed(plugin);
     final dir = await getTemporaryDirectory();
-    return _download(
-      'https://github.com/$repository/releases/download/${current.tag}/${plugin.id}.ocha',
+    final extension = plugin.detached ? 'zip' : 'ocha';
+    return client.download(
+      plugin.url,
       plugin,
-      File('${dir.path}/ocha-plugins/${plugin.id}.ocha'),
+      File('${dir.path}/ocha-plugins/${plugin.id}.$extension'),
       progress,
     );
   }
@@ -173,11 +147,12 @@ class Updates {
     final dir = await getTemporaryDirectory();
     final file = File('${dir.path}/ocha-updates/Ocha.apk');
     final app = current.app;
-    if (!await file.exists() ||
-        await file.length() != app.size ||
-        (await sha256.bind(file.openRead()).first).toString() != app.hash) {
-      await _download(
-        'https://github.com/ProjectEio/OchaChan/releases/download/v${app.version}/Ocha.apk',
+    if (!await ReleaseClient.matches(file, app)) {
+      await client.download(
+        Uri.https(
+          'github.com',
+          '/ProjectEio/OchaChan/releases/download/v${app.version}/Ocha.apk',
+        ),
         app,
         file,
         progress,

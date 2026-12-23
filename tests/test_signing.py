@@ -1,6 +1,9 @@
 import io
 import json
+import sys
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 from zipfile import ZipFile
 
@@ -38,6 +41,48 @@ class SignedPackageTest(unittest.TestCase):
             s.verify('channel', s.seal('channel', {}, self.key), self.anchor)
         with self.assertRaises(ValueError):
             s.pack(self.archive(extra='path=/tmp/demo.so'), self.key, self.cert, self.anchor)
+
+    def test_detached_zip_is_the_same_signed_payload(self):
+        data = self.archive()
+        header = s.sign_zip(data, self.key, self.cert, self.anchor)
+        blob = s.container(header, data)
+        self.assertEqual(blob, s.pack(data, self.key, self.cert, self.anchor))
+        self.assertEqual(s.unpack(blob, self.anchor)['id'], 'demo')
+        with self.assertRaises(ValueError):
+            s.unpack(s.container(header, self.archive(extra='description=altered')), self.anchor)
+        with self.assertRaises(ValueError):
+            s.container(bytes((256 << 10) + 1), data)
+
+    def test_cli_sign_and_verify_both_containers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            source = folder / 'demo.zip'
+            source.write_bytes(self.archive())
+            (folder / 'developer.key').write_bytes(self.key.private_bytes_raw())
+            (folder / 'developer.cert').write_bytes(s.encode(self.cert))
+            (folder / 'root.pub').write_text(self.anchor)
+            channel = {'issued': 0, 'expires': int(s.time.time()) + 60, 'revoked': []}
+            (folder / 'channel.json').write_bytes(s.encode(s.seal('channel', channel, self.root)))
+
+            def run(*args):
+                with patch.object(sys, 'argv', ['signing.py', *map(str, args)]):
+                    s.main()
+
+            sign = ('sign', '--key', folder / 'developer.key', '--cert', folder / 'developer.cert',
+                    '--anchor', folder / 'root.pub')
+            verify = ('verify', '--channel', folder / 'channel.json', '--anchor', folder / 'root.pub')
+            run(*sign, '--detached', source)
+            run(*verify, source)
+            run(*sign, source, folder / 'demo.ocha')
+            run(*verify, folder / 'demo.ocha')
+            source.write_bytes(source.read_bytes() + b'changed')
+            with self.assertRaises(ValueError):
+                run(*verify, source)
+
+    def test_manifest_fields_match_client_requirements(self):
+        for extra in (' name=space', 'name=duplicate', 'path=external.so', 'bad line', 'extra=' + 'x' * 16384):
+            with self.subTest(extra=extra[:32]), self.assertRaises(ValueError):
+                s.describe(self.archive(extra=extra))
 
     def test_expiration_revocation_and_mutation(self):
         data = s.pack(self.archive(), self.key, self.cert, self.anchor)

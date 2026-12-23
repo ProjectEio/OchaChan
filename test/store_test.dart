@@ -15,6 +15,27 @@ OchaContainer item(String id, String name) => OchaContainer(
 );
 
 void main() {
+  test('A missing catalog does not reset plugin permissions', () async {
+    const ink = OchaPlugin('ink', 'Ink', '', '1', PluginKind.engines, path: '');
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final live = OchaStore(prefs, [ink]);
+    addTearDown(live.dispose);
+    live.addContainer(item('g-1', 'First'));
+    live.addContainer(item('g-2', 'Second'));
+    live.include(ink, 'g-1', false);
+
+    final offline = OchaStore(prefs);
+    addTearDown(offline.dispose);
+    expect(offline.available, isEmpty);
+    offline.toggleView();
+
+    final online = OchaStore(prefs, [ink]);
+    addTearDown(online.dispose);
+    expect(online.enabledFor(ink, 'g-1'), isFalse);
+    expect(online.enabledFor(ink, 'g-2'), isTrue);
+  });
+
   test('Shelf ties keep insertion order across sorts and search', () {
     final store = OchaStore();
     addTearDown(store.dispose);

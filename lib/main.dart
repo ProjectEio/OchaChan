@@ -79,7 +79,7 @@ class _OchaAppState extends State<OchaApp> {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Ocha-Chan',
+      title: appName,
       debugShowCheckedModeBanner: false,
       supportedLocales: const [Locale('zh', 'CN')],
       localizationsDelegates: GlobalMaterialLocalizations.delegates,

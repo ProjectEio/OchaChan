@@ -14,7 +14,7 @@ class OchaStore extends ChangeNotifier {
   OchaStore([this._preferences, this.available = const []]) {
     final saved = _preferences?.getString(_key);
     if (saved == null) {
-      _plugins = available.toSet();
+      _plugins = {for (final p in available) p.name};
       return;
     }
     try {
@@ -50,26 +50,27 @@ class OchaStore extends ChangeNotifier {
     _positions = Map<String, dynamic>.from(state['positions'] ?? {});
   }
 
+  // Keep selections by ID. A temporarily unavailable certificate list can hide
+  // the catalog without uninstalling anything or resetting container permissions.
   void _restorePlugins(Map<String, dynamic> state) {
     if (state['plugins'] case final List enabled) {
-      final names = enabled.toSet();
-      _plugins = available
-          .where((plugin) => names.contains(plugin.name))
-          .toSet();
+      _plugins = enabled.whereType<String>().toSet();
     }
     final scopes = state['pluginScopes'];
-    if (scopes is! Map || scopes.isEmpty) return;
+    if (scopes is! Map) return;
     final containers = {for (final item in _containers) item.id};
-    final automatic = state['includeNew'];
-    final include = automatic is List ? automatic.toSet() : const <String>{};
-    for (final plugin in available) {
-      final ids = scopes[plugin.name];
-      if (ids is! List) continue;
-      _pluginScopes[plugin] = ids
+    for (final entry in scopes.entries) {
+      final ids = entry.value;
+      if (entry.key is! String || ids is! List) continue;
+      _pluginScopes[entry.key] = ids
           .whereType<String>()
           .where(containers.contains)
           .toSet();
-      if (include.contains(plugin.name)) _includeNew.add(plugin);
+    }
+    if (state['includeNew'] case final List automatic) {
+      _includeNew.addAll(
+        automatic.whereType<String>().where(_pluginScopes.containsKey),
+      );
     }
   }
 
@@ -88,12 +89,21 @@ class OchaStore extends ChangeNotifier {
 
   Future<void> reloadPlugins({String? installed}) async {
     available = await Engine.plugins();
-    final keep = available.toSet();
-    _plugins.retainAll(keep);
-    _pluginScopes.removeWhere((key, _) => !keep.contains(key));
-    _includeNew.retainAll(keep);
-    if (installed != null)
-      _plugins.addAll(available.where((p) => p.name == installed));
+    if (installed == null) {
+      notifyListeners();
+      return;
+    }
+    _plugins.add(installed);
+    _save();
+  }
+
+  Future<void> removePlugin(OchaPlugin plugin) async {
+    final id = plugin.name;
+    await Engine.remove(id);
+    available = available.where((p) => p.name != id).toList();
+    _plugins.remove(id);
+    _pluginScopes.remove(id);
+    _includeNew.remove(id);
     _save();
   }
 
@@ -101,18 +111,19 @@ class OchaStore extends ChangeNotifier {
   static const all = '全部', favorites = '收藏', folders = '分组', ungrouped = '未分组';
   static const sections = [all, favorites, folders];
   bool _fromFolders = false;
-  final Map<OchaPlugin, Set<String>> _pluginScopes = {};
+  final Map<String, Set<String>> _pluginScopes = {};
   // An exception made in a single container should not change the default for
   // future imports. Explicit plugin-wide selections remain allowlists.
-  final _includeNew = <OchaPlugin>{};
-  bool includesNew(OchaPlugin p) => appliesToAll(p) || _includeNew.contains(p);
+  final _includeNew = <String>{};
+  bool includesNew(OchaPlugin p) =>
+      appliesToAll(p) || _includeNew.contains(p.name);
   final SharedPreferences? _preferences;
   List<OchaContainer> _containers = [];
   final List<String> _groups = [];
   String _scope = all;
   ShelfSort _sort = ShelfSort.recent;
   bool _listMode = false;
-  Set<OchaPlugin> _plugins = {};
+  Set<String> _plugins = {};
   Map<String, dynamic> _positions = {};
   late List<TouchButtonConfig> _touchButtons = _layoutFor(touchPreset);
   OchaAccentPreset accent = OchaAccentPreset.blue;
@@ -129,27 +140,27 @@ class OchaStore extends ChangeNotifier {
   String get scope => _scope;
   ShelfSort get sort => _sort;
   bool get listMode => _listMode;
-  bool enabled(OchaPlugin p) => _plugins.contains(p);
-  bool appliesToAll(OchaPlugin p) => !_pluginScopes.containsKey(p);
+  bool enabled(OchaPlugin p) => _plugins.contains(p.name);
+  bool appliesToAll(OchaPlugin p) => !_pluginScopes.containsKey(p.name);
   bool includes(OchaPlugin p, String id) =>
-      _pluginScopes[p]?.contains(id) ?? true;
+      _pluginScopes[p.name]?.contains(id) ?? true;
   bool enabledFor(OchaPlugin p, String id) => enabled(p) && includes(p, id);
   int scopeCount(OchaPlugin p) =>
-      _pluginScopes[p]?.length ?? _containers.length;
+      _pluginScopes[p.name]?.length ?? _containers.length;
 
   void applyToAll(OchaPlugin plugin, bool all) {
-    _includeNew.remove(plugin);
+    _includeNew.remove(plugin.name);
     if (all) {
-      _pluginScopes.remove(plugin);
+      _pluginScopes.remove(plugin.name);
     } else {
-      _pluginScopes[plugin] = {for (final item in _containers) item.id};
+      _pluginScopes[plugin.name] = {for (final item in _containers) item.id};
     }
     _save();
   }
 
   void include(OchaPlugin plugin, String id, bool selected) {
     if (!containsId(id)) return;
-    _includeNew.remove(plugin);
+    _includeNew.remove(plugin.name);
     _setScopeMember(plugin, id, selected);
     _save();
   }
@@ -157,7 +168,7 @@ class OchaStore extends ChangeNotifier {
   void _setScopeMember(OchaPlugin plugin, String id, bool selected) {
     if (includes(plugin, id) == selected) return;
     final ids = _pluginScopes.putIfAbsent(
-      plugin,
+      plugin.name,
       () => {for (final c in _containers) c.id},
     );
     selected ? ids.add(id) : ids.remove(id);
@@ -187,7 +198,7 @@ class OchaStore extends ChangeNotifier {
       ..profile = ContainerProfile.fromJson(draft.profile.toJson());
     for (final plugin in available) {
       final selected = scope.contains(plugin);
-      if (!selected && appliesToAll(plugin)) _includeNew.add(plugin);
+      if (!selected && appliesToAll(plugin)) _includeNew.add(plugin.name);
       _setScopeMember(plugin, current.id, selected);
     }
     _save();
@@ -203,7 +214,10 @@ class OchaStore extends ChangeNotifier {
     return OchaStore(null, available)
       ..accent = accent
       ..haptics = profile.haptics ?? haptics
-      .._plugins = _plugins.intersection(scope ?? scopeOf(item.id))
+      .._plugins = {
+        for (final p in scope ?? scopeOf(item.id))
+          if (enabled(p)) p.name,
+      }
       ..touchPreset = profile.preset ?? touchPreset
       ..touchOpacity = profile.preset == null ? touchOpacity : profile.opacity
       .._positions = {
@@ -229,7 +243,7 @@ class OchaStore extends ChangeNotifier {
 
   void _save() {
     _includeNew.removeWhere((plugin) {
-      if (scopeCount(plugin) != _containers.length) return false;
+      if (_pluginScopes[plugin]?.length != _containers.length) return false;
       _pluginScopes.remove(plugin);
       return true;
     });
@@ -240,10 +254,10 @@ class OchaStore extends ChangeNotifier {
         'groups': _groups,
         'scope': _scope,
         'fromFolders': _fromFolders,
-        'includeNew': [for (final plugin in _includeNew) plugin.name],
+        'includeNew': _includeNew.toList(),
         'pluginScopes': {
           for (final entry in _pluginScopes.entries)
-            entry.key.name: entry.value.toList(),
+            entry.key: entry.value.toList(),
         },
         'sort': _sort.name,
         'list': _listMode,
@@ -252,7 +266,7 @@ class OchaStore extends ChangeNotifier {
         'preset': touchPreset.name,
         'opacity': touchOpacity,
         'positions': _positions,
-        'plugins': [for (final plugin in _plugins) plugin.name],
+        'plugins': _plugins.toList(),
       }),
     );
     notifyListeners();
@@ -407,7 +421,7 @@ class OchaStore extends ChangeNotifier {
   }
 
   void setPlugin(OchaPlugin plugin, bool value) {
-    value ? _plugins.add(plugin) : _plugins.remove(plugin);
+    value ? _plugins.add(plugin.name) : _plugins.remove(plugin.name);
     _save();
   }
 

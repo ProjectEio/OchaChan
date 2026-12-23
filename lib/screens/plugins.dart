@@ -6,7 +6,8 @@ import '../core/store.dart';
 import '../core/theme.dart';
 import '../widgets/components.dart';
 import '../widgets/cover.dart';
-import 'updates.dart';
+import '../widgets/notice.dart';
+import 'plugin_market.dart';
 
 class PluginsScreen extends StatefulWidget {
   const PluginsScreen({
@@ -33,21 +34,21 @@ class _PluginsScreenState extends State<PluginsScreen> {
   }
 
   Future<void> _install() async {
-    final action = await showDialog<String>(
-      context: context,
-      builder: (c) => const _InstallPluginDialog(),
-    );
-    if (action == null || !mounted) return;
     final store = widget.store;
+    final path = Engine.developerMode
+        ? await showDialog<String>(
+            context: context,
+            builder: (_) => const _InstallPluginDialog(),
+          )
+        : '';
+    if (path == null || !mounted) return;
     try {
-      final id = action.startsWith('path:')
-          ? await Engine.installPath(action.substring(5))
-          : await Engine.install();
+      final id = path.isEmpty
+          ? await Engine.install()
+          : await Engine.installPath(path);
       if (id != null && mounted) await store.reloadPlugins(installed: id);
     } catch (error) {
-      if (mounted)
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('$error')));
+      if (mounted) showNotice(context, operationError(error, '安装插件'));
     }
   }
 
@@ -63,7 +64,7 @@ class _PluginsScreenState extends State<PluginsScreen> {
     final store = widget.store;
     final query = _search.text.trim().toLowerCase();
     final plugins = store.available
-        .where((p) => p.label.contains(query) || p.description.contains(query))
+        .where((p) => matchesPlugin(query, p.name, p.label, p.description))
         .toList();
     return PopScope(
       canPop: !_searching,
@@ -130,9 +131,17 @@ class _PluginsScreenState extends State<PluginsScreen> {
                 ),
                 children: [
                   if (plugins.isEmpty)
-                    const Padding(
-                      padding: EdgeInsets.only(top: 80),
-                      child: Center(child: Text('没有找到插件', style: noteStyle)),
+                    Padding(
+                      padding: const EdgeInsets.only(top: 80),
+                      child: Center(
+                        child: Text(
+                          query.isEmpty
+                              ? '还没有插件，请从商店安装或导入 .ocha 文件'
+                              : '未找到匹配的插件',
+                          textAlign: TextAlign.center,
+                          style: noteStyle,
+                        ),
+                      ),
                     ),
                   for (final active in [true, false])
                     _section(
@@ -231,7 +240,12 @@ class _PluginsScreenState extends State<PluginsScreen> {
                 children: [
                   Text(plugin.label, style: titleStyle.copyWith(fontSize: 16)),
                   const SizedBox(height: 4),
-                  Text(plugin.description, style: noteStyle),
+                  Text(
+                    plugin.description,
+                    style: noteStyle,
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                   const SizedBox(height: 5),
                   Row(
                     children: [
@@ -294,30 +308,25 @@ class _InstallPluginDialogState extends State<_InstallPluginDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: const Text('加载插件'),
+    scrollable: true,
+    title: const Text('本地调试'),
     content: Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          Engine.developerMode
-              ? '开发者模式已开启。手动导入的 ZIP 和动态库可执行未签名代码。'
-              : '请选择签名的 .ocha 插件包。安装前将验证开发者证书、吊销状态和文件完整性。',
-        ),
-        if (Engine.developerMode) ...[
-          const SizedBox(height: 14),
-          TextField(
-            controller: _controller,
-            decoration: const InputDecoration(
-              labelText: '指定 SO 路径（可选）',
-              hintText: '/data/local/tmp/unity.so',
-              border: OutlineInputBorder(),
-              isDense: true,
-            ),
-            keyboardType: TextInputType.url,
-            autocorrect: false,
+        const Text('ZIP 和动态库会跳过验签，请只加载可信文件。'),
+        const SizedBox(height: 14),
+        TextField(
+          controller: _controller,
+          decoration: const InputDecoration(
+            labelText: '指定 SO 路径（可选）',
+            hintText: '/data/local/tmp/unity.so',
+            border: OutlineInputBorder(),
+            isDense: true,
           ),
-        ],
+          keyboardType: TextInputType.url,
+          autocorrect: false,
+        ),
       ],
     ),
     actions: [
@@ -326,17 +335,13 @@ class _InstallPluginDialogState extends State<_InstallPluginDialog> {
         child: const Text('取消'),
       ),
       TextButton(
-        onPressed: () => Navigator.pop(context, 'pick'),
+        onPressed: () => Navigator.pop(context, ''),
         child: const Text('选择文件'),
       ),
-      if (Engine.developerMode)
-        FilledButton(
-          onPressed: () {
-            final path = _controller.text.trim();
-            Navigator.pop(context, path.isEmpty ? 'pick' : 'path:$path');
-          },
-          child: const Text('加载路径'),
-        ),
+      FilledButton(
+        onPressed: () => Navigator.pop(context, _controller.text.trim()),
+        child: const Text('加载路径'),
+      ),
     ],
   );
 }
@@ -363,10 +368,7 @@ class _PluginDetailState extends State<_PluginDetail> {
       await Engine.moveEngine(plugin.name, delta);
       await target.reloadPlugins();
     } catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('$error')));
-      }
+      if (mounted) showNotice(context, operationError(error, '调整插件顺序'));
     } finally {
       if (mounted) setState(() => _moving = false);
     }
@@ -441,15 +443,16 @@ class _PluginDetailState extends State<_PluginDetail> {
                 ),
               ],
             ),
-            const Text('统一识别文件后，按此顺序解析匹配的游戏，找到可运行的入口后停止。', style: noteStyle),
+            const Text('多个引擎匹配时，优先尝试排在前面的引擎。', style: noteStyle),
           ],
           const SizedBox(height: 8),
-          Text(
-            plugin.path,
-            style: noteStyle.copyWith(fontSize: 12),
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-          ),
+          if (Engine.developerMode)
+            Text(
+              plugin.path,
+              style: noteStyle.copyWith(fontSize: 12),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
           const SizedBox(height: 22),
           const Divider(height: 1),
           const SizedBox(height: 20),
@@ -494,13 +497,11 @@ class _PluginDetailState extends State<_PluginDetail> {
           TextButton(
             onPressed: () async {
               try {
-                await Engine.remove(plugin.name);
-                await store.reloadPlugins();
+                await store.removePlugin(plugin);
                 if (context.mounted) Navigator.pop(context);
               } catch (error) {
                 if (context.mounted)
-                  ScaffoldMessenger.of(context)
-                      .showSnackBar(SnackBar(content: Text('$error')));
+                  showNotice(context, operationError(error, '卸载插件'));
               }
             },
             child: const Text(

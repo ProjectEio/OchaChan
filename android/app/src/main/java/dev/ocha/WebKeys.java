@@ -1,6 +1,9 @@
 package dev.ocha;
 
 import static android.view.KeyEvent.*;
+import static java.util.Map.entry;
+
+import java.util.Map;
 
 /** Translate the same physical codes used by Flutter and the native plugins. */
 final class WebKeys {
@@ -29,81 +32,84 @@ final class WebKeys {
         return action == ACTION_DOWN ? held | bit : held & ~bit;
     }
 
+    private static final Map<String, Integer> NAMED = Map.ofEntries(
+        entry("F1", KEYCODE_F1), entry("F2", KEYCODE_F2),
+        entry("F3", KEYCODE_F3), entry("F4", KEYCODE_F4),
+        entry("F5", KEYCODE_F5), entry("F6", KEYCODE_F6),
+        entry("F7", KEYCODE_F7), entry("F8", KEYCODE_F8),
+        entry("F9", KEYCODE_F9), entry("F10", KEYCODE_F10),
+        entry("F11", KEYCODE_F11), entry("F12", KEYCODE_F12),
+        entry("Enter", KEYCODE_ENTER),
+        entry("Escape", KEYCODE_ESCAPE),
+        entry("Backspace", KEYCODE_DEL),
+        entry("Tab", KEYCODE_TAB),
+        entry("Space", KEYCODE_SPACE),
+        entry("Minus", KEYCODE_MINUS),
+        entry("Equal", KEYCODE_EQUALS),
+        entry("BracketLeft", KEYCODE_LEFT_BRACKET),
+        entry("BracketRight", KEYCODE_RIGHT_BRACKET),
+        entry("Backslash", KEYCODE_BACKSLASH),
+        entry("Semicolon", KEYCODE_SEMICOLON),
+        entry("Quote", KEYCODE_APOSTROPHE),
+        entry("Backquote", KEYCODE_GRAVE),
+        entry("Comma", KEYCODE_COMMA),
+        entry("Period", KEYCODE_PERIOD),
+        entry("Slash", KEYCODE_SLASH),
+        entry("CapsLock", KEYCODE_CAPS_LOCK),
+        entry("PrintScreen", KEYCODE_SYSRQ),
+        entry("ScrollLock", KEYCODE_SCROLL_LOCK),
+        entry("Pause", KEYCODE_BREAK),
+        entry("Insert", KEYCODE_INSERT),
+        entry("Home", KEYCODE_MOVE_HOME),
+        entry("PageUp", KEYCODE_PAGE_UP),
+        entry("Delete", KEYCODE_FORWARD_DEL),
+        entry("End", KEYCODE_MOVE_END),
+        entry("PageDown", KEYCODE_PAGE_DOWN),
+        entry("ArrowLeft", KEYCODE_DPAD_LEFT),
+        entry("ArrowRight", KEYCODE_DPAD_RIGHT),
+        entry("ArrowUp", KEYCODE_DPAD_UP),
+        entry("ArrowDown", KEYCODE_DPAD_DOWN),
+        entry("NumLock", KEYCODE_NUM_LOCK),
+        entry("NumpadDivide", KEYCODE_NUMPAD_DIVIDE),
+        entry("NumpadMultiply", KEYCODE_NUMPAD_MULTIPLY),
+        entry("NumpadSubtract", KEYCODE_NUMPAD_SUBTRACT),
+        entry("NumpadAdd", KEYCODE_NUMPAD_ADD),
+        entry("NumpadEnter", KEYCODE_NUMPAD_ENTER),
+        entry("NumpadDecimal", KEYCODE_NUMPAD_DOT),
+        entry("ControlLeft", KEYCODE_CTRL_LEFT),
+        entry("ControlRight", KEYCODE_CTRL_RIGHT),
+        entry("AltLeft", KEYCODE_ALT_LEFT),
+        entry("AltRight", KEYCODE_ALT_RIGHT),
+        entry("ShiftLeft", KEYCODE_SHIFT_LEFT),
+        entry("ShiftRight", KEYCODE_SHIFT_RIGHT),
+        entry("MetaLeft", KEYCODE_META_LEFT),
+        entry("MetaRight", KEYCODE_META_RIGHT),
+        entry("GamepadA", KEYCODE_BUTTON_A),
+        entry("GamepadB", KEYCODE_BUTTON_B),
+        entry("GamepadC", KEYCODE_BUTTON_C),
+        entry("GamepadX", KEYCODE_BUTTON_X),
+        entry("GamepadY", KEYCODE_BUTTON_Y),
+        entry("GamepadZ", KEYCODE_BUTTON_Z),
+        entry("GamepadL1", KEYCODE_BUTTON_L1),
+        entry("GamepadL2", KEYCODE_BUTTON_L2),
+        entry("GamepadL3", KEYCODE_BUTTON_THUMBL),
+        entry("GamepadR1", KEYCODE_BUTTON_R1),
+        entry("GamepadR2", KEYCODE_BUTTON_R2),
+        entry("GamepadR3", KEYCODE_BUTTON_THUMBR),
+        entry("GamepadStart", KEYCODE_BUTTON_START),
+        entry("GamepadSelect", KEYCODE_BUTTON_SELECT),
+        entry("GamepadMode", KEYCODE_BUTTON_MODE)
+    );
+
     static int code(String key) {
         if (key.isEmpty()) return KEYCODE_UNKNOWN;
         char last = key.charAt(key.length() - 1);
-        if (last >= 'A' && last <= 'Z' && key.length() == 4 && key.startsWith("Key"))
+        if (key.length() == 4 && key.startsWith("Key") && last >= 'A' && last <= 'Z')
             return KEYCODE_A + last - 'A';
         if (last >= '0' && last <= '9') {
             if (key.length() == 6 && key.startsWith("Digit")) return KEYCODE_0 + last - '0';
             if (key.length() == 7 && key.startsWith("Numpad")) return KEYCODE_NUMPAD_0 + last - '0';
-            if (key.length() == 2 && key.charAt(0) == 'F' && last != '0') return KEYCODE_F1 + last - '1';
         }
-        return switch (key) {
-            case "F10" -> KEYCODE_F10;
-            case "F11" -> KEYCODE_F11;
-            case "F12" -> KEYCODE_F12;
-            case "Enter" -> KEYCODE_ENTER;
-            case "Escape" -> KEYCODE_ESCAPE;
-            case "Backspace" -> KEYCODE_DEL;
-            case "Tab" -> KEYCODE_TAB;
-            case "Space" -> KEYCODE_SPACE;
-            case "Minus" -> KEYCODE_MINUS;
-            case "Equal" -> KEYCODE_EQUALS;
-            case "BracketLeft" -> KEYCODE_LEFT_BRACKET;
-            case "BracketRight" -> KEYCODE_RIGHT_BRACKET;
-            case "Backslash" -> KEYCODE_BACKSLASH;
-            case "Semicolon" -> KEYCODE_SEMICOLON;
-            case "Quote" -> KEYCODE_APOSTROPHE;
-            case "Backquote" -> KEYCODE_GRAVE;
-            case "Comma" -> KEYCODE_COMMA;
-            case "Period" -> KEYCODE_PERIOD;
-            case "Slash" -> KEYCODE_SLASH;
-            case "CapsLock" -> KEYCODE_CAPS_LOCK;
-            case "PrintScreen" -> KEYCODE_SYSRQ;
-            case "ScrollLock" -> KEYCODE_SCROLL_LOCK;
-            case "Pause" -> KEYCODE_BREAK;
-            case "Insert" -> KEYCODE_INSERT;
-            case "Home" -> KEYCODE_MOVE_HOME;
-            case "PageUp" -> KEYCODE_PAGE_UP;
-            case "Delete" -> KEYCODE_FORWARD_DEL;
-            case "End" -> KEYCODE_MOVE_END;
-            case "PageDown" -> KEYCODE_PAGE_DOWN;
-            case "ArrowLeft" -> KEYCODE_DPAD_LEFT;
-            case "ArrowRight" -> KEYCODE_DPAD_RIGHT;
-            case "ArrowUp" -> KEYCODE_DPAD_UP;
-            case "ArrowDown" -> KEYCODE_DPAD_DOWN;
-            case "NumLock" -> KEYCODE_NUM_LOCK;
-            case "NumpadDivide" -> KEYCODE_NUMPAD_DIVIDE;
-            case "NumpadMultiply" -> KEYCODE_NUMPAD_MULTIPLY;
-            case "NumpadSubtract" -> KEYCODE_NUMPAD_SUBTRACT;
-            case "NumpadAdd" -> KEYCODE_NUMPAD_ADD;
-            case "NumpadEnter" -> KEYCODE_NUMPAD_ENTER;
-            case "NumpadDecimal" -> KEYCODE_NUMPAD_DOT;
-            case "ControlLeft" -> KEYCODE_CTRL_LEFT;
-            case "ControlRight" -> KEYCODE_CTRL_RIGHT;
-            case "AltLeft" -> KEYCODE_ALT_LEFT;
-            case "AltRight" -> KEYCODE_ALT_RIGHT;
-            case "ShiftLeft" -> KEYCODE_SHIFT_LEFT;
-            case "ShiftRight" -> KEYCODE_SHIFT_RIGHT;
-            case "MetaLeft" -> KEYCODE_META_LEFT;
-            case "MetaRight" -> KEYCODE_META_RIGHT;
-            case "GamepadA" -> KEYCODE_BUTTON_A;
-            case "GamepadB" -> KEYCODE_BUTTON_B;
-            case "GamepadC" -> KEYCODE_BUTTON_C;
-            case "GamepadX" -> KEYCODE_BUTTON_X;
-            case "GamepadY" -> KEYCODE_BUTTON_Y;
-            case "GamepadZ" -> KEYCODE_BUTTON_Z;
-            case "GamepadL1" -> KEYCODE_BUTTON_L1;
-            case "GamepadL2" -> KEYCODE_BUTTON_L2;
-            case "GamepadL3" -> KEYCODE_BUTTON_THUMBL;
-            case "GamepadR1" -> KEYCODE_BUTTON_R1;
-            case "GamepadR2" -> KEYCODE_BUTTON_R2;
-            case "GamepadR3" -> KEYCODE_BUTTON_THUMBR;
-            case "GamepadStart" -> KEYCODE_BUTTON_START;
-            case "GamepadSelect" -> KEYCODE_BUTTON_SELECT;
-            case "GamepadMode" -> KEYCODE_BUTTON_MODE;
-            default -> KEYCODE_UNKNOWN;
-        };
+        return NAMED.getOrDefault(key, KEYCODE_UNKNOWN);
     }
 }

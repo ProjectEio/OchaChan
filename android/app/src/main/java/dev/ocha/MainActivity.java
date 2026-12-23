@@ -112,7 +112,7 @@ public final class MainActivity extends FlutterActivity {
             detach(sessionId);
             TextureRegistry.SurfaceProducer producer = textures.createSurfaceProducer();
             producer.setSize(width, height);
-            producer.setCallback(new TextureRegistry.SurfaceProducer.Callback() {
+            var callback = new TextureRegistry.SurfaceProducer.Callback() {
                 @Override
                 public void onSurfaceAvailable() {
                     Surface s = producer.getSurface();
@@ -123,11 +123,10 @@ public final class MainActivity extends FlutterActivity {
                 public void onSurfaceCleanup() {
                     nativeSetSurface(sessionId, null, 0, 0);
                 }
-            });
+            };
+            producer.setCallback(callback);
             producers.put(sessionId, producer);
-            Surface surface = producer.getSurface();
-            if (surface != null && surface.isValid())
-                nativeSetSurface(sessionId, surface, width, height);
+            callback.onSurfaceAvailable();
             result.success(producer.id());
         }
         case "detach" -> {

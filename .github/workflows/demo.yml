@@ -109,6 +109,8 @@ jobs:
           $llvm = Split-Path (Get-Command clang.exe).Source
           New-Item -ItemType Junction -Path "$env:RUNNER_TEMP\llvm-bin" -Target $llvm | Out-Null
           "HOST_CLANG=$env:RUNNER_TEMP\llvm-bin\clang.exe" >> $env:GITHUB_ENV
+      - name: Test WebView keyboard input and byte ranges
+        run: ./tools/test_android.ps1
       - name: Build and verify the ARM64 APK and every plugin
         env:
           MSYS2_ROOT: ${{ steps.msys.outputs.msys2-location }}

@@ -9,7 +9,8 @@ import java.io.*;
 import java.net.URLConnection;
 import java.util.*;
 import java.util.function.Consumer;
-import java.util.regex.*;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.zip.GZIPInputStream;
 
 /** One origin per installation. Only the exported document's directory is served. */
@@ -24,7 +25,6 @@ final class LocalGameBrowser extends WebView {
         "default-src 'none'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
         + "frame-src 'self'; base-uri 'self'; form-action 'none'";
     private final String policy;
-    private static final Pattern RANGE = Pattern.compile("bytes=(\\d*)-(\\d*)");
     private final File root;
     private final String origin;
     private final String startPage;
@@ -146,66 +146,71 @@ final class LocalGameBrowser extends WebView {
         @Override public int available() throws IOException { return (int)Math.min(left, in.available()); }
     }
 
-    WebResourceResponse serve(Uri uri, String method, String range) {
-        if (!local(uri) || (!method.equals("GET") && !method.equals("HEAD")))
-            return failure(403, "Forbidden");
+    record ByteRange(long start, long end) {
+        private static final Pattern SINGLE = Pattern.compile("bytes=(\\d*)-(\\d*)");
+
+        static ByteRange parse(String header, long size) {
+            if (header == null) return new ByteRange(0, size - 1);
+            Matcher match = SINGLE.matcher(header);
+            if (!match.matches()) throw new IllegalArgumentException("Invalid range");
+            String first = match.group(1), last = match.group(2);
+            long start = first.isEmpty() ? Math.max(0, size - Long.parseLong(last)) : Long.parseLong(first);
+            long end = first.isEmpty() || last.isEmpty() ? size - 1 : Math.min(size - 1, Long.parseLong(last));
+            if (start > end) throw new IllegalArgumentException("Unsatisfiable range");
+            return new ByteRange(start, end);
+        }
+
+        long count() { return end - start + 1; }
+        String header(long size) { return "bytes " + start + "-" + end + "/" + size; }
+    }
+
+    private static InputStream openBody(File file, boolean head, ByteRange range) throws IOException {
+        if (head) return new ByteArrayInputStream(new byte[0]);
+        FileInputStream input = new FileInputStream(file);
         try {
-            String path = uri.getPath();
-            if (path == null || !path.startsWith("/")) return failure(400, "Bad Request");
-            if (path.endsWith("/")) path += "index.html";
-            File file = GameFiles.below(root, path.substring(1));
-            long size = file.length(), start = 0, end = size - 1;
-            Map<String, String> headers = new HashMap<>();
-            headers.put("Content-Security-Policy", policy);
-            headers.put("Cache-Control", "no-store");
-            String name = file.getName();
-            if (name.endsWith(".wasm.gz") || name.endsWith(".data.gz") || name.endsWith(".js.gz")) {
-                // Unity and other WebAssembly exports can ship pre-compressed builds.
-                // Serve decoded bytes, without advertising the compressed length or ranges.
-                InputStream body = new ByteArrayInputStream(new byte[0]);
-                if (!method.equals("HEAD")) {
-                    FileInputStream input = new FileInputStream(file);
-                    try {
-                        body = new GZIPInputStream(input);
-                    } catch (IOException error) {
-                        input.close();
-                        throw error;
-                    }
-                }
-                return new WebResourceResponse(mime(name.substring(0, name.length() - 3)), null,
-                    200, "OK", headers, body);
-            }
-            headers.put("Accept-Ranges", "bytes");
-            if (range != null) {
-                Matcher m = RANGE.matcher(range);
-                if (!m.matches()) return failure(416, "Invalid Range");
-                if (m.group(1).isEmpty()) {
-                    start = Math.max(0, size - Long.parseLong(m.group(2)));
-                } else {
-                    start = Long.parseLong(m.group(1));
-                    if (!m.group(2).isEmpty()) end = Math.min(end, Long.parseLong(m.group(2)));
-                }
-                if (start > end) return failure(416, "Invalid Range");
-                headers.put("Content-Range", "bytes " + start + "-" + end + "/" + size);
-            }
-            long count = end - start + 1;
-            headers.put("Content-Length", Long.toString(count));
-            InputStream body = new ByteArrayInputStream(new byte[0]);
-            if (!method.equals("HEAD")) {
-                FileInputStream input = new FileInputStream(file);
-                try {
-                    input.getChannel().position(start);
-                    body = new Chunk(input, count);
-                } catch (IOException e) {
-                    input.close();
-                    throw e;
-                }
-            }
-            return new WebResourceResponse(mime(file.getName()), null, range == null ? 200 : 206,
-                range == null ? "OK" : "Partial Content", headers, body);
-        } catch (NumberFormatException ex) {
+            if (range == null) return new GZIPInputStream(input);
+            input.getChannel().position(range.start());
+            return new Chunk(input, range.count());
+        } catch (IOException error) {
+            input.close();
+            throw error;
+        }
+    }
+
+    private WebResourceResponse resource(File file, boolean head, String range) throws IOException {
+        Map<String, String> headers = new HashMap<>();
+        headers.put("Content-Security-Policy", policy);
+        headers.put("Cache-Control", "no-store");
+        String name = file.getName();
+        if (name.endsWith(".wasm.gz") || name.endsWith(".data.gz") || name.endsWith(".js.gz")) {
+            // A decoded Unity resource has no known byte ranges or compressed length.
+            String type = mime(name.substring(0, name.length() - 3));
+            return new WebResourceResponse(type, null, 200, "OK", headers, openBody(file, head, null));
+        }
+
+        long size = file.length();
+        ByteRange bytes;
+        try {
+            bytes = ByteRange.parse(range, size);
+        } catch (IllegalArgumentException error) {
             return failure(416, "Invalid Range");
-        } catch (IOException ex) {
+        }
+        headers.put("Accept-Ranges", "bytes");
+        headers.put("Content-Length", Long.toString(bytes.count()));
+        if (range != null) headers.put("Content-Range", bytes.header(size));
+        return new WebResourceResponse(mime(name), null, range == null ? 200 : 206,
+            range == null ? "OK" : "Partial Content", headers, openBody(file, head, bytes));
+    }
+
+    WebResourceResponse serve(Uri uri, String method, String range) {
+        boolean head = "HEAD".equals(method);
+        if (!local(uri) || (!head && !"GET".equals(method))) return failure(403, "Forbidden");
+        String path = uri.getPath();
+        if (path == null || !path.startsWith("/")) return failure(400, "Bad Request");
+        if (path.endsWith("/")) path += "index.html";
+        try {
+            return resource(GameFiles.below(root, path.substring(1)), head, range);
+        } catch (IOException error) {
             return failure(404, "Not Found");
         }
     }

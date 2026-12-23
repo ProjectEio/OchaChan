@@ -7,8 +7,8 @@ import 'package:path_provider/path_provider.dart';
 import 'document.dart';
 import 'models.dart';
 import 'native.dart';
+import 'plugin_index.dart';
 import 'storage.dart';
-import 'trust.dart';
 import 'updates.dart';
 
 abstract final class Engine {
@@ -109,13 +109,13 @@ abstract final class Engine {
   }
 
   static Future<String> download(
-    Listing listing,
+    StorePlugin listing,
     void Function(double) progress,
   ) async {
     final file = await updates!.downloadPlugin(listing, progress);
     try {
       final s = storage;
-      requireTrust(s.channel?.available.contains(listing) == true, '商店已更新，请刷新');
+      updates!.requireListed(listing);
       return await Isolate.run(
         () => s.installFile(file.path, download: listing),
       );

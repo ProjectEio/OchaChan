@@ -157,7 +157,7 @@ class _AboutSheet extends StatelessWidget {
     children: [
       _icon(82),
       const SizedBox(height: 14),
-      Text('Ocha-Chan', style: Theme.of(context).textTheme.headlineMedium),
+      Text(appName, style: Theme.of(context).textTheme.headlineMedium),
       const SizedBox(height: 6),
       const Text('本地游戏引擎与插件容器', style: noteStyle),
       const SizedBox(height: 24),
@@ -175,7 +175,7 @@ class _AboutSheet extends StatelessWidget {
         ),
         onTap: () async {
           await Clipboard.setData(
-            const ClipboardData(text: 'Ocha-Chan $appVersion'),
+            const ClipboardData(text: '$appName $appVersion'),
           );
           if (!context.mounted) return;
           Navigator.pop(context);
@@ -193,7 +193,7 @@ class _AboutSheet extends StatelessWidget {
         trailing: const Icon(Icons.chevron_right_rounded),
         onTap: () => showLicensePage(
           context: context,
-          applicationName: 'Ocha-Chan',
+          applicationName: appName,
           applicationVersion: appVersion,
           applicationIcon: _icon(48),
         ),

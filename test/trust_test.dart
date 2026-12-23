@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ocha_engine/core/plugin_index.dart';
 import 'package:ocha_engine/core/storage.dart';
 import 'package:ocha_engine/core/trust.dart';
 
@@ -16,6 +17,8 @@ void main() {
   final payload = Uint8List.fromList(utf8.encode('signed payload'));
   final digest = sha256.convert(payload).toString();
   final now = epoch;
+  const ini =
+      'id=demo\nkind=plugin\nversion=1.0.0\nabi=8\nname=Demo\nentry=demo.so\n';
 
   setUpAll(() async {
     root = await algorithm.newKeyPair();
@@ -69,6 +72,10 @@ void main() {
       'serial': serial,
       'kind': kind,
       'version': '1.0.0',
+      'files': {
+        'ocha.ini': sha256.convert(utf8.encode(ini)).toString(),
+        'demo.so': digest,
+      },
       'size': payload.length,
       'sha256': digest,
     }, developer);
@@ -114,6 +121,105 @@ void main() {
   );
 
   test(
+    'Index authenticates ZIP metadata, version, scope and revocation',
+    () async {
+      final live = await channel(now - 1);
+      const url =
+          'https://github.com/example/plugins/releases/download/v1/demo.zip';
+      final row = <String, dynamic>{
+        'id': 'demo',
+        'version': '1.0.0',
+        'url': url,
+        'size': payload.length,
+        'sha256': digest,
+        'ini': ini,
+        'proof': jsonDecode(utf8.decode(await header())),
+      };
+      Future<List<StorePlugin>> parse(List<Json> rows, {Channel? policy}) =>
+          StorePlugin.decodeIndex(
+            utf8.encode(jsonEncode({'schema': 1, 'plugins': rows})),
+            policy ?? live,
+            anchor: anchor,
+          );
+      final plugin = (await parse([row])).single;
+      expect(plugin.name, 'Demo');
+      expect(plugin.detached, isTrue);
+      final (receipt, verified) = await verifyPlugin(
+        payload,
+        live,
+        listing: plugin,
+        anchor: anchor,
+      );
+      expect(receipt.id, 'demo');
+      expect(verified, payload);
+      await expectLater(
+        verifyPlugin(
+          payload,
+          await channel(now, revoked: true),
+          listing: plugin,
+          anchor: anchor,
+        ),
+        throwsFormatException,
+      );
+      final tmp = Directory.systemTemp.createTempSync('ocha-market-');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final file = File('${tmp.path}/demo.zip')..writeAsBytesSync(payload);
+      final storage = Storage(tmp.path, developerMode: true)..channel = live;
+      // The app's trusted key must reject this test publisher in developer mode too.
+      await expectLater(
+        storage.installFile(file.path, download: plugin),
+        throwsFormatException,
+      );
+      expect(plugin.newerThan('0.10.1'), isTrue);
+      for (final version in ['1.0.0', '1.0.10', '2.0.0', 'local', '0.01.0']) {
+        expect(plugin.newerThan(version), isFalse);
+      }
+      expect(
+        await parse([row], policy: await channel(now, revoked: true)),
+        isEmpty,
+      );
+      expect(
+        await parse([
+          {
+            ...row,
+            'proof': jsonDecode(utf8.decode(await header(expired: true))),
+          },
+        ]),
+        isEmpty,
+      );
+      await expectLater(parse([row, row]), throwsFormatException);
+      for (final change in <Json>[
+        {'ini': '${ini}description=forged'},
+        {'id': 'other'},
+        {'version': '0.1.1'},
+        {'sha256': '0' * 64},
+        {'size': 1},
+        {'proof': null},
+        {'url': '$url?token=secret'},
+        {'url': url.replaceFirst('github.com', 'other.example')},
+        {'url': url.replaceAll('https:', 'http:')},
+        {'url': url.replaceFirst('demo.zip', '../demo.zip')},
+      ]) {
+        await expectLater(
+          parse([
+            {...row, ...change},
+          ]),
+          throwsFormatException,
+        );
+      }
+      final wrapped = (await parse([
+        {
+          ...row,
+          'url': url.replaceFirst('.zip', '.ocha'),
+          'size': payload.length + 12 + plugin.proof.header.length,
+        },
+      ])).single;
+      expect(wrapped.detached, isFalse);
+      expect(wrapped.proof.info['sha256'], digest);
+    },
+  );
+
+  test(
     'Unauthenticated local modules never reach the host in normal mode',
     () async {
       final tmp = Directory.systemTemp.createTempSync('ocha-untrusted-');
@@ -136,22 +242,7 @@ void main() {
       );
       expect(() => PackageProof.split(Uint8List(12)), throwsFormatException);
       final fake = File('${tmp.path}/raw.zip')..writeAsBytesSync(payload);
-      storage.developerMode = true;
-      final listing = Listing({
-        'kind': 'engine',
-        'name': 'demo',
-        'description': 'test',
-        'id': 'demo',
-        'version': '1',
-        'abi': 8,
-        'size': payload.length,
-        'sha256': digest,
-        'serial': serial,
-      });
-      await expectLater(
-        storage.installFile(fake.path, download: listing),
-        throwsFormatException,
-      );
+      await expectLater(storage.installFile(fake.path), throwsFormatException);
     },
   );
 }

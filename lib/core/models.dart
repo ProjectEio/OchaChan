@@ -28,16 +28,23 @@ enum ShelfSort {
   final String label;
 }
 
+const appName = 'Ocha Chan';
 const appVersion = '1.0.0';
 const appBuild = 10000;
 
 enum PluginKind {
-  engines('引擎插件'),
-  plugins('功能插件');
+  engines('engine', '引擎插件'),
+  plugins('plugin', '功能插件');
 
-  const PluginKind(this.label);
-  final String label;
+  const PluginKind(this.id, this.label);
+  final String id, label;
 }
+
+bool matchesPlugin(String query, String id, String name, String description) =>
+    query.isEmpty ||
+    id.contains(query) ||
+    name.toLowerCase().contains(query) ||
+    description.toLowerCase().contains(query);
 
 class OchaPlugin {
   const OchaPlugin(

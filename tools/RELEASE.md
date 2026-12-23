@@ -12,7 +12,17 @@ python tools/release.py dist/stable --previous ../OchanChan-Plugin/channel.json
 dart run tools/check_release.dart dist/stable
 ```
 
-初次发行 1.0.0 没有历史清单，省略 `--previous`。后续发布先同步插件仓库，保留所有吊销序列号。更新 `pubspec.yaml` 和 `lib/core/models.dart` 的版本及递增构建号。正式打包会检查 Android 签名和包版本。审核产物，主仓上传 `app/` 中的 APK、SDK 与摘要。插件仓同标签上传 `plugins/` 中的完整文件集。核对远端附件后将签名的 `channel.json` 同步至插件仓 main。应用只信任内置根公钥验证通过的清单。
+在发布前同步插件索引仓，保持其 `channel.json` 中的吊销记录和 1.0.0 客户端使用的插件列表。更新 `pubspec.yaml` 与 `lib/core/models.dart` 中的版本和构建号。打包命令检查 APK 的正式签名、包名和版本。将 `dist/stable/app/` 内的 APK、SDK、校验摘要上传到宿主的 `v<版本>` Release。核对远端附件后，将 `dist/stable/channel.json` 提交到索引仓主分支。
+
+## 插件发布
+
+[官方插件仓](https://github.com/ProjectEio/OchaChan-Builtin-Plugins) 独立编译、签名、发布并提交上架 PR。第三方可通过[标准表单](https://github.com/ProjectEio/OchanChan-Plugin/issues/new?template=plugin.yml)或 PR 提交版本和下载直链。索引仓验签后发布[最新目录](https://github.com/ProjectEio/OchanChan-Plugin/releases/latest)，客户端自动为 GitHub 上的清单、APK、插件包选择下载线路。
+
+持有当前清单和全部附件的本地副本时，还可以离线复核每个插件及其解压文件。
+
+```powershell
+dart run tools/check_store.dart ../OchanChan-Plugin/channel.json manifest.json <插件包目录>
+```
 
 ## 密钥与授权
 
