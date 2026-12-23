@@ -163,7 +163,7 @@ def check_android(root, serial):
     remote = '/data/local/tmp/ocha-cases-' + uuid.uuid4().hex
     subprocess.run([clang, '--target=aarch64-linux-android34', '-std=c++20', '-O2',
                     '-static-libstdc++', '-I', 'sdk/include', '-I', 'native', 'tests/public_games.cpp',
-                    'native/engine.cpp', 'native/elf_loader.cpp', '-landroid', '-llog', '-ldl',
+                    'native/engine.cpp', 'native/elf_loader.cpp', '-landroid', '-lmediandk', '-llog', '-ldl',
                     '-o', root / 'check'], cwd=BASE, check=True)
     plugins = (root / 'plugins.txt').read_text().splitlines()
     libs = [BUILD / 'plugins' / (key + '.so') for key in plugins]

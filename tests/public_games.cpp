@@ -5,8 +5,91 @@
 #include <iostream>
 #include <stdexcept>
 
+#include "android_output.hpp"
+
 namespace fs = std::filesystem;
 using namespace std;
+
+static void checkSrpgProject(ocha::Engine &host, const fs::path &dir, const string &name,
+                             string frame) {
+    const bool mines = name == "Minesweeper";
+    auto step = [&](int frames, const char *key = nullptr) {
+        if (key)
+            host.dispatchInput(key, OCHA_PHASE_UP, 0, 0, OCHA_DEV_KEY);
+        for (int i = 0; i < frames; ++i) {
+            frame = host.frameResponseJson(1, .1f);
+            if (frame.find("场景执行中止") != string::npos ||
+                frame.find("无法读取") != string::npos || frame.find("无法写入") != string::npos ||
+                frame.find("存档失败") != string::npos)
+                throw runtime_error("SRPG scene failed: " + frame);
+        }
+    };
+    auto expect = [&](const string &value) {
+        if (frame.find("\"" + value + "\"") == string::npos)
+            throw runtime_error("SRPG missing " + value + " in " + frame);
+    };
+    step(15);
+    expect(mines ? "New Game" : "Single Player");
+    if (mines)
+        expect("Leaderboard");
+    step(3, "ArrowDown");
+    if (mines) {
+        step(3, "ArrowDown");
+        step(10, "Enter");
+        expect("Leaderboards");
+        expect("PIKE/Time:999");
+        step(6, "Enter");
+        if (frame.find("Leaderboards") != string::npos)
+            throw runtime_error("Leaderboard did not close");
+        step(3, "ArrowUp");
+    }
+    step(3, "ArrowUp");
+    step(17, "Enter");
+    expect("Easy");
+    expect("Medium");
+    expect("Hard");
+    if (!mines)
+        expect("Local PvP");
+    step(15, "Enter");
+    expect(mines ? "Bomb" : "White");
+    expect(mines ? "Time" : "Black");
+    // Move to an empty square or a legal opening move.
+    step(2, mines ? "ArrowRight" : "ArrowUp");
+    step(2, mines ? "ArrowDown" : "ArrowUp");
+    step(2, mines ? "ArrowRight" : "ArrowUp");
+    step(4, "Enter");
+    expect(mines ? "Reveal" : "Put");
+    if (mines)
+        expect("Flag");
+    step(1, "F5");
+    expect("进度已保存");
+    step(3, "Escape");
+    if (frame.find(mines ? "Reveal" : "Put") != string::npos)
+        throw runtime_error("Map command did not close");
+    step(1, "F9");
+    expect(mines ? "Reveal" : "Put");
+#ifdef __ANDROID__
+    auto sampleTile = [&]() {
+        Output output;
+        host.setSurface(output.window, 640, 360);
+        // Compare the interior of the selected tile, away from the cursor.
+        auto pixel = output.pixel(mines ? 134 : 302, mines ? 33 : 191);
+        host.setSurface(nullptr, 0, 0);
+        return pixel;
+    };
+    unsigned before = sampleTile();
+#endif
+    step(1, "Enter");
+#ifdef __ANDROID__
+    unsigned after = sampleTile();
+    if (before == after)
+        throw runtime_error("SRPG tile did not change: " + to_string(before));
+#endif
+    step(35);
+    expect(mines ? "Bomb" : "White");
+    if (!mines && !fs::exists(dir / "srpgstudio-interrupt.save"))
+        throw runtime_error("missing SRPG interruption save");
+}
 
 int main(int argc, char **argv) {
     if (argc != 3) return 2;
@@ -72,6 +155,11 @@ int main(int argc, char **argv) {
                     }
                     if (frame.find(expected) == string::npos)
                         throw runtime_error("reference scene not restored: " + frame);
+                } else if (id == "srpgstudio") {
+                    if (info.find("runtime\tSRPG Studio ScriptCall\n") == string::npos ||
+                        info.find("local-web/1") != string::npos)
+                        throw runtime_error("expected native SRPG title: " + info);
+                    checkSrpgProject(host, dir, name, frame);
                 } else if (id == "nitroplus") {
                     auto enter = [&] {
                         host.dispatchInput("Enter", OCHA_PHASE_UP, 0, 0, OCHA_DEV_KEY);

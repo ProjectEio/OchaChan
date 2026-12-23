@@ -1,5 +1,5 @@
 #pragma once
-#include "config.hpp"
+#include "database.hpp"
 #include "package.hpp"
 #include "ocha.h"
 #include <charconv>
@@ -13,7 +13,10 @@ struct Script {
 
 struct Project {
     Config config{};
+    Database db;
     map<string, Entry> materials;
+    map<string, string> textFiles;
+    string saveFolder;
     vector<Script> scripts;
     u32 version = 0, fingerprint = 2166136261u;
     void hash(string_view data) {
@@ -118,9 +121,30 @@ struct Project {
         ocha_set(env, OCHA_FIELD_ENTRY, entry.c_str());
         auto base = entry.substr(0, entry.rfind('/') + 1);
         hash(bytes);
+        saveFolder = ocha_save_dir(env) ? ocha_save_dir(env) : "";
+        auto txt = ocha_list_files(env, ".txt");
+        size_t textSize = 0;
+        while (ocha_next_path(&txt, path, sizeof(path)) > 0) {
+            if (!ocha_valid_path(path) || !lower(path).starts_with(lower(base)))
+                continue;
+            string file = string(ocha_data_dir(env)) + "/" + path;
+            auto n = fileSize(file);
+            if (n > 262144)
+                continue;
+            auto data = read(env, path, 262144);
+            textSize += data.size();
+            if (data.size() != n || textFiles.size() >= 256 || textSize > (4u << 20) ||
+                !textFiles.emplace(lower(string(path).substr(base.size())), std::move(data)).second)
+                return "文本资源冲突、超限或读取失败";
+        }
+        for (auto &[name, data] : textFiles) {
+            hash(name);
+            hash(data);
+        }
         config.read(bytes, version);
+        db.read(bytes, config);
 
-        auto materialRoot = lower(base) + "material/";
+        auto materialRoot = lower(base);
         for (auto ext : {".png", ".jpg", ".jpeg", ".bmp"}) {
             auto assets = ocha_list_files(env, ext);
             while (ocha_next_path(&assets, path, sizeof(path)) > 0) {
@@ -128,8 +152,11 @@ struct Project {
                 if (!key.starts_with(materialRoot))
                     continue;
                 key.erase(0, materialRoot.size());
+                if (!key.starts_with("material/") && !key.starts_with("graphics/") &&
+                    !key.starts_with("ui/"))
+                    continue;
                 if (!ocha_valid_path(path) || materials.size() >= 4096 || materials.contains(key))
-                    return "Material 资源路径冲突或超限";
+                    return "图像资源路径冲突或超限";
                 string file = string(ocha_data_dir(env)) + "/" + path;
                 auto n = fileSize(file);
                 if (n && n <= 16u << 20)

@@ -190,6 +190,21 @@ static void playSrpg(ocha::Engine &host, const fs::path &root) {
     make("fail-move", dispatcher + "ScriptCall_Move=function(){throw Error('invalid move');};",
          false);
     make("no-io", dispatcher + "require('fs');", false);
+    make("no-network",
+         dispatcher + "ScriptCall_Setup=function(){new ActiveXObject('MSXML2.XMLHTTP');};", false);
+    make("no-external-path",
+         dispatcher +
+             "ScriptCall_Setup=function(){new "
+             "ActiveXObject('Scripting.FileSystemObject').OpenTextFile('../note.txt',1);};",
+         false);
+    make("no-write",
+         dispatcher + "ScriptCall_Setup=function(){new "
+                      "ActiveXObject('Scripting.FileSystemObject').OpenTextFile('note.txt',2);};",
+         false);
+    make("bad-cache",
+         dispatcher + "ScriptCall_Draw=function(){root.getGraphicsManager().createCacheGraphics("
+                      "9999,9999);};",
+         false);
     make("no-bytecode", dispatcher + "Duktape.enc('hex',1);", false);
     make("excessive-draw",
          dispatcher + "ScriptCall_Draw=function(){for(var i=0;i<100;i++) "

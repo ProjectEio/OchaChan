@@ -7,8 +7,8 @@ import argparse
 import hashlib
 import json
 import re
-import struct
 import shutil
+import struct
 import tempfile
 import urllib.parse
 import urllib.request
@@ -129,10 +129,40 @@ def glib(data):
     return header + literals(table), rows[1][0] + "\n" + rows[2][0]
 
 
+# Opt-in full startup gate. Keep original plugins and version backups intact.
+# Hash the relative paths as well as the contents so a missing script cannot
+# turn an unsupported public game into a passing minimal title.
+PROJECTS = {
+    "Minesweeper": "3022d41ad3a59b19d41a13e8a8f19ccd27b5c9700d7deb252304393d7e1ac362",
+    "Reversi": "6483aa9b7ec0f38e184551845f5299114d3e590e3983dc88c5f168dda2ddb2b6",
+}
+
+
+def stage_projects(checkout, root, rows):
+    for name, expected in PROJECTS.items():
+        source = checkout / name / "Project1"
+        dest = root / name / "data" / "Book"
+        digest = hashlib.sha256()
+        files = (p for p in source.rglob("*")
+                 if p.is_file() and p.suffix.lower() in (".js", ".ini", ".srpgs", ".png", ".jpg", ".jpeg", ".bmp", ".txt"))
+        for path in sorted(files, key=lambda p: p.relative_to(source).as_posix()):
+            rel = path.relative_to(source)
+            data = path.read_bytes()
+            digest.update(rel.as_posix().encode() + b"\0")
+            digest.update(hashlib.sha256(data).digest())
+            (dest / rel).parent.mkdir(parents=True, exist_ok=True)
+            (dest / rel).write_bytes(data)
+        if digest.hexdigest() != expected:
+            raise ValueError(f"{name} requires Scripts-for-SPRG-Studios at 4d052d8f36a8")
+        rows.append((name, "srpgstudio", "Project1.srpgs"))
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--serial")
     parser.add_argument("--offline", action="store_true")
+    parser.add_argument("--srpg-projects", type=Path, metavar="CHECKOUT",
+                        help="exercise map input in the original Minesweeper and Reversi projects")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(dir=BUILD, prefix="refs-") as folder:
         root = Path(folder)
@@ -193,6 +223,8 @@ def main():
               sample("chess", args.offline), "Turn 1 / 999999 / 0")
         for subdir in ("Script", "Plugin"):
             shutil.copytree(book / subdir, root / "srpg-chess-reference/data/Book" / subdir)
+        if args.srpg_projects:
+            stage_projects(args.srpg_projects, root, rows)
         prepare(root, rows)
         if args.serial:
             check_android(root, args.serial)

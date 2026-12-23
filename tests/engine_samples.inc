@@ -193,6 +193,7 @@ right:
     {"criware","voice.cpk","CPK "},
     {"propeller","main.dat","PAK0"},
     {"pvz","properties/resources.xml","<ResourceManifest/>","properties/LawnStrings.txt"},
+    {"pvzfusion","PlantsVsZombiesRH.exe","MZ","PlantsVsZombiesRH_Data/data.unity3d"},
     {"leaf","scene.pak","\x1e\xaf"},
     {"silkys","game.dat","GAMEDAT PAC2"},
     {"activesoft","main.pak","ADPACK32"},

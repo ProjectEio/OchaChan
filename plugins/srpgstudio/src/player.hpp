@@ -72,6 +72,22 @@ struct Runtime {
         if (!vm)
             return 0;
         out.pixels.swap(vm->pixels);
+        // Cursor feedback for the virtual mouse and keyboard on a touch screen.
+        int cx = vm->focusX, cy = vm->focusY;
+        if (cx < 0 && vm->mouseVisible) {
+            cx = vm->mouseX;
+            cy = vm->mouseY;
+        }
+        if (cx >= 0 && cy >= 0) {
+            for (int j = -5; j <= 5; j++)
+                for (int i = -5; i <= 5; i++) {
+                    int x = cx + i, y = cy + j, d = i * i + j * j;
+                    if (x >= 0 && x < Machine::width && y >= 0 && y < Machine::height && d >= 5 &&
+                        d <= 24)
+                        out.pixels[y * Machine::width + x] =
+                            d >= 9 && d <= 17 ? 0xff00d8ff : 0xff20180a;
+                }
+        }
         out.present();
         for (const auto &t : vm->labels) {
             float x = 160.f + 1.5f * t.x;
@@ -102,9 +118,9 @@ struct Runtime {
         ocha_ui(env, controls.data(), unsigned(controls.size()));
         return display(env);
     }
-    bool restore(ocha_session env) {
+    bool restore(ocha_session env, const char *slot = "srpgstudio") {
         auto saved = make_unique<Recording>();
-        if (!ocha::runtime::loadSaveFile(ocha_save_dir(env), "srpgstudio", saved.get(),
+        if (!ocha::runtime::loadSaveFile(ocha_save_dir(env), slot, saved.get(),
                                          sizeof(Recording)) ||
             !saved->valid(project.fingerprint))
             return false;
@@ -173,10 +189,21 @@ struct Runtime {
             elapsed -= 1;
             if (!vm->tick(input)) {
                 failed = true;
-                ocha_notify(env, OCHA_NOTICE_MESSAGE, "SRPG Studio 场景执行中止");
+                string reason = "SRPG Studio 场景执行中止 " + vm->error;
+                ocha_notify(env, OCHA_NOTICE_MESSAGE, reason.c_str());
                 break;
             }
             recording->record(input);
+            if (vm->interruption == 1) {
+                if (!recording->valid(project.fingerprint) ||
+                    !ocha::runtime::writeSaveFile(ocha_save_dir(env), "srpgstudio-interrupt",
+                                                  recording.get(), sizeof(Recording)))
+                    ocha_notify(env, OCHA_NOTICE_MESSAGE, "无法写入中断存档");
+            } else if (vm->interruption == 2) {
+                if (!restore(env, "srpgstudio-interrupt"))
+                    ocha_notify(env, OCHA_NOTICE_MESSAGE, "无法读取中断存档");
+                break;
+            }
             input.pressed = 0;
         }
         return display(env);

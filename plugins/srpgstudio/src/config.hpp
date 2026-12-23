@@ -15,6 +15,8 @@ struct Config {
     static constexpr unsigned options[] = {1,  2,  4,  7,  10, 11, 12, 13, 14, 15, 16, 20, 21, 22,
                                            23, 25, 26, 27, 30, 31, 32, 33, 34, 36, 37, 24, 39};
     bool present = false;
+    u32 startMap = 0;
+    size_t sectionOffset = 0;
 
     struct Cursor {
         const u8 *p, *end;
@@ -75,7 +77,7 @@ struct Config {
                                                                                       : 1000000u))
                 return false;
         }
-        if (!cur.skip(20))
+        if (!cur.skip(8) || !cur.word(startMap) || !cur.skip(8))
             return false;
         u32 units, entries, skips;
         if (!cur.count(units))
@@ -124,6 +126,7 @@ struct Config {
                 present = false;
                 return;
             }
+            candidate.sectionOffset = size_t(p - reinterpret_cast<const u8 *>(bytes.data()));
             *this = std::move(candidate);
             present = true;
         }

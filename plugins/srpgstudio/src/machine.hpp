@@ -1,6 +1,7 @@
 #pragma once
 #include "project.hpp"
-#include "runtime/image.hpp"
+#include "session.hpp"
+#include "image.hpp"
 #include "../vendor/duktape/duktape.h"
 #include <chrono>
 #include <cstddef>
@@ -57,7 +58,6 @@ struct Label {
     string text;
 };
 
-// The standalone title scene has no map, session, unit database or event queue.
 // Only its actual ScriptCall entry points can advance the game.
 struct Machine {
     static constexpr int width = 640, height = 480;
@@ -65,7 +65,10 @@ struct Machine {
         Machine *owner = nullptr;
     } budget;
     duk_context *ctx = nullptr;
+    int scene = 0, interruption = 0;
     Controls input;
+    int mouseX = 0, mouseY = 0;
+    bool mouseVisible = false;
     u32 random = 1;
     size_t pixelsLeft = 0;
     vector<u32> pixels;
@@ -90,10 +93,16 @@ struct Machine {
     static int coordinate(duk_context *c, int index) {
         return clamp(duk_require_int(c, index), -32768, 32768);
     }
+    int focusX = -1, focusY = -1;
+    int target = -1;
+    int drawWidth() const { return target < 0 ? width : int(images[target].second.w); }
+    int drawHeight() const { return target < 0 ? height : int(images[target].second.h); }
+    vector<u32> &surface() { return target < 0 ? pixels : images[target].second.rgba; }
     static duk_ret_t rectangle(duk_context *c) {
         auto &vm = self(c);
         if (!vm.drawing)
             return DUK_RET_ERROR;
+        int width = vm.drawWidth(), height = vm.drawHeight();
         bool full = duk_get_current_magic(c) == 1;
         int x = full ? 0 : coordinate(c, 0), y = full ? 0 : coordinate(c, 1);
         int right = full ? width : min(width, x + coordinate(c, 2));
@@ -108,16 +117,17 @@ struct Machine {
         if (count > vm.pixelsLeft)
             return DUK_RET_RANGE_ERROR;
         vm.pixelsLeft -= count;
-        vm.drawn = true;
-        if (vm.replay)
+        if (vm.target < 0)
+            vm.drawn = true;
+        if (vm.replay && vm.target < 0)
             return 0;
         u32 rgba = 0xff000000 | ((color & 255) << 16) | (color & 0xff00) | ((color >> 16) & 255);
-        if (alpha == 255)
+        if (alpha == 255 && vm.target < 0)
             erase_if(vm.labels, [&](const Label &v) {
                 return x <= v.x && y <= v.y && bottom >= v.y + 16 && right >= v.x + v.w;
             });
         for (int row = y; row < bottom; ++row) {
-            auto p = vm.pixels.data() + row * width;
+            auto p = vm.surface().data() + row * width;
             if (alpha == 255)
                 fill(p + x, p + right, rgba);
             else
@@ -128,7 +138,7 @@ struct Machine {
                                 255)
                                << shift;
                     };
-                    p[i] = 0xff000000 | mix(0) | mix(8) | mix(16);
+                    p[i] = mix(24) | mix(0) | mix(8) | mix(16);
                 }
         }
         return 0;
@@ -209,17 +219,44 @@ struct Machine {
         case 4:
         case 5: {
             int k = duk_require_int(c, 0);
-            auto keys = id == 4 ? in.held : in.pressed;
+            auto keys = id == 4 ? (in.held | in.pressed) : in.pressed;
             duk_push_boolean(c, k >= 0 && k < (id == 5 ? 4 : 12) &&
                                     (keys & (1u << (k + (id == 5 ? 12 : 0)))));
             break;
         }
         case 6:
-            duk_push_int(c, in.x);
+            duk_push_int(c, vm.mouseX);
             break;
         case 7:
-            duk_push_int(c, in.y);
+            duk_push_int(c, vm.mouseY);
             break;
+        case 23:
+            vm.mouseVisible = true;
+            vm.mouseX = clamp(coordinate(c, 0), 0, width - 1);
+            vm.mouseY = clamp(coordinate(c, 1), 0, height - 1);
+            return 0;
+        case 27:
+            // The host draws the keyboard focus indicator outside the game's art.
+            if (!vm.replay && vm.drawing) {
+                int x = coordinate(c, 0), y = coordinate(c, 1);
+                vm.focusX = x;
+                vm.focusY = y;
+            }
+            return 0;
+        case 26:
+            vm.interruption = duk_require_int(c, 0);
+            return 0;
+        case 24:
+            duk_push_boolean(c, !vm.project->saveFolder.empty());
+            break;
+        case 25: {
+            const char *name = duk_require_string(c, 0);
+            auto it = vm.project->textFiles.find(lower(name));
+            if (it == vm.project->textFiles.end())
+                return DUK_RET_REFERENCE_ERROR;
+            duk_push_lstring(c, it->second.data(), it->second.size());
+            return 1;
+        }
         case 8:
         case 9:
             vm.random = vm.random * 1664525u + 1013904223u;
@@ -235,9 +272,6 @@ struct Machine {
         case 20:
             duk_push_heap_stash(c);
             duk_get_prop_string(c, -1, id == 19 ? "config" : "user");
-            break;
-        case 21:
-            duk_push_null(c);
             break;
         case 22:
             duk_push_heap_stash(c);
@@ -283,13 +317,44 @@ struct Machine {
     static duk_ret_t picture(duk_context *c) {
         auto &vm = self(c);
         int op = duk_get_current_magic(c);
-        if (op == 0) {
-            duk_size_t a = 0, b = 0;
-            auto folder = duk_require_lstring(c, 0, &a);
-            auto name = duk_require_lstring(c, 1, &b);
-            if (a > 512 || b > 512 || !b || memchr(folder, 0, a) || memchr(name, 0, b))
+        if (op == 8) {
+            if (!vm.drawing || vm.target >= 0)
+                return DUK_RET_ERROR;
+            duk_get_prop_string(c, 0,
+                                "\xff"
+                                "id");
+            u32 id = duk_require_uint(c, -1);
+            if (id >= vm.images.size() || !vm.images[id].first.empty())
                 return DUK_RET_RANGE_ERROR;
-            auto id = vm.findImage(folder, name);
+            vm.target = int(id);
+            auto &target = vm.images[id].second.rgba;
+            fill(target.begin(), target.end(), 0u);
+            return 0;
+        }
+        if (op == 9) {
+            if (vm.target < 0)
+                return DUK_RET_ERROR;
+            vm.target = -1;
+            return 0;
+        }
+        if (op == 0 || op == 7 || op == 11) {
+            int id;
+            if (op == 7) {
+                int w = coordinate(c, 0), h = coordinate(c, 1);
+                if (w <= 0 || h <= 0 || vm.images.size() >= 256 ||
+                    u32(w * h) > (8u << 20) - vm.imagePixels)
+                    return DUK_RET_RANGE_ERROR;
+                id = int(vm.images.size());
+                vm.images.emplace_back(string{}, Image{u32(w), u32(h), vector<u32>(w * h)});
+                vm.imagePixels += w * h;
+            } else {
+                duk_size_t a = 0, b = 0;
+                auto folder = duk_require_lstring(c, 0, &a);
+                auto name = duk_require_lstring(c, 1, &b);
+                if (a > 512 || b > 512 || !b || memchr(folder, 0, a) || memchr(name, 0, b))
+                    return DUK_RET_RANGE_ERROR;
+                id = vm.findImage(folder, name, op == 11);
+            }
             if (id < 0)
                 return DUK_RET_REFERENCE_ERROR;
             duk_push_object(c);
@@ -297,6 +362,8 @@ struct Machine {
             duk_put_prop_string(c, -2,
                                 "\xff"
                                 "id");
+            if (op == 7)
+                bind(c, "isCacheAvailable", 10, picture);
             bind(c, "getWidth", 1, picture);
             bind(c, "getHeight", 2, picture);
             bind(c, "setAlpha", 3, picture);
@@ -313,6 +380,13 @@ struct Machine {
         if (id >= vm.images.size())
             return DUK_RET_RANGE_ERROR;
         duk_pop(c);
+        if (op == 10) {
+            duk_push_boolean(c, 1);
+            return 1;
+        }
+        if (vm.target == int(id))
+            return DUK_RET_ERROR;
+        int width = vm.drawWidth(), height = vm.drawHeight();
         auto &img = vm.images[id].second;
         if (op == 1 || op == 2) {
             duk_push_uint(c, op == 1 ? img.w : img.h);
@@ -352,14 +426,15 @@ struct Machine {
         if (count > vm.pixelsLeft)
             return DUK_RET_RANGE_ERROR;
         vm.pixelsLeft -= count;
-        vm.drawn = true;
-        if (vm.replay)
+        if (vm.target < 0)
+            vm.drawn = true;
+        if (vm.replay && vm.target < 0)
             return 0;
         for (int row = y0; row < y1; ++row) {
             size_t src = size_t(sy + int64_t(row - y) * sh / h) * img.w + sx;
             for (int col = x0; col < x1; ++col) {
                 u32 s = img.rgba[src + int64_t(col - x) * sw / w];
-                auto &dest = vm.pixels[row * width + col];
+                auto &dest = vm.surface()[row * width + col];
                 u32 alpha = (s >> 24) * opacity / 255;
                 // Native decoders return premultiplied RGBA.
                 auto mix = [&](int shift) {
@@ -368,15 +443,17 @@ struct Machine {
                                       255))
                            << shift;
                 };
-                dest = 0xff000000 | mix(0) | mix(8) | mix(16);
+                dest = mix(24) | mix(0) | mix(8) | mix(16);
             }
         }
         return 0;
     }
     vector<pair<string, Image>> images;
     u32 imagePixels = 0;
-    int findImage(string folder, string name) {
+    int findImage(string folder, string name, bool graphics) {
         auto key = lower(folder.empty() ? name : folder + "/" + name);
+        if (!graphics)
+            key = "material/" + key;
         auto file = project->materials.find(key);
         if (file == project->materials.end())
             return -1;
@@ -387,7 +464,7 @@ struct Machine {
             return -1;
         auto raw = file->second.read(16u << 20);
         Image img;
-        if (!(key.ends_with(".bmp") ? loadBitmap(raw, img) : platformImage(raw, img)))
+        if (!(key.ends_with(".bmp") ? loadBitmap(raw, img) : decodePicture(raw, img)))
             return -1;
         if (img.rgba.size() > (8u << 20) - imagePixels)
             return -1;
@@ -449,6 +526,9 @@ struct Machine {
     static void install(duk_context *c) {
         duk_push_heap_stash(c);
         duk_push_object(c);
+        bind(c, "createCacheGraphics", 7, picture);
+        bind(c, "setRenderCache", 8, picture);
+        bind(c, "resetRenderCache", 9, picture);
         bind(c, "fill", 1, rectangle);
         bind(c, "fillRange", 0, rectangle);
         bind(c, "drawText", 0, text);
@@ -468,7 +548,6 @@ struct Machine {
             bind(c, "getConfigInfo", 19);
             bind(c, "getUserExtension", 20);
         }
-        bind(c, "getCurrentSession", 21);
         bind(c, "getCurrentScene", 0);
         bind(c, "getViewportX", 0);
         bind(c, "getViewportY", 0);
@@ -477,6 +556,7 @@ struct Machine {
         bind(c, "isInputAction", 3);
         bind(c, "isInputState", 4);
         bind(c, "isMouseAction", 5);
+        bind(c, "setMousePos", 23);
         bind(c, "getMouseX", 6);
         bind(c, "getMouseY", 7);
         bind(c, "getRandomNumber", 8);
@@ -515,9 +595,11 @@ struct Machine {
         }
         duk_pop(c);
         install(c);
+        installSession(c, vm.project->db, query, picture);
         duk_get_global_string(c, "ScriptCall_Setup");
         duk_call(c, 0);
         duk_pop(c);
+        sessionTransition(c);
         duk_get_global_string(c, "ScriptCall_Enter");
         duk_push_int(c, 0);
         duk_push_int(c, -1);
@@ -528,23 +610,40 @@ struct Machine {
     }
     static duk_ret_t step(duk_context *c, void *ptr) {
         auto &vm = *static_cast<Machine *>(ptr);
+        int command = sessionTransition(c, -2);
         duk_get_global_string(c, "ScriptCall_Move");
-        duk_push_int(c, 0);
-        duk_push_int(c, -1);
+        duk_push_int(c, command < 0 ? vm.scene : 10);
+        duk_push_int(c, command);
         duk_call(c, 2);
-        int result = duk_require_int(c, -1);
+        // TitleScene._moveFlow advances the cycle without an explicit return.
+        int result = duk_is_undefined(c, -1) ? 200 : duk_require_int(c, -1);
         if (result != 200 && result != 800)
             return DUK_RET_RANGE_ERROR;
-        vm.ended = result == 800;
         duk_pop(c);
+        int transition = sessionTransition(c);
+        vm.ended = transition == -2 || (result == 800 && transition == -1 && command < 0);
+        if (transition >= 0) {
+            vm.scene = transition;
+            duk_get_global_string(c, "ScriptCall_Enter");
+            duk_push_int(c, vm.scene);
+            duk_push_int(c, -1);
+            duk_call(c, 2);
+            if (!duk_require_boolean(c, -1))
+                return DUK_RET_ERROR;
+            duk_pop(c);
+        }
+        vm.focusX = vm.focusY = -1;
         vm.drawing = true;
         for (int layer = 0; layer < 2; ++layer) {
             duk_get_global_string(c, "ScriptCall_Draw");
-            duk_push_int(c, 0);
+            duk_push_int(c, vm.scene);
             duk_push_int(c, layer);
             duk_push_int(c, -1);
             duk_call(c, 3);
             duk_pop(c);
+            if (vm.target >= 0)
+                return DUK_RET_ERROR;
+            sessionTransition(c, layer);
         }
         vm.drawing = false;
         return 0;
@@ -575,7 +674,12 @@ struct Machine {
     bool tick(Controls state, bool skip = false) {
         if (ended)
             return false;
+        interruption = 0;
         input = state;
+        if (state.pressed & 0x3000) {
+            mouseX = state.x;
+            mouseY = state.y;
+        }
         replay = skip;
         pixelsLeft = width * height * 16;
         drawn = false;
