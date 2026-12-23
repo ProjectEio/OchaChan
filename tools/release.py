@@ -8,12 +8,13 @@ import shutil
 import subprocess
 import time
 from pathlib import Path
-from zipfile import ZIP_DEFLATED, ZipFile
 
 if __package__:
     from . import signing as sig
+    from .artifacts import checksums, package_sdk
 else:
     import signing as sig
+    from artifacts import checksums, package_sdk
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -21,13 +22,6 @@ ROOT = Path(__file__).resolve().parents[1]
 def metadata(path, version):
     data = path.read_bytes()
     return {'size': len(data), 'sha256': sig.digest(data), 'version': version}
-
-
-def checksums(folder):
-    paths = sorted(p for p in folder.iterdir() if p.name != 'SHA256SUMS.txt')
-    (folder / 'SHA256SUMS.txt').write_text(''.join(
-        f'{sig.digest(p.read_bytes())}  {p.name}\n' for p in paths
-    ), encoding='ascii', newline='\n')
 
 
 def sign_channel(channel, root, dest):
@@ -69,17 +63,13 @@ def prepare(keys, root, previous, output):
     app = output / 'app'
     app.mkdir(parents=True)
     shutil.copyfile(ROOT / 'dist/Ocha.apk', app / 'Ocha.apk')
-    with ZipFile(app / 'sdk.zip', 'w', ZIP_DEFLATED) as archive:
-        for name in ('sdk/root.pub', 'sdk/README.md', 'sdk/signing.md', 'tools/signing.py'):
-            archive.write(ROOT / name, name)
-        for header in sorted((ROOT / 'sdk/include').rglob('*.h')):
-            archive.write(header, header.relative_to(ROOT).as_posix())
+    package_sdk(ROOT, app / 'sdk.zip')
     # The first public client still reads the v1.0.0 plugin list from this
     # channel. New store indexes and binaries have their own release cycle.
     channel = dict(previous, app=dict(metadata(app / 'Ocha.apk', version),
                                      id='dev.ocha', build=int(code)))
     sign_channel(channel, root, output / 'channel.json')
-    checksums(app)
+    (app / 'SHA256SUMS.txt').write_bytes(checksums([app / 'Ocha.apk', app / 'sdk.zip']))
     print(f'Prepared {version}+{code} in {output}')
 
 

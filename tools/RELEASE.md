@@ -7,7 +7,7 @@
 ```powershell
 $env:OCHA_SIGNING_DIR = Join-Path $HOME '.ocha-chan/release'
 python -m pip install cryptography==50.0.2 SCons==4.9.1
-./tools/package.ps1
+./tools/package.ps1 -HostOnly
 python tools/release.py dist/stable --previous ../OchanChan-Plugin/channel.json
 dart run tools/check_release.dart dist/stable
 ```
@@ -21,8 +21,10 @@ dart run tools/check_release.dart dist/stable
 持有当前清单和全部附件的本地副本时，还可以离线复核每个插件及其解压文件。
 
 ```powershell
-dart run tools/check_store.dart ../OchanChan-Plugin/channel.json manifest.json <插件包目录>
+dart run tools/check_store.dart ../OchanChan-Plugin/channel.json manifest.json ./packages
 ```
+
+设备冒烟测试使用单独的开发签名 APK 和空白测试设备。将 Flutter 入口设为 `tests/android/store_smoke.dart`，在当前签名清单已经包含本版宿主时运行。测试会从公开索引下载 Ink，在临时目录验证 ZIP 分离签名、重复更新拦截、篡改检测和证书吊销。日志标记为 `OCHA_STORE_TEST`。正式版始终使用 `lib/main.dart`。
 
 ## 密钥与授权
 

@@ -80,8 +80,10 @@ def generate(data):
     if len(widths) != 384 or min(widths) <= 0 or max(widths) > 32:
         raise ValueError("Invalid PC font metrics")
     lines.append("inline constexpr unsigned char advance[] = {")
-    for offset in range(0, len(widths), 16):
-        lines.append("    " + ", ".join(f"{width:2}" for width in widths[offset:offset+16]) + ",")
+    lines.extend(
+        "    " + ", ".join(f"{width:2}" for width in widths[offset:offset + 16]) + ","
+        for offset in range(0, len(widths), 16)
+    )
     lines.append("};")
     lines.extend(["// clang-format on", "} // namespace ocha::mages::layout", ""])
     return "\n".join(lines)
