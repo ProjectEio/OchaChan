@@ -71,61 +71,53 @@ class PointerGestures {
       router.pointer(e, size);
       return;
     }
-    final id = e.pointer, point = e.localPosition;
-    if (e is PointerDownEvent) {
-      _idle?.cancel();
-      _contacts[id] = point;
-      if (_contacts.length == 1) {
-        _origin = _last = point;
-        _moving = _consumed = _pair = false;
-        _scrollMotion = 0;
-        _move(mode == SurfaceMode.mouse ? _fraction(point, size) : _position);
-        _hold = Timer(_delay, () {
-          if (_moving || _consumed || _pair || _contacts.length != 1) return;
-          if (mode == SurfaceMode.mouse) {
-            _click(kSecondaryMouseButton);
-            _consumed = true;
-          } else {
-            _beginDrag();
-          }
-        });
-      } else {
-        _hold?.cancel();
-        if (_pair || _moving || _drag || _contacts.length > 2) _consumed = true;
-        _finishDrag();
-        _pair = true;
-      }
-      return;
-    }
+    final id = e.pointer;
+    if (e is PointerDownEvent) return _press(id, e.localPosition, size);
     if (!_contacts.containsKey(id)) return;
-    if (e is PointerCancelEvent) {
-      reset();
-      return;
-    }
-    if (e is PointerUpEvent) {
+    if (e is PointerCancelEvent) return reset();
+    if (e is PointerUpEvent) return _release(id);
+    if (e is PointerMoveEvent && !_consumed) _motion(id, e.localPosition, size);
+  }
+
+  void _press(int id, Offset point, Size size) {
+    _idle?.cancel();
+    _contacts[id] = point;
+    if (_contacts.length > 1) {
       _hold?.cancel();
-      _contacts.remove(id);
-      if (_contacts.isNotEmpty) return;
-      if (_drag) {
-        _finishDrag();
-      } else if (!_consumed && !_moving) {
-        _click(_pair ? kSecondaryMouseButton : kPrimaryMouseButton);
-      }
-      _idle = Timer(const Duration(seconds: 3), () => cursor.value = null);
+      if (_pair || _moving || _drag) _consumed = true;
+      _finishDrag();
+      _pair = true;
       return;
     }
-    if (e is! PointerMoveEvent || _consumed) return;
+    _origin = _last = point;
+    _moving = _consumed = _pair = false;
+    _scrollMotion = 0;
+    _move(mode == SurfaceMode.mouse ? _fraction(point, size) : _position);
+    _hold = Timer(_delay, _longPress);
+  }
+
+  void _longPress() {
+    if (mode == SurfaceMode.trackpad) return _beginDrag();
+    _click(kSecondaryMouseButton);
+    _consumed = true;
+  }
+
+  void _release(int id) {
+    _hold?.cancel();
+    _contacts.remove(id);
+    if (_contacts.isNotEmpty) return;
+    if (_drag) {
+      _finishDrag();
+    } else if (!_consumed && !_moving) {
+      _click(_pair ? kSecondaryMouseButton : kPrimaryMouseButton);
+    }
+    _idle = Timer(const Duration(seconds: 3), () => cursor.value = null);
+  }
+
+  void _motion(int id, Offset point, Size size) {
     final delta = point - _contacts[id]!;
     _contacts[id] = point;
-    if (_pair) {
-      if (_contacts.length != 2) return;
-      _scrollMotion += delta.distance;
-      if (_scrollMotion > _slop) {
-        _moving = true;
-        _send('scroll', scroll: -delta * .5);
-      }
-      return;
-    }
+    if (_pair) return _scroll(delta);
     if (!_drag && !_moving && (point - _origin).distance < _slop) return;
     _hold?.cancel();
     _moving = true;
@@ -137,6 +129,14 @@ class PointerGestures {
     }
     _last = point;
     _send(_drag ? 'move' : 'hover', buttons: _drag ? kPrimaryMouseButton : 0);
+  }
+
+  void _scroll(Offset delta) {
+    if (_contacts.length != 2) return;
+    _scrollMotion += delta.distance;
+    if (_scrollMotion <= _slop) return;
+    _moving = true;
+    _send('scroll', scroll: -delta * .5);
   }
 
   void reset() {
