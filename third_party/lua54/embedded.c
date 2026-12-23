@@ -20,6 +20,10 @@
 #define ltable_c
 #define lvm_c
 #include "luaconf.h"
+#ifdef __ANDROID__
+#undef LUA_API
+#define LUA_API extern __attribute__((visibility("hidden")))
+#endif
 
 /* do not export internal symbols */
 #undef LUAI_FUNC

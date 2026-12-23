@@ -86,24 +86,55 @@ def main():
     parser.add_argument('--dumper', type=Path, required=True, help='Il2CppDumper.dll or .exe')
     parser.add_argument('--llvm', type=Path, required=True, help='NDK LLVM bin directory')
     parser.add_argument('--jobs', type=int, default=4)
+    parser.add_argument(
+        '--device', action='store_true', help='Run the native subsets and MixData fixture over adb'
+    )
+    parser.add_argument(
+        '--from-objects',
+        action='store_true',
+        help='Reuse completed full and invoker batches for this exact dump',
+    )
     args = parser.parse_args()
     ida = args.ida.resolve(strict=True)
     llvm = args.llvm.resolve(strict=True)
     extract(args.zip)
     dump(args.dumper.resolve(strict=True), ida)
-    for phase in ([], ['--invokers']):
-        run('batch.py', '--ida', ida, '--jobs', str(args.jobs), *phase)
-        run('compile_all.py', '--ida', ida.parent, '--llvm', llvm, *phase)
+    if args.from_objects:
+        digest = hashlib.sha256((WORK / 'dump/script.json').read_bytes()).hexdigest()
+        for group in ('full', 'invokers'):
+            manifest = json.loads((WORK / group / 'manifest.json').read_text())
+            if manifest['script'] != digest:
+                raise ValueError('Cached objects belong to a different dump')
+        required = (
+            'resolved/results.tsv',
+            'resolved/summary.json',
+            'resolved/GameAssembly.arm64.o',
+            'resolved/link.log',
+        )
+        if not all((WORK / p).is_file() for p in required):
+            raise ValueError('Full compilation required before --from-objects')
+    else:
+        for phase in ([], ['--invokers']):
+            run('batch.py', '--ida', ida, '--jobs', str(args.jobs), *phase)
+            run('compile_all.py', '--ida', ida.parent, '--llvm', llvm, *phase)
+        run('dependencies.py', ida)
+        run('resolve.py', llvm, ida.parent)
     run('link_subset.py', llvm)
-    run('dependencies.py', ida)
-    run('resolve.py', llvm, ida.parent)
+    run('data_link.py', llvm)
+    run('typed.py', ida, llvm)
+    run('closed.py', llvm)
     run('report.py')
     run(ROOT / 'tools/build.py', '--plugin', 'pvzfusion')
+    if args.device:
+        run(ROOT / 'tests/pvzfusion.py', '--device', '--mix', '--compiled-only')
     summary = json.loads((WORK / 'resolved/summary.json').read_text())
-    if not summary['native_link'] or any(
+    mapped = json.loads((WORK / 'mapped/summary.json').read_text())
+    if not mapped['native_link'] or any(
         g.get('compile_failed') or g.get('decompile_failed') for g in summary['groups'].values()
     ):
-        sys.exit('Incomplete native build. See build/pvzfusion/resolved/results.tsv and link.log.')
+        sys.exit(
+            'Incomplete native build. See build/pvzfusion/resolved/REPORT.md and build/pvzfusion/mapped/link.log.'
+        )
 
 
 if __name__ == '__main__':

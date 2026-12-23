@@ -1,0 +1,3 @@
+matrix = false
+sources = ["stb"]
+hints = ["script.mpk"]

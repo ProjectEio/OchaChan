@@ -1,1 +1,1 @@
-sources = ["stb"]
+sources = ["lua54", "stb"]

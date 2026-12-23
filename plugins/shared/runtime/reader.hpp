@@ -244,6 +244,11 @@ template <class VM, class Store = Resources> struct Reader {
         stage.drawColorRect(0, 487, 1280, 233, 0xe5151529);
         stage.drawColorRect(0, 487, 1280, 3, 0xf59489cb);
         auto &line = player.text;
+        // Engines with indexed bitmap fonts keep their own glyph runs in the log.
+        if constexpr (requires { arc.drawLine(stage, line, 66, 503, 1148, 154); }) {
+            arc.drawLine(stage, line, 66, 503, 1148, 154);
+            return;
+        }
         size_t quote = line.find("「");
         bool speaker = quote != string::npos && quote > 0 && quote < 48 && line.find('\n') > quote;
         bool face = speaker && !player.scene.face.empty();
@@ -298,8 +303,13 @@ template <class VM, class Store = Resources> struct Reader {
             label(header, 150, 104, 32, 980, accent, true);
             if (panel == Panel::History) {
                 int end = int(history.size()) - historyOffset, begin = max(0, end - 4);
-                for (int i = begin; i < end; ++i)
-                    label(history[i], 186, 175 + 91.f * (i - begin), 21, 908);
+                for (int i = begin; i < end; ++i) {
+                    float y = 175 + 91.f * (i - begin);
+                    if constexpr (requires { arc.drawLine(stage, history[i], 186, y, 908, 84); })
+                        arc.drawLine(stage, history[i], 186, y, 908, 84);
+                    else
+                        label(history[i], 186, y, 21, 908);
+                }
             }
         } else if (!atTitle && !hidden) {
             if (player.choices.empty())

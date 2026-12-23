@@ -10,6 +10,8 @@
 namespace fs = std::filesystem;
 using namespace std;
 
+#include "native_projects.hpp"
+
 static void checkSrpgProject(ocha::Engine &host, const fs::path &dir, const string &name,
                              string frame) {
     const bool mines = name == "Minesweeper";
@@ -126,6 +128,12 @@ int main(int argc, char **argv) {
             if (name.starts_with("c3-") && (info.find("entry\tBook/project.c3proj\n")==string::npos ||
                 info.find("local-web/1")!=string::npos))
                 throw runtime_error("native project was replaced: " + info);
+            if (name.starts_with("defold-") || name.starts_with("gm-") || name.starts_with("cocos-")) {
+                auto key = name.starts_with("defold-") ? "defold" : name.starts_with("gm-") ? "gamemaker" : "cocos2d";
+                if (info.find(string("engine_id\t") + key + "\n") == string::npos ||
+                    info.find("local-web/1") != string::npos)
+                    throw runtime_error("project recognition changed " + info);
+            }
             if (!negative) {
                 host.open(dir.string());
                 auto frame = host.frameResponseJson(1);
@@ -155,6 +163,8 @@ int main(int argc, char **argv) {
                     }
                     if (frame.find(expected) == string::npos)
                         throw runtime_error("reference scene not restored: " + frame);
+                } else if (id == "defold" || id == "gamemaker" || id == "cocos2d") {
+                    checkNativeProject(host, name, frame);
                 } else if (id == "srpgstudio") {
                     if (info.find("runtime\tSRPG Studio ScriptCall\n") == string::npos ||
                         info.find("local-web/1") != string::npos)
