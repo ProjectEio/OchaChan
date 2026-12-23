@@ -33,6 +33,19 @@ jobs:
           cache: true
       - run: flutter pub get --enforce-lockfile
       - run: flutter analyze --no-pub
+      - name: Set up Clang 22 for the Visual Studio 18 STL
+        run: |
+          $installer = "$env:RUNNER_TEMP\LLVM-22.1.0-win64.exe"
+          curl.exe -fsSL --retry 3 -o $installer https://github.com/llvm/llvm-project/releases/download/llvmorg-22.1.0/LLVM-22.1.0-win64.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ((Get-FileHash $installer).Hash -ne 'b31d5f54942e017cb878e594529723dd629cc7b54c9bf7a331e2dc01e8ea5e75') {
+            throw 'LLVM installer checksum mismatch'
+          }
+          $llvm = "$env:RUNNER_TEMP\llvm22"
+          $proc = Start-Process $installer -ArgumentList '/S', "/D=$llvm" -Wait -PassThru -WindowStyle Hidden
+          if ($proc.ExitCode) { exit $proc.ExitCode }
+          & "$llvm\bin\clang++.exe" --version
+          "$llvm\bin" >> $env:GITHUB_PATH
       - name: Build and test native modules and generate Flutter fixtures
         run: python -B tools/build.py --test
       - run: flutter test --no-pub --reporter expanded
