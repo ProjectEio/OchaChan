@@ -1,0 +1,51 @@
+[CmdletBinding()]
+param([switch]$Offline)
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+Push-Location -LiteralPath $root
+try {
+    $env:FLUTTER_SUPPRESS_ANALYTICS = 'true'
+    if (!$env:JAVA_HOME -or !$env:ANDROID_HOME) { throw 'Set JAVA_HOME and ANDROID_HOME' }
+    $flutter = (Get-Command flutter.bat -ErrorAction Stop).Source
+    $sdk = Split-Path -Parent (Split-Path -Parent $flutter)
+    if (!(Test-Path -LiteralPath 'android/local.properties')) {
+        $properties = @(
+            'flutter.sdk=' + $sdk.Replace('\', '/')
+            'sdk.dir=' + $env:ANDROID_HOME.Replace('\', '/')
+            'flutter.buildMode=release'
+            'flutter.versionName=0.3.0'
+            'flutter.versionCode=3'
+        )
+        Set-Content -LiteralPath 'android/local.properties' -Value $properties -Encoding Ascii
+    }
+    $flags = @()
+    if ($Offline) { $flags += '--offline' }
+    & $flutter pub get @flags
+    if ($LASTEXITCODE) { throw 'Flutter dependencies failed' }
+    python -B tools/build.py
+    if ($LASTEXITCODE) { throw 'Native build failed' }
+    $savedOffline = $env:OCHA_OFFLINE
+    try {
+        if ($Offline) { $env:OCHA_OFFLINE = '1' }
+        python -B tools/build.py --plugin
+    } finally { $env:OCHA_OFFLINE = $savedOffline }
+    if ($LASTEXITCODE) { throw 'Plugin packaging failed' }
+    Push-Location -LiteralPath android
+    try {
+        & .\gradlew.bat @flags :app:assembleRelease '-Ptarget-platform=android-arm64' '-Ptarget=lib/main.dart' '-Pshrink=false' --console=plain
+        if ($LASTEXITCODE) { throw 'Gradle build failed' }
+    } finally { Pop-Location }
+    $apk = 'build/app/outputs/flutter-apk/app-release.apk'
+    & "$env:JAVA_HOME/bin/java.exe" -jar "$env:ANDROID_HOME/build-tools/35.0.0/lib/apksigner.jar" verify --verbose $apk
+    if ($LASTEXITCODE) { throw 'APK verification failed' }
+    New-Item -ItemType Directory -Path dist -Force | Out-Null
+    python -B tools/build.py --distribute-engines
+    if ($LASTEXITCODE) { throw 'Engine distribution failed' }
+    Copy-Item -LiteralPath $apk -Destination 'dist/Ocha.apk'
+    Copy-Item -LiteralPath 'build/host_libs/arm64-v8a/liblzma.so' -Destination 'dist/liblzma.so'
+    Copy-Item -LiteralPath 'build/host_libs/arm64-v8a/libvorbis.so' -Destination 'dist/libvorbis.so'
+    python -B tools/check_pack.py
+    if ($LASTEXITCODE) { throw 'ARM64 plugin verification failed' }
+    Get-Item -LiteralPath 'dist/engines/plugins.csv' | Select-Object FullName, Length
+    Get-Item -LiteralPath 'dist/Ocha.apk','dist/liblzma.so','dist/libvorbis.so' | Select-Object FullName, Length
+} finally { Pop-Location }

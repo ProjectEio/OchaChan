@@ -1,0 +1,72 @@
+import 'dart:convert';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:ocha_engine/core/models.dart';
+import 'package:ocha_engine/core/store.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+OchaContainer item(String id, String name) => OchaContainer(
+  id: id,
+  name: name,
+  entry: 'script',
+  bootTheme: BootSceneTheme.matchaWave,
+  accentColor: Colors.blue,
+);
+
+void main() {
+  test('Shelf ties keep insertion order across sorts and search', () {
+    final store = OchaStore();
+    addTearDown(store.dispose);
+    for (var i = 0; i < 48; ++i) {
+      store.addContainer(item('g-$i', i.isEven ? 'Book' : 'BOOK'));
+    }
+    final added = store.allContainers;
+    for (final sort in ShelfSort.values) {
+      store.setSort(sort);
+      expect(store.visibleItems(search: 'boOk'), added);
+    }
+  });
+
+  test(
+    'Restore scopes, remove missing IDs and keep preview positions local',
+    () async {
+      const plugin = OchaPlugin(
+        'ink',
+        'Ink',
+        '',
+        '',
+        PluginKind.engines,
+        path: '',
+      );
+      SharedPreferences.setMockInitialValues({
+        'ocha.ui.v1': jsonEncode({
+          'items': [item('g-1', 'First'), item('g-2', 'Second')],
+          'plugins': ['ink'],
+          'pluginScopes': {
+            'ink': ['g-1', 'g-9'],
+          },
+          'includeNew': ['ink'],
+          'preset': 'novel',
+          'positions': {
+            'novel': {
+              'auto': [.3, .6],
+            },
+          },
+        }),
+      });
+      final store = OchaStore(await SharedPreferences.getInstance(), [plugin]);
+      addTearDown(store.dispose);
+      expect(store.scopeCount(plugin), 1);
+      expect(store.enabledFor(plugin, 'g-1'), isTrue);
+      expect(store.enabledFor(plugin, 'g-2'), isFalse);
+      store.addContainer(item('g-3', 'Third'));
+      expect(store.enabledFor(plugin, 'g-3'), isTrue);
+      final preview = store.forPreview(store.allContainers.first);
+      addTearDown(preview.dispose);
+      expect(preview.touchButtons.first.xFrac, .3);
+      preview.moveTouchButton('auto', .7, .8);
+      expect(store.touchButtons.first.xFrac, .3);
+    },
+  );
+}

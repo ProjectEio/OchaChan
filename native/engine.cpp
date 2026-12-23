@@ -1,0 +1,1111 @@
+#include "engine.hpp"
+#include "detection.hpp"
+#include "elf_loader.hpp"
+#include "frame_buffer.hpp"
+#include "json.hpp"
+#include <ocha.h>
+#include <algorithm>
+#include <charconv>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <memory>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#else
+#include <dlfcn.h>
+#endif
+
+namespace ocha {
+using namespace std;
+
+namespace {
+
+void require(bool ok, const string &error) {
+    if (!ok)
+        throw runtime_error(error);
+}
+
+string clean(string s) {
+    for (char &ch : s)
+        if (static_cast<unsigned char>(ch) < 32)
+            ch = ' ';
+    return s;
+}
+
+bool valid(const string &name) {
+    return !name.empty() && name.size() <= 60 && name[0] >= 'a' && name[0] <= 'z' &&
+           name.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_-") == string::npos &&
+           name != "auto" && name != "direct";
+}
+
+bool hasAllowedBinaryExt(const string &entry) {
+    const auto l = detection::fold(entry);
+#ifdef _WIN32
+    return l.ends_with(".so") || l.ends_with(".dll");
+#else
+    return l.ends_with(".so");
+#endif
+}
+
+filesystem::path fsPath(const string &utf8) {
+    return filesystem::path(reinterpret_cast<const char8_t *>(utf8.c_str()));
+}
+
+string toUtf8(const filesystem::path &p) {
+    auto u8 = p.u8string();
+    return string(reinterpret_cast<const char *>(u8.data()), u8.size());
+}
+
+string detectBuiltinLibDir() {
+#ifdef _WIN32
+    HMODULE self = nullptr;
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                                GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                            reinterpret_cast<LPCWSTR>(&detectBuiltinLibDir), &self) ||
+        !self)
+        return {};
+    wchar_t buf[4096];
+    DWORD n = GetModuleFileNameW(self, buf, 4096);
+    if (!n || n >= 4096)
+        return {};
+    return toUtf8(filesystem::path(buf).parent_path());
+#else
+    Dl_info info{};
+    if (!::dladdr(reinterpret_cast<const void *>(&detectBuiltinLibDir), &info) ||
+        !info.dli_fname || !*info.dli_fname)
+        return {};
+    return toUtf8(filesystem::path(info.dli_fname).parent_path());
+#endif
+}
+
+bool validLibName(const string &name) {
+    if (name.empty() || name.size() > 128)
+        return false;
+    if (name.find("..") != string::npos || name.find_first_of("/\\:") != string::npos)
+        return false;
+    for (unsigned char c : name)
+        if (c < 32)
+            return false;
+    return true;
+}
+
+bool readLine(istream &input, string &line) {
+    while (getline(input, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (!line.empty()) return true;
+    }
+    return false;
+}
+
+Fields manifestFields(const string &path) {
+    ifstream input(fsPath(path), ios::binary);
+    require(input.good(), "无法打开 " + path);
+    Fields result;
+    for (string line; readLine(input, line);) {
+        const auto i = line.find('=');
+        if (!i || i == string::npos ||
+            !result.emplace(line.substr(0, i), clean(line.substr(i + 1))).second)
+            throw runtime_error("无效字段 " + line);
+    }
+    return result;
+}
+
+Fields readIndex(const string &root, detection::Scan &scan) {
+    ifstream index(fsPath(root + "/index.tsv"), ios::binary);
+    require(index.good(), "无法打开 " + root + "/index.tsv");
+    unsigned long long count = 0, size = 0;
+    for (string line; readLine(index, line);) {
+        const auto sep = line.find('\t');
+        if (sep == string::npos) continue;
+        unsigned long long bytes;
+        auto [end, error] = from_chars(line.data(), line.data() + sep, bytes);
+        if (error != errc{} || end != line.data() + sep || bytes > UINT64_MAX - size)
+            throw runtime_error("无效的 index.tsv 文件大小");
+        ++count;
+        size += bytes;
+        line.erase(0, sep + 1);
+        scan.visit(line);
+    }
+    scan.finish();
+
+    ifstream titles(fsPath(root + "/title.txt"), ios::binary);
+    require(titles.good(), "无法打开 " + root + "/title.txt");
+    string title;
+    return {{"title", readLine(titles, title) ? clean(title) : "本地游戏"},
+            {"count", to_string(count)}, {"size", to_string(size)},
+            {"engine", "未识别"}, {"engine_id", ""}, {"playable", "no"},
+            {"runtime", "未知"}, {"entry", ""}, {"binary", ""}, {"metadata", ""}, {"version", ""}};
+}
+
+} // namespace
+
+struct Module {
+    string dir, soPath, id, name, kind, description, version;
+    ElfModule binary;
+    OchaPlugin api{};
+    OchaHost session{};
+    bool hasEvents = false;
+
+    void release() noexcept {
+        if (session.instance) api.destroy(session.instance);
+        session = {};
+    }
+    ~Module() { release(); }
+    vector<pair<string, string>> formats;
+
+    vector<detection::Detector> detectors;
+    static int addDetector(void *context, const OchaDetector *rule) {
+        auto &m = *static_cast<Module *>(context);
+        if (!ocha_valid_detector(rule) || m.detectors.size() >= OCHA_MAX_FORMATS) return -1;
+        auto &d = m.detectors.emplace_back(*rule);
+        if (rule->preview) {
+            auto hint = make_pair(detection::fold(rule->preview), d.prefix);
+            if (find(m.formats.begin(), m.formats.end(), hint) == m.formats.end())
+                m.formats.push_back(std::move(hint));
+        }
+        return 0;
+    }
+
+    string catalogRow() const {
+        return kind + "s\t" + id + "\t" + name + "\t" + description + "\t" + version + "\t" + clean(soPath);
+    }
+
+    Fields readManifest(const string &path) {
+        auto m = manifestFields(path);
+        name = m["name"];
+        version = m["version"];
+        description = m["description"];
+        require(m["abi"] == to_string(OCHA_ABI) && valid(m["id"]) &&
+                    (m["kind"] == "engine" || m["kind"] == "plugin") &&
+                    !name.empty() && !version.empty(),
+                "无效清单 " + path);
+        return m;
+    }
+
+    void loadAndVerify(const string &expectedId, const string &expectedKind) {
+        // A plugin entry always names a file. Keep bare SONAME lookup for runtime libraries.
+        if (soPath.find_first_of("/\\:") == string::npos) soPath.insert(0, "./");
+        binary.load(soPath);
+        auto init = binary.symbolAs<OchaModuleInit>("ocha_module_register");
+        require(init != nullptr, soPath + " 缺少插件注册入口 ocha_module_register");
+        const OchaModuleEnv env{OCHA_ABI, sizeof(OchaModuleEnv), this, addDetector};
+        if (init(&env, &api) != 0) throw runtime_error(soPath + " 注册失败");
+        require(ocha_valid_exports(&api) && api.id,
+                "插件 ABI 版本不匹配 (需要 v" + to_string(OCHA_ABI) + ") " + soPath);
+        require(valid(api.id), "插件导出 ID 无效 " + string(api.id));
+        if (!expectedId.empty())
+            require(expectedId == api.id, "插件 ID 不匹配 " + expectedId);
+        id = api.id;
+        require(bool(api.create) == bool(api.destroy), id + " invalid lifecycle");
+        for (int type = 1; type < OCHA_EVENT_COUNT; ++type)
+            hasEvents |= api.events[type] != nullptr;
+        if (api.kind == OCHA_ENGINE && api.runtime && *api.runtime && api.parse && !detectors.empty())
+            kind = "engine";
+        else if (api.kind == OCHA_EXTENSION && detectors.empty() && (hasEvents || api.text))
+            kind = "plugin";
+        else
+            throw runtime_error("插件类型或必需回调无效 " + id);
+        if (!expectedKind.empty())
+            require(expectedKind == kind, "插件类型与清单不匹配 " + id);
+    }
+
+    Module(const string &base, const string &key) : dir(base + "/plugins/" + key), id(key) {
+        require(valid(id), "无效插件 ID");
+        auto m = readManifest(dir + "/ocha.ini");
+        require(m["id"] == id, "清单 ID 不匹配 " + id);
+        const string explicitPath = m["path"];
+        const string entry = m["entry"];
+        if (!explicitPath.empty()) {
+            require(hasAllowedBinaryExt(explicitPath), "插件路径必须是动态库: " + explicitPath);
+            soPath = explicitPath;
+        } else {
+            require(hasAllowedBinaryExt(entry) &&
+                        entry.find("..") == string::npos &&
+                        entry.find_first_of(":\\") == string::npos && entry[0] != '/',
+                    "无效插件入口 " + id);
+            soPath = dir + "/" + entry;
+        }
+        loadAndVerify(id, m["kind"]);
+    }
+
+    static unique_ptr<Module> fromPath(const string &path) {
+        require(hasAllowedBinaryExt(path), "插件路径必须是动态库: " + path);
+        auto m = unique_ptr<Module>(new Module());
+        m->soPath = path;
+        auto parent = fsPath(path).parent_path();
+        m->dir = toUtf8(parent);
+
+        const auto manifest = parent / "ocha.ini";
+        if (filesystem::is_regular_file(manifest)) {
+            auto fields = m->readManifest(toUtf8(manifest));
+            m->loadAndVerify(fields["id"], fields["kind"]);
+        } else {
+            m->loadAndVerify({}, {});
+            m->name = m->id;
+            m->version = "direct";
+        }
+        if (m->description.empty()) m->description = clean(path);
+        return m;
+    }
+
+  private:
+    Module() = default;
+};
+
+OchaHost *Engine::sessionFor(Module *m) {
+    auto &s = m->session;
+    if (!s.context) {
+        s = host;
+        s.data_dir = dataDir_.c_str();
+        s.save_dir = root.c_str();
+        s.plugin_dir = m->dir.c_str();
+        if (m->api.create) {
+            s.instance = m->api.create(&s);
+            if (!s.instance) {
+                s = {};
+                throw runtime_error(m->id + " session creation failed");
+            }
+        }
+    }
+    s.window = window_;
+    s.view_width = viewW_;
+    s.view_height = viewH_;
+    return &s;
+}
+
+void Engine::setSurface(void *window, unsigned width, unsigned height) {
+    window_ = window;
+    if (width > 0)
+        viewW_ = width;
+    if (height > 0)
+        viewH_ = height;
+    host.window = window_;
+    host.view_width = viewW_;
+    host.view_height = viewH_;
+    if (runner) {
+        if (runner->session.context) sessionFor(runner);
+        for (auto *m : effects)
+            if (m->session.context) sessionFor(m);
+        OchaEvent ev{};
+        ev.type = OCHA_SURFACE;
+        ev.window = window_;
+        ev.width = static_cast<float>(viewW_);
+        ev.height = static_cast<float>(viewH_);
+        dispatch(ev);
+    }
+}
+
+void Engine::clearBindings() {
+    bindings_.clear();
+    bindingIndex_.fill(0);
+}
+
+size_t Engine::bindingSlot(string_view code, int device) const {
+    static_assert(OCHA_MAX_CONTROLS <= 255 && !(OCHA_MAX_CONTROLS & (OCHA_MAX_CONTROLS - 1)));
+    constexpr size_t mask = 2 * OCHA_MAX_CONTROLS - 1;
+    size_t slot = (hash<string_view>{}(code) ^ size_t(device)) & mask;
+    while (auto index = bindingIndex_[slot]) {
+        const auto &b = bindings_[index - 1];
+        if (b.device == device && b.code == code) break;
+        slot = (slot + 1) & mask;
+    }
+    return slot;
+}
+
+int Engine::bindInput(int action, int device, string_view code, string_view label) {
+    if (action <= 0 || !ocha_valid_input_device(device) ||
+        code.empty() || code.size() > 64 || label.size() > 512)
+        return OCHA_API_ERROR;
+    auto &index = bindingIndex_[bindingSlot(code, device)];
+    if (index) {
+        auto &b = bindings_[index - 1];
+        if (b.action == action && b.label == label) return 0;
+        b.action = action;
+        b.label = label;
+    } else {
+        if (bindings_.size() >= OCHA_MAX_CONTROLS) return OCHA_API_ERROR;
+        bindings_.push_back({action, device, string(code), string(label)});
+        index = static_cast<uint8_t>(bindings_.size());
+    }
+    panelChange_ = PanelChanged;
+    return 0;
+}
+
+void Engine::unbindInput(int action) {
+    if (!erase_if(bindings_, [action](const auto &b) { return b.action == action; })) return;
+    bindingIndex_.fill(0);
+    for (size_t i = 0; i < bindings_.size(); ++i) {
+        const auto &b = bindings_[i];
+        bindingIndex_[bindingSlot(b.code, b.device)] = static_cast<uint8_t>(i + 1);
+    }
+    panelChange_ = PanelChanged;
+}
+
+int Engine::resolveAction(string_view code, int device) const {
+    if (code.empty() || !ocha_valid_input_device(device)) return OCHA_ACT_NONE;
+    const auto index = bindingIndex_[bindingSlot(code, device)];
+    return index ? bindings_[index - 1].action : OCHA_ACT_NONE;
+}
+
+bool Engine::dispatchInput(const string &code, int phase, float x, float y, int device) {
+    if (!ocha_valid_input_device(device) ||
+        phase < OCHA_PHASE_DOWN || phase > OCHA_PHASE_MOVE ||
+        (code.empty() && (device != OCHA_DEV_POINTER || phase != OCHA_PHASE_MOVE)))
+        return false;
+    OchaEvent ev{};
+    ev.type = OCHA_INPUT;
+    ev.device = device;
+    if (!code.empty()) {
+        ev.code = code.c_str();
+        ev.action = resolveAction(code, ev.device);
+    }
+    ev.phase = phase;
+    ev.x = x * 1280.0f;
+    ev.y = y * 720.0f;
+    ev.width = static_cast<float>(viewW_);
+    ev.height = static_cast<float>(viewH_);
+    return dispatch(ev);
+}
+
+int Engine::publishControls(const OchaControl *items, unsigned count) {
+    if (count > OCHA_MAX_CONTROLS || (count && !items)) return OCHA_API_ERROR;
+    // A repeated declaration (e.g. from draw) does not allocate or cross the Flutter bridge.
+    bool same = count == controls_.size(), valuesChanged = false;
+    for (unsigned i = 0; same && i < count; ++i) {
+        const auto &a = items[i];
+        const auto &b = controls_[i];
+        same = a.kind == b.kind && a.id == b.id && a.label && a.label == b.label &&
+               a.min == b.min && a.max == b.max && a.step == b.step &&
+               a.count == b.options.size();
+        if (same && a.value != b.value) {
+            if (a.kind != OCHA_BUTTON && !b.accepts(a.value)) return OCHA_API_ERROR;
+            valuesChanged = true;
+        }
+        for (unsigned j = 0; same && j < a.count; ++j)
+            same = a.options && a.options[j] && a.options[j] == b.options[j];
+    }
+    if (same) {
+        // Keep the existing strings and bindings. Validate all values before committing.
+        if (valuesChanged) {
+            for (unsigned i = 0; i < count; ++i) controls_[i].value = items[i].value;
+            if (!panelChange_) panelChange_ = PanelValues;
+        }
+        return 0;
+    }
+    vector<PanelControl> next;
+    next.reserve(count);
+    for (unsigned i = 0; i < count; ++i) {
+        const auto &a = items[i];
+        if (a.id <= 0 || !a.label || !*a.label || strlen(a.label) > 1024 ||
+            a.kind < OCHA_BUTTON || a.kind > OCHA_SELECT ||
+            any_of(next.begin(), next.end(), [&](const auto &b) { return b.id == a.id; }))
+            return OCHA_API_ERROR;
+        PanelControl b{a.kind, a.id, a.value, a.min, a.max, a.step, a.label, {}};
+        if (a.kind == OCHA_SELECT) {
+            if (!a.options || !a.count || a.count > 128 || a.min != 0 ||
+                a.max != int(a.count) - 1 || a.step != 1) return OCHA_API_ERROR;
+            for (unsigned j = 0; j < a.count; ++j) {
+                if (!a.options[j] || strlen(a.options[j]) > 512) return OCHA_API_ERROR;
+                b.options.emplace_back(a.options[j]);
+            }
+        } else if (a.count) return OCHA_API_ERROR;
+        if (a.kind == OCHA_TOGGLE && (a.min || a.max != 1 || a.step != 1)) return OCHA_API_ERROR;
+        if (a.kind != OCHA_BUTTON && (!b.accepts(a.value) || !b.accepts(a.max))) return OCHA_API_ERROR;
+        if (a.kind == OCHA_SLIDER && a.min >= a.max) return OCHA_API_ERROR;
+        next.push_back(std::move(b));
+    }
+    controls_ = std::move(next);
+    panelChange_ = PanelChanged;
+    return 0;
+}
+
+string Engine::controlsJson() const {
+    string out = "{\"plugin\":" + quoteJson(runner->id) + ",\"revision\":" + to_string(revision_) +
+                 ",\"bindings\":" + bindingsJson() + ",\"items\":[";
+    for (size_t i = 0; i < controls_.size(); ++i) {
+        const auto &c = controls_[i];
+        if (i) out += ',';
+        out += "{\"id\":" + to_string(c.id) + ",\"kind\":" + to_string(c.kind) +
+               ",\"label\":" + quoteJson(c.label) + ",\"value\":" + to_string(c.value) +
+               ",\"min\":" + to_string(c.min) + ",\"max\":" + to_string(c.max) +
+               ",\"step\":" + to_string(c.step) + ",\"options\":[";
+        for (size_t j = 0; j < c.options.size(); ++j) {
+            if (j) out += ',';
+            out += quoteJson(c.options[j]);
+        }
+        out += "]}";
+    }
+    return out + "]}";
+}
+
+bool Engine::hasAction(int id) const {
+    return any_of(controls_.begin(), controls_.end(),
+                  [id](const auto &c) { return c.id == id && c.kind == OCHA_BUTTON; }) ||
+           any_of(bindings_.begin(), bindings_.end(), [id](const auto &b) { return b.action == id; });
+}
+
+bool Engine::dispatchControl(int id, int phase, int value, unsigned revision, int device) {
+    if (!runner || id <= 0 || !ocha_valid_input_device(device)) return false;
+    OchaEvent event{};
+    event.action = id;
+    event.device = device;
+    if (!phase) {
+        if (revision != revision_ || !runner->api.events[OCHA_CONFIG]) return false;
+        const auto found = find_if(controls_.begin(), controls_.end(),
+                                   [id](const auto &c) { return c.id == id; });
+        if (found == controls_.end() || found->kind == OCHA_BUTTON || !found->accepts(value))
+            return false;
+        event.type = OCHA_CONFIG;
+        event.value = value;
+    } else {
+        const auto key = pair{id, device};
+        if (phase == OCHA_PHASE_DOWN) {
+            if (revision != revision_ || !hasAction(id) ||
+                std::find(heldActions_.begin(), heldActions_.end(), key) != heldActions_.end())
+                return false;
+            heldActions_.push_back(key);
+        } else if (phase == OCHA_PHASE_UP || phase == OCHA_PHASE_CANCEL) {
+            if (!erase(heldActions_, key)) return false;
+            if (revision != revision_ || !hasAction(id)) phase = OCHA_PHASE_CANCEL;
+        } else return false;
+        event.type = OCHA_INPUT;
+        event.phase = phase;
+    }
+    return dispatch(event);
+}
+
+string Engine::bindingsJson() const {
+    string out = "[";
+    for (size_t i = 0; i < bindings_.size(); ++i) {
+        if (i)
+            out += ',';
+        const auto &b = bindings_[i];
+        out += "{\"action\":" + to_string(b.action) + ",\"device\":" + to_string(b.device) +
+               ",\"code\":" + quoteJson(b.code) + ",\"label\":" + quoteJson(b.label) + "}";
+    }
+    return out + "]";
+}
+
+void Engine::updateFrame(float dt) {
+    textCount_ = 0;
+    if (runner) {
+        OchaEvent ev{};
+        ev.type = OCHA_FRAME;
+        ev.dt = clamp(dt, 0.f, .1f);
+        ev.window = window_;
+        ev.width = static_cast<float>(viewW_);
+        ev.height = static_cast<float>(viewH_);
+        dispatch(ev);
+    }
+
+    // Retiring a pressed command must balance its down event even if the
+    // widget disappears before the user lifts their finger.
+    if (panelChange_ && !heldActions_.empty()) {
+        erase_if(heldActions_, [&](const auto &key) {
+            if (hasAction(key.first)) return false;
+            OchaEvent cancel{};
+            cancel.type = OCHA_INPUT;
+            cancel.phase = OCHA_PHASE_CANCEL;
+            cancel.action = key.first;
+            cancel.device = key.second;
+            dispatch(cancel);
+            return true;
+        });
+    }
+    if (texts_.size() != textCount_) {
+        texts_.resize(textCount_);
+        textChanged_ = true;
+    }
+    if (panelChange_ && runner) ++revision_;
+}
+
+void Engine::finishFrame() {
+    notifications_.clear();
+    animation_ = -1;
+    timerMs_ = 0;
+    if (textChanged_)
+        for (auto &t : texts_) t.changed = 0;
+    modal_ = textChanged_ = fontChanged_ = false;
+    panelChange_ = 0;
+}
+
+void Engine::writePanel(FrameBuffer &out) const {
+    out.text(runner->id);
+    out.number(revision_);
+    out.number(static_cast<uint32_t>(bindings_.size()));
+    for (const auto &b : bindings_) {
+        out.integer(b.action);
+        out.integer(b.device);
+        out.text(b.code);
+        out.text(b.label);
+    }
+    out.number(static_cast<uint32_t>(controls_.size()));
+    for (const auto &c : controls_) {
+        out.integer(c.id);
+        out.integer(c.kind);
+        out.text(c.label);
+        out.integer(c.value);
+        out.integer(c.min);
+        out.integer(c.max);
+        out.integer(c.step);
+        out.number(static_cast<uint32_t>(c.options.size()));
+        for (const auto &option : c.options) out.text(option);
+    }
+}
+
+int Engine::framePacket(FrameBuffer &out, float dt) {
+    out.length = 0;
+    updateFrame(dt);
+    int flags = (animation_ == 1 ? Animating : 0) | (modal_ ? Modal : 0) | (timerMs_ << TimerShift);
+    if (textChanged_) {
+        flags |= TextChanged;
+        out.number(static_cast<uint32_t>(texts_.size()));
+        for (const auto &t : texts_) {
+            out.append(&t.changed, 1);
+            if (t.changed & 1) out.integer(t.centered);
+            if (t.changed & 2) out.scalar(t.x);
+            if (t.changed & 4) out.scalar(t.y);
+            if (t.changed & 8) out.scalar(t.size);
+            if (t.changed & 16) out.scalar(t.maxW);
+            if (t.changed & 32) out.number(t.argb);
+            if (t.changed & 64) out.text(t.text);
+        }
+    }
+    if (fontChanged_) {
+        flags |= FontChanged;
+        out.append(&font_.offset, sizeof(font_.offset));
+        out.number(font_.length);
+        out.text(font_.file);
+    }
+    if (runner && panelChange_) {
+        flags |= panelChange_;
+        if (panelChange_ == PanelValues) {
+            out.number(revision_);
+            for (const auto &control : controls_) out.integer(control.value);
+        } else {
+            writePanel(out);
+        }
+    }
+    if (!notifications_.empty()) {
+        flags |= Notices;
+        out.number(static_cast<uint32_t>(notifications_.size()));
+        for (const auto &n : notifications_) {
+            out.text(ocha_notice_name(n.kind));
+            out.text(n.value);
+            if (n.kind == OCHA_NOTICE_OPEN_PLAYER) out.text(runner->id);
+        }
+    }
+    finishFrame();
+    return flags;
+}
+
+unsigned Engine::eventMask() const noexcept {
+    unsigned events = 0;
+    static_assert(OCHA_EVENT_COUNT <= 32);
+    for (int i = 1; i < OCHA_EVENT_COUNT; ++i)
+        if ((runner && !webRunner_ && runner->api.events[i]) || !listeners_[i].empty())
+            events |= 1u << i;
+    return events;
+}
+
+string Engine::frameResponseJson(int64_t sessionId, float dt) {
+    updateFrame(dt);
+    if (timerMs_) notifications_.push_back({OCHA_NOTICE_TIMER, to_string(timerMs_)});
+    if (animation_ >= 0) notifications_.push_back({OCHA_NOTICE_ANIMATING, animation_ ? "1" : "0"});
+    if (modal_) notifications_.push_back({OCHA_NOTICE_MODAL, "1"});
+    ostringstream ss;
+    ss << "{\"id\":" << sessionId << ",\"width\":1280,\"height\":720,\"font\":";
+    if (font_.valid) {
+        ss << "{\"file\":" << quoteJson(font_.file) << ",\"offset\":" << font_.offset
+           << ",\"length\":" << font_.length << "}";
+    } else {
+        ss << "null";
+    }
+    ss << ",\"texts\":[";
+    for (size_t i = 0; i < texts_.size(); ++i) {
+        if (i)
+            ss << ',';
+        const auto &t = texts_[i];
+        ss << '[' << (t.centered ? 1 : 0) << ',' << t.x << ',' << t.y << ',' << t.size << ','
+           << t.maxW << ',' << t.argb << ',' << quoteJson(t.text) << ']';
+    }
+    ss << "],\"notifications\":[";
+    for (size_t i = 0; i < notifications_.size(); ++i) {
+        if (i)
+            ss << ',';
+        const auto &n = notifications_[i];
+        ss << '[' << quoteJson(ocha_notice_name(n.kind)) << ',' << quoteJson(n.value);
+        if (n.kind == OCHA_NOTICE_OPEN_PLAYER)
+            ss << ',' << quoteJson(runner->id);
+        ss << ']';
+    }
+    ss << ']';
+    if (runner && panelChange_) ss << ",\"panel\":" << controlsJson();
+    finishFrame();
+    ss << '}';
+    return ss.str();
+}
+
+string Engine::inspectPlugin(const string &soPath) {
+    return Module::fromPath(soPath)->catalogRow();
+}
+
+string Engine::resolveLib(const string &name) const {
+    if (libDir_.empty() || !validLibName(name))
+        return {};
+    // Short SDK names select the platform filename. Explicit filenames are exact.
+    string file = name;
+    if (name.find('.') == string::npos) {
+#ifdef _WIN32
+        file += ".dll";
+#else
+        file = "lib" + name + ".so";
+#endif
+    }
+    const auto full = fsPath(libDir_) / fsPath(file);
+    error_code ec;
+    return filesystem::is_regular_file(full, ec) ? toUtf8(full) : string{};
+}
+
+void *Engine::openLib(const string &nameOrPath) {
+    const bool path = nameOrPath.find_first_of("/\\:") != string::npos;
+    string target = path ? nameOrPath : resolveLib(nameOrPath);
+#ifndef _WIN32
+    // A system SONAME such as libc.so is resolved by the linker, outside libDir_.
+    if (target.empty() && nameOrPath.ends_with(".so") && validLibName(nameOrPath))
+        target = nameOrPath;
+#endif
+    if (target.empty()) return nullptr;
+    try {
+        auto mod = make_unique<ElfModule>();
+        mod->load(target);
+        void *handle = mod.get();
+        libHandles_.emplace(handle, std::move(mod));
+        return handle;
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+void *Engine::libSymbol(void *handle, const char *sym) const noexcept {
+    auto it = libHandles_.find(handle);
+    return it != libHandles_.end() ? it->second->symbol(sym) : nullptr;
+}
+
+void Engine::closeLib(void *handle) noexcept {
+    libHandles_.erase(handle);
+}
+
+Engine::Engine(const string &code, const string *enabled) : libDir_(detectBuiltinLibDir()) {
+    unordered_set<string> selected, loaded;
+    vector<string> directPaths;
+    if (enabled) {
+        istringstream input(*enabled);
+        for (string item; getline(input, item, ',');) {
+            if (item.find_first_of("/\\") != string::npos || hasAllowedBinaryExt(item))
+                directPaths.push_back(item);
+            else if (!item.empty())
+                selected.insert(item);
+        }
+    }
+    auto add = [&](unique_ptr<Module> module) {
+        if (!loaded.emplace(module->id).second) throw runtime_error("插件重复 " + module->id);
+        if (enabled && module->api.kind == OCHA_EXTENSION) effects.push_back(module.get());
+        modules.push_back(std::move(module));
+    };
+    if (!code.empty() && (!enabled || !selected.empty())) {
+        ifstream active(fsPath(code + "/plugins/active.txt"), ios::binary);
+        for (string id; readLine(active, id);)
+            if (!enabled || selected.contains(id)) add(make_unique<Module>(code, id));
+    }
+    for (const auto &path : directPaths) add(Module::fromPath(path));
+
+    for (auto *m : effects) {
+        if (m->api.text) filters_.push_back(m->api.text);
+        for (int i = 1; i < OCHA_EVENT_COUNT; ++i)
+            if (m->api.events[i]) listeners_[i].push_back(m);
+    }
+
+    host.abi = OCHA_ABI;
+    host.size = sizeof(host);
+    host.context = this;
+    host.data_dir = "";
+    host.save_dir = "";
+    host.plugin_dir = "";
+    host.lib_dir = libDir_.c_str();
+    host.window = nullptr;
+    host.view_width = viewW_;
+    host.view_height = viewH_;
+    host.lib_path = [](void *p, const char *name) -> const char * {
+        if (!name) return nullptr;
+        auto &e = *static_cast<Engine *>(p);
+        auto [it, inserted] = e.libPaths_.try_emplace(name);
+        if (inserted) it->second = e.resolveLib(name);
+        return it->second.empty() ? nullptr : it->second.c_str();
+    };
+    host.lib_open = [](void *p, const char *nameOrPath) -> void * {
+        return nameOrPath ? static_cast<Engine *>(p)->openLib(nameOrPath) : nullptr;
+    };
+    host.lib_sym = [](void *p, void *handle, const char *symbol) -> void * {
+        return static_cast<Engine *>(p)->libSymbol(handle, symbol);
+    };
+    host.lib_close = [](void *p, void *handle) { static_cast<Engine *>(p)->closeLib(handle); };
+    host.has_capability = [](void *p, OchaCapability cap) -> int {
+        const auto &e = *static_cast<Engine *>(p);
+        switch (cap) {
+        case OCHA_CAP_LOCAL_WEB:
+#if defined(__ANDROID__) || defined(OCHA_WEB_HOST_TEST)
+            return e.hasHtml_ ? 1 : 0;
+#else
+            return 0;
+#endif
+        case OCHA_CAP_FILE_INDEX:
+            return e.fileIndex_.empty() ? 0 : 1;
+        default:
+            return 0;
+        }
+    };
+    host.list_files = [](void *p, const char *name) -> const char * {
+        return detection::listFiles(static_cast<Engine *>(p)->fileIndex_, name);
+    };
+    host.get_field = [](void *p, OchaField field) -> const char * {
+        const char *key = ocha_field_name(field);
+        if (!key)
+            return "";
+        auto &f = static_cast<Engine *>(p)->fields;
+        auto it = f.find(key);
+        return it != f.end() ? it->second.c_str() : "";
+    };
+    host.set_field = [](void *p, OchaField field, const char *value) -> int {
+        if (field == OCHA_FIELD_STAGE)
+            return OCHA_API_ERROR;
+        const char *key = ocha_field_name(field);
+        if (!key || !value)
+            return OCHA_API_ERROR;
+        static_cast<Engine *>(p)->fields[key] = clean(value);
+        return 0;
+    };
+    host.notify = [](void *p, OchaNotice notice, const char *value) {
+        auto &e = *static_cast<Engine *>(p);
+        if (!ocha_notice_name(notice))
+            return;
+        // Only the selected engine may request its own platform player.
+        if (notice == OCHA_NOTICE_OPEN_PLAYER && (!e.startingRunner_ || !ocha_valid_path(value)))
+            return;
+        const char *v = value ? value : "";
+        if (notice == OCHA_NOTICE_ANIMATING)
+            e.animation_ = v[0] == '1' && !v[1];
+        else if (notice == OCHA_NOTICE_MODAL)
+            e.modal_ = true;
+        else if (notice == OCHA_NOTICE_TIMER) {
+            int ms;
+            const char *end = v + strlen(v);
+            auto parsed = from_chars(v, end, ms);
+            e.timerMs_ = parsed.ec == errc{} && parsed.ptr == end ? clamp(ms, 50, 30000) : 0;
+        } else
+            e.notifications_.push_back({notice, v});
+    };
+    host.set_font = [](void *p, const char *absFile, unsigned long long offset, unsigned length) {
+        auto &e = *static_cast<Engine *>(p);
+        if (!absFile || !*absFile || !length) {
+            if (e.font_.valid) {
+                e.font_ = {};
+                e.fontChanged_ = true;
+            }
+            return;
+        }
+        if (e.font_.valid && e.font_.offset == offset && e.font_.length == length &&
+            e.font_.file == absFile) return;
+        e.font_ = FontSpec{absFile, offset, length, true};
+        e.fontChanged_ = true;
+    };
+    host.draw_text = [](void *p, int centered, float x, float y, float size, float maxW,
+                        unsigned argb, const char *utf8) {
+        auto &e = *static_cast<Engine *>(p);
+        if (!utf8 || !*utf8) return;
+        if (e.textCount_ == e.texts_.size()) {
+            e.texts_.emplace_back();
+            e.textChanged_ = true;
+        }
+        auto &t = e.texts_[e.textCount_++];
+        string filtered;
+        for (auto filter : e.filters_) {
+            if (auto *out = filter(utf8)) {
+                filtered = out;
+                utf8 = filtered.c_str();
+            }
+        }
+        if (t.centered != bool(centered)) { t.changed |= 1; t.centered = centered != 0; }
+        if (t.x != x) { t.changed |= 2; t.x = x; }
+        if (t.y != y) { t.changed |= 4; t.y = y; }
+        if (t.size != size) { t.changed |= 8; t.size = size; }
+        if (t.maxW != maxW) { t.changed |= 16; t.maxW = maxW; }
+        if (t.argb != argb) { t.changed |= 32; t.argb = argb; }
+        if (t.text != utf8) { t.changed |= 64; t.text = utf8; }
+        if (t.changed) e.textChanged_ = true;
+    };
+    host.bind = [](void *p, const OchaInputBinding *b) -> int {
+        if (!b || !b->code)
+            return -1;
+        return static_cast<Engine *>(p)->bindInput(b->action, b->device, b->code,
+                                                   b->label ? b->label : "");
+    };
+    host.unbind = [](void *p, int action) { static_cast<Engine *>(p)->unbindInput(action); };
+    host.ui = [](void *p, const OchaControl *items, unsigned count) {
+        return static_cast<Engine *>(p)->publishControls(items, count);
+    };
+    host.input_action = [](void *p, int device, const char *code) -> int {
+        return code ? static_cast<Engine *>(p)->resolveAction(code, device) : OCHA_ACT_NONE;
+    };
+    host.bindings = [](void *p, OchaInputBinding *out, unsigned cap) -> unsigned {
+        auto &list = static_cast<Engine *>(p)->bindings_;
+        unsigned count = 0;
+        if (out) {
+            for (; count < cap && count < list.size(); ++count) {
+                out[count].action = list[count].action;
+                out[count].device = list[count].device;
+                out[count].code = list[count].code.c_str();
+                out[count].label = list[count].label.c_str();
+            }
+        }
+        return static_cast<unsigned>(list.size());
+    };
+}
+
+void Engine::releaseSession() noexcept {
+    for (auto &m : modules) m->release();
+    clearBindings();
+    heldActions_.clear();
+    controls_.clear();
+    panelChange_ = 0;
+    fileIndex_.clear();
+    webRunner_ = false;
+    startingRunner_ = false;
+    texts_.clear();
+    textCount_ = 0;
+    animation_ = -1;
+    timerMs_ = 0;
+    modal_ = fontChanged_ = textChanged_ = false;
+    notifications_.clear();
+    font_ = FontSpec{};
+    runner = nullptr;
+    window_ = nullptr;
+    host.window = nullptr;
+    host.data_dir = "";
+    host.save_dir = "";
+    host.plugin_dir = "";
+}
+
+Engine::~Engine() {
+    releaseSession();
+}
+
+string Engine::catalog() const {
+    string result;
+    for (const auto &m : modules) result.append(m->catalogRow()).push_back('\n');
+    return result;
+}
+
+string Engine::formatsJson() const {
+    string out = "[";
+    for (auto &m : modules) {
+        for (const auto &[file, bytes] : m->formats) {
+            if (out.size() > 1)
+                out += ',';
+            out += "[" + quoteJson(m->id) + "," + quoteJson(m->name) + "," + quoteJson(file) + ",[";
+            for (size_t i = 0; i < bytes.size(); ++i) {
+                if (i)
+                    out += ',';
+                out += to_string(static_cast<unsigned char>(bytes[i]));
+            }
+            out += "]]";
+        }
+    }
+    return out + "]";
+}
+
+void Engine::moduleError(const Module &module, const char *stage) const {
+    string message = module.name + stage;
+    if (auto it = fields.find("reason"); it != fields.end() && !it->second.empty())
+        message.append("，").append(it->second);
+    throw runtime_error(message);
+}
+
+int Engine::call(Module *m, ocha_stage_fn fn) {
+    const int result = fn(sessionFor(m));
+    if (result < 0) moduleError(*m, " 处理失败");
+    return result;
+}
+
+// Only an explicit decline permits a later candidate. An index-only result
+// owns its metadata and its reason even when there is no playable session.
+bool Engine::tryEntry(Module *m, const detection::Match &match, const Fields &initial) {
+    const auto &rule = *match.rule;
+    auto setEntry = [&] {
+        fields = initial;
+        fields["engine"] = m->name;
+        fields["engine_id"] = m->id;
+        fields["entry"] = match.entry;
+        fields["format"] = rule.tag;
+    };
+    setEntry();
+    if (rule.page == OCHA_NATIVE) {
+        fields["runtime"] = m->api.runtime;
+        fields["metadata"] = rule.source ? "source" : match.entry;
+    } else if (rule.page == OCHA_HTML_PARSE) {
+        fields["stage"] = "page";
+    }
+    const int result = rule.page == OCHA_HTML ? OCHA_READY : call(m, m->api.parse);
+    if (rule.page == OCHA_HTML_PARSE) fields.erase("stage");
+    switch (result) {
+    case OCHA_DECLINED:
+        m->release();
+        controls_.clear();
+        clearBindings();
+        return false;
+    case OCHA_INDEX_ONLY:
+        return true;
+    case OCHA_READY:
+        break;
+    default:
+        throw runtime_error(m->name + " 返回无效解析结果");
+    }
+    if (rule.page == OCHA_NATIVE) {
+        if (m->hasEvents) runner = m;
+        return true;
+    }
+    // Web verification may populate native fields. Publish only the page.
+    if (rule.page == OCHA_HTML_PARSE) setEntry();
+    fields["runtime"] = "Android WebView";
+    fields["metadata"] = "local-web/1";
+    webRunner_ = true;
+    runner = m;
+    return true;
+}
+
+void Engine::selectRunner(const string &path, bool rescan) {
+    releaseSession();
+    root = path;
+    dataDir_ = path + "/data";
+    if (!detectors_) {
+        detectors_ = make_unique<detection::Plan>();
+        for (size_t i = 0; i < modules.size(); ++i)
+            detectors_->add(i, modules[i]->detectors);
+    }
+    detection::Scan scan(*detectors_, dataDir_, modules.size());
+    const auto initial = readIndex(root, scan);
+    hasHtml_ = scan.hasHtml;
+    fileIndex_ = std::move(scan.fileIndex);
+
+    // Each engine gets its original first, then local pages in priority order.
+    Module *selected = nullptr;
+    for (size_t i = 0; i < modules.size(); ++i) {
+        auto *m = modules[i].get();
+        const auto &match = scan.matches[i];
+        if (match.rule && tryEntry(m, match, initial)) {
+            selected = m;
+            break;
+        }
+        const auto pages = scan.pageCandidates.find(i);
+        if (pages == scan.pageCandidates.end()) continue;
+        for (const auto &page : pages->second) {
+            if (!tryEntry(m, page, initial)) continue;
+            selected = m;
+            break;
+        }
+        if (selected) break;
+    }
+    if (!selected) fields = initial;
+    if (selected && !runner) {
+        controls_.clear();
+        clearBindings();
+    }
+    if (!rescan && selected && selected->api.prepare)
+        call(selected, selected->api.prepare);
+    fileIndex_.clear();
+    fields["playable"] = runner ? "yes" : "no";
+}
+
+string Engine::analyze(const string &path, bool rescan) {
+    selectRunner(path, rescan);
+    string output;
+    for (const auto &[key, value] : fields)
+        output.append(key).append("\t").append(value).append("\n");
+    return output;
+}
+
+void Engine::open(const string &path) {
+    try {
+        selectRunner(path, true);
+        require(!fields["engine_id"].empty(), "请为此容器启用匹配的加载器");
+        require(runner != nullptr,
+                fields["reason"].empty()
+                    ? fields["engine"] + " 已识别游戏，但暂不支持此格式或场景"
+                    : fields["reason"]);
+        OchaEvent ev{};
+        ev.type = OCHA_START;
+        ev.window = window_;
+        ev.width = static_cast<float>(viewW_);
+        ev.height = static_cast<float>(viewH_);
+        dispatch(ev);
+    } catch (...) {
+        releaseSession();
+        throw;
+    }
+}
+
+bool Engine::dispatch(const OchaEvent &event) {
+    if (!runner) throw runtime_error("未启动容器");
+    if (event.type <= 0 || event.type >= OCHA_EVENT_COUNT) return false;
+    if (event.type == OCHA_DOWN || event.type == OCHA_TOUCH || event.type == OCHA_CANCEL) {
+        const int phase = event.type == OCHA_DOWN ? OCHA_PHASE_DOWN :
+                          event.type == OCHA_TOUCH ? OCHA_PHASE_UP : OCHA_PHASE_CANCEL;
+        if (event.device != OCHA_DEV_POINTER || event.phase != phase) return false;
+    }
+    auto send = [&](Module *m) {
+        if (m == runner && webRunner_) {
+            if (event.type == OCHA_START)
+                return ocha_notify(&host, OCHA_NOTICE_OPEN_WEB, fields.at("entry").c_str());
+            return 0;
+        }
+        const auto handler = m->api.events[event.type];
+        if (!handler) return 0;
+        auto *session = m->session.context ? &m->session : sessionFor(m);
+        if (event.type == OCHA_START) startingRunner_ = m == runner;
+        const int result = handler(session, &event);
+        if (event.type == OCHA_START) startingRunner_ = false;
+        if (result < 0) moduleError(*m, " 运行失败");
+        return result;
+    };
+    const bool input = event.type == OCHA_TOUCH || event.type == OCHA_INPUT;
+    if (input || event.type == OCHA_START || event.type == OCHA_SURFACE) {
+        for (auto *m : listeners_[event.type])
+            if (send(m) > 0 && input)
+                return true;
+        send(runner);
+    } else {
+        send(runner);
+        for (auto *m : listeners_[event.type])
+            send(m);
+    }
+    if (event.type == OCHA_STOP) {
+        releaseSession();
+        return false;
+    }
+    return true;
+}
+} // namespace ocha

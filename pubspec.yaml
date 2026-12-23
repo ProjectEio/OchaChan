@@ -1,0 +1,26 @@
+name: ocha_engine
+description: Ocha plugin-driven application container
+publish_to: none
+version: 0.3.0+3
+environment:
+  sdk: ">=3.13.0 <4.0.0"
+dependencies:
+  flutter:
+    sdk: flutter
+  archive: 4.0.7
+  fast_gbk: 1.0.0
+  ffi: 2.2.0
+  material_ui: 1.13.0
+  file_selector: 1.0.4
+  path_provider: 2.1.6
+  shared_preferences: 2.5.3
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/app_icon.png
+dependency_overrides:
+  file_selector_android:
+    path: third_party/file_selector_android

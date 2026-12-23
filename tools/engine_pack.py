@@ -1,0 +1,210 @@
+"""Build one ABI 8 engine from each plugins/<id>/src/plugin.cpp and ocha.ini."""
+import importlib
+import os
+import re
+import shutil
+import tomllib
+import zipfile
+from concurrent.futures import ThreadPoolExecutor
+from functools import cache
+from pathlib import Path
+
+if __package__:
+    from .charsets import generate_cp932, generate_system4
+else:
+    from charsets import generate_cp932, generate_system4
+
+ROOT = Path(__file__).resolve().parents[1]
+PLUGINS = ROOT / "plugins"
+SHARED = PLUGINS / "shared"
+# Discovery only. A selected build never generates or edits any plugin source.
+ALL_ENGINES = tuple(sorted(p.parent.name for p in PLUGINS.glob("*/ocha.ini")))
+
+
+@cache
+def recipe(key):
+    """Build-only metadata from the checkout. Never read from an installed ZIP."""
+    file = PLUGINS / key / "build.toml"
+    return tomllib.loads(file.read_text(encoding="utf8")) if file.is_file() else {}
+
+
+def native_player(key):
+    config = recipe(key)
+    if "native" in config:
+        if not isinstance(config["native"], bool):
+            raise ValueError(f"Invalid native flag for {key}")
+        return config["native"]
+    return any(
+        (PLUGINS / key / "src" / name).is_file() for name in ("script.hpp", "player.hpp"))
+
+
+def android_builder(key):
+    name = recipe(key).get("android_builder")
+    if name is not None and (not re.fullmatch("[a-z][a-z0-9_]*", name)
+                             or not (ROOT / "tools" / (name + ".py")).is_file()):
+        raise ValueError(f"Invalid Android builder for {key}")
+    return name
+
+
+CATALOG = tuple(key for key in ALL_ENGINES if recipe(key).get("matrix", True))
+
+
+def runtime_files(key):
+    for name, source in recipe(key).get("runtime_files", {}).items():
+        if not re.fullmatch(r"lib[\w-]+\.so|assets/licenses/[\w.-]+\.txt", name):
+            raise ValueError(f"{key}: invalid runtime entry {name}")
+        base = ROOT / "build" / key
+        path = (base / source).resolve()
+        if not path.is_relative_to(base.resolve()):
+            raise ValueError(f"{key}: invalid runtime path {source}")
+        yield name, path
+
+
+def verify_entries(key, archive):
+    folder = PLUGINS / key
+    names = archive.namelist()
+    expected = {"ocha.ini", key + ".so"}
+    for name, _ in runtime_files(key):
+        expected.add(name)
+        if name.endswith(".so"):
+            with archive.open(name) as library:
+                header = library.read(20)
+            if header[:6] != b"\x7fELF\x02\x01" or header[16:20] != b"\x03\x00\xb7\x00":
+                raise ValueError(f"{key}: invalid ARM64 runtime {name}")
+    for asset in (folder / "assets").rglob("*"):
+        if asset.is_file():
+            rel = asset.relative_to(folder).as_posix()
+            expected.add(rel)
+            if archive.read(rel) != asset.read_bytes():
+                raise ValueError(f"{key}: stale asset {rel}")
+    if recipe(key).get("licenses"):
+        licenses = {n for n in names if n.startswith("assets/licenses/") and
+                    not any(p in ("", ".", "..") for p in n.split("/")) and
+                    "\\" not in n and ":" not in n and
+                    re.fullmatch(r"(license|copying|copyright)([.-][\w.-]+)?", n.split("/")[-1], re.I)}
+        if not licenses:
+            raise ValueError(f"{key}: missing third-party licenses")
+        expected.update(licenses)
+    if len(names) != len(expected) or set(names) != expected or archive.testzip():
+        raise ValueError(f"Unexpected or damaged files in {archive.filename}")
+
+
+def manifest_fields(key, text):
+    fields = {}
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        name, sep, value = line.partition("=")
+        if not sep or not name or name in fields:
+            raise ValueError(f"{key}: malformed or duplicate manifest field {name!r}")
+        fields[name] = value
+    expected = {"id": key, "abi": "8", "kind": "engine", "entry": key + ".so"}
+    if (not re.fullmatch("[a-z][a-z0-9_-]{0,59}", key)
+            or not fields.items() >= expected.items() or not fields.get("name")
+            or not fields.get("version")):
+        raise ValueError(f"Invalid plugin manifest for {key}")
+    return fields
+
+
+def read_manifest(key):
+    folder = PLUGINS / key
+    text = (folder / "ocha.ini").read_text(encoding="utf-8-sig")
+    fields = manifest_fields(key, text)
+    source = (folder / "src/plugin.cpp").read_text(encoding="utf-8-sig")
+    registrations = re.findall(r'^\s*OCHA_MODULE\s*\(\s*([^,]+?)\s*,\s*OCHA_ENGINE\s*,',
+                               source, re.MULTILINE)
+    if registrations != [f'"{key}"']:
+        raise ValueError(f'{folder}/src/plugin.cpp must declare OCHA_MODULE("{key}", OCHA_ENGINE, ...)')
+    spec = re.search(r'\bModuleSpec\s+spec\s*\{\s*"([^"]+)"', source)
+    if spec and spec.group(1) != key:
+        raise ValueError(f'{folder}/src/plugin.cpp has a different ModuleSpec ID')
+    return text, fields
+
+
+def package_module(key, dest, android, *, licenses=()):
+    manifest, _ = read_manifest(key)
+    binary = key + (".so" if android else ".dll")
+    if not android:
+        manifest = manifest.replace(f"entry={key}.so", f"entry={binary}")
+    folder = PLUGINS / key
+    zip_name = key + (".zip" if android else "-win.zip")
+    with zipfile.ZipFile(dest / zip_name, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("ocha.ini", manifest)
+        z.write(dest / binary, binary)
+        if android:
+            for name, path in runtime_files(key):
+                z.write(path, name)
+        for asset in sorted((folder / "assets").rglob("*")):
+            if asset.is_file():
+                z.write(asset, asset.relative_to(folder).as_posix())
+        for name, data in licenses:
+            z.writestr("assets/licenses/" + name, data)
+
+
+def build_modules(tmp, dest, toolchain, run, android, keys):
+    selected = tuple(keys)
+    generate_cp932(tmp)
+    # Match the generated include set used by CMake.
+    generate_system4(tmp)
+    dest.mkdir(parents=True, exist_ok=True)
+    cxx = toolchain / "clang++.exe" if android else "clang++"
+    platform = (["--target=aarch64-linux-android34", "-fPIC", "-fvisibility=hidden",
+                 "-ffunction-sections", "-fdata-sections"]
+                if android else ["-D_CRT_SECURE_NO_WARNINGS"])
+    common = [*platform, "-std=c++20", "-O2", "-fno-exceptions", "-fno-rtti", "-Wall", "-Wextra"]
+    if android:
+        common.append("-fvisibility-inlines-hidden")
+    for folder in (SHARED, tmp, ROOT / "sdk/include", ROOT / "third_party/vorbis", ROOT / "third_party/lzma"):
+        common.extend(["-I", folder])
+    formats = tmp / "formats.o"
+    run(cxx, *common, "-c", SHARED / "formats.cpp", "-o", formats)
+    cc = toolchain / "clang.exe" if android else "clang"
+    # The linker pulls only referenced objects, as it does for ocha_shared in CMake.
+    puff = tmp / "puff.o"
+    run(cc, *platform, "-O2", "-c", SHARED / "puff/puff.c", "-o", puff)
+    shared = tmp / "libocha_shared.a"
+    run(toolchain / "llvm-ar.exe" if android else "llvm-ar", "rcs", shared, formats, puff)
+
+    def build(key):
+        folder = PLUGINS / key
+        if android and (builder := android_builder(key)):
+            tool = importlib.import_module("." + builder, __package__) if __package__ else importlib.import_module(builder)
+            if recipe(key).get("runtime_files"):
+                tool.stage(6)
+            else:
+                tool.build(os.environ.get("OCHA_OFFLINE") == "1", 6, dest)
+                return
+        binary = key + (".so" if android else ".dll")
+        link = []
+        if android:
+            link = ["-Wl,-z,max-page-size=16384", "-Wl,-z,relro,-z,now",
+                    "-Wl,-soname," + binary, "-Wl,--exclude-libs,ALL,--gc-sections",
+                    "-Wl,--no-undefined", "-Wl,--strip-all"]
+            if native_player(key):
+                link += ["-static-libstdc++", "-lEGL", "-lGLESv3", "-laaudio",
+                         "-landroid", "-ljnigraphics"]
+            elif any((folder / "src" / header).is_file() for header in ("web.hpp", "package.hpp")):
+                link += ["-static-libstdc++"]
+            else:
+                link += ["-nostdlib++"]
+            link.extend(recipe(key).get("android_ldflags", []))
+        extra = []
+        for unit in sorted((folder / "src").glob("*.c")):
+            obj = tmp / f"{key}-{unit.stem}.o"
+            run(cc, *platform, "-std=c11", "-O2", "-I", ROOT / "sdk/include",
+                "-I", folder / "include", "-c", unit, "-o", obj)
+            extra.append(obj)
+        run(cxx, *common, "-I", folder / "include", "-shared",
+            *sorted((folder / "src").glob("*.cpp")), *extra, shared, *link, "-o", dest / binary)
+        package_module(key, dest, android)
+
+    # Each interpreter is compiled in its own module.
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(build, selected))
+    print(f"Packaged {len(selected)} independent {'ARM64' if android else 'Windows'} plugins")
+
+
+def distribute(src, dest, keys):
+    dest.mkdir(parents=True, exist_ok=True)
+    for key in keys:
+        shutil.copyfile(src / (key + ".zip"), dest / (key + ".zip"))
