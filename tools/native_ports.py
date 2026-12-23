@@ -36,6 +36,11 @@ HASHES = {
     "tic80_libretro_android.so": "0437cd9d05897999804d26f9f0f047f61c2a093ffe8458524c104bea6c0e8edb",
     "tic80_libretro.dll": "cdc64ac62cf9a9f6ee63f2d04d685a962b586dbb4bdf0e2a3f7c69f44a7505f2",
 }
+# The buildbot rotates "latest". Keep existing offline builds usable and
+# accept only individually pinned replacements when warming the CI cache.
+ANDROID_NIGHTLIES = {
+    "easyrpg_libretro_android.so": {"ee49c7bf948fe9bc68848ca8dfd368e6c0187c2dc244a41b729e0f1d0900313d"},
+}
 
 
 def verified(name, url, offline=False, member=None):
@@ -52,7 +57,8 @@ def verified(name, url, offline=False, member=None):
                 if archive.getinfo(member).file_size > 64 << 20:
                     raise ValueError("Oversized core " + member)
                 data = archive.read(member)
-    if hashlib.sha256(data).hexdigest() != HASHES[name]:
+    digest = hashlib.sha256(data).hexdigest()
+    if digest != HASHES[name] and digest not in ANDROID_NIGHTLIES.get(name, ()):
         raise ValueError(f"{name} differs from the reviewed build. Restore the pinned file in {CACHE}")
     put(file, data)
     return data
@@ -127,22 +133,28 @@ def compile_core(name, platform, offline):
     return out.read_bytes()
 
 
-def stage(platform, dest, offline=False, keys=None):
+def prebuilt(name, platform, offline):
     folder, suffix = PLATFORMS[platform]
+    member = name + suffix
+    url = f"{UPSTREAM}{folder}/{member}.zip"
+    return verified(member, url, offline, member), url
+
+
+def stage(platform, dest, offline=False, keys=None):
     for name in keys or SOURCES:
         repo, commit, license_file = SOURCES[name]
         source = f"https://github.com/{repo}"
-        member = name + suffix
-        url = f"{UPSTREAM}{folder}/{member}.zip"
         compile_source = name == "retro8" or (name == "lutro" and platform == "android")
-        library = compile_core(name, platform, offline) if compile_source else verified(member, url, offline, member)
+        if compile_source:
+            library = compile_core(name, platform, offline)
+            url = f"{source}/tree/{commit} (Android build with tools/native_ports.py)"
+        else:
+            library, url = prebuilt(name, platform, offline)
         filename = f"libocha_{name}.so" if platform == "android" else f"ocha_{name}.dll"
         put(dest / filename, library)
         if platform == "android":
             license_url = f"https://raw.githubusercontent.com/{repo}/{commit}/{license_file}"
             license_data = verified(name + ".license", license_url, offline)
-            if compile_source:
-                url = f"{source}/tree/{commit} (Android build with tools/native_ports.py)"
             notice = f"{name}\n{source}\n{url}\nSHA256 {hashlib.sha256(library).hexdigest()}\n{license_url}\n\n"
             put(CACHE / "assets/licenses" / name, notice.encode() + license_data)
 
@@ -150,5 +162,10 @@ def stage(platform, dest, offline=False, keys=None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--offline", action="store_true")
+    parser.add_argument("--cache-prebuilt", action="store_true", help="Verify and cache Android buildbot inputs")
     args = parser.parse_args()
-    stage("android", CACHE / "lib/arm64-v8a", args.offline)
+    if args.cache_prebuilt:
+        for core in ("easyrpg", "tic80"):
+            prebuilt(core, "android", args.offline)
+    else:
+        stage("android", CACHE / "lib/arm64-v8a", args.offline)
