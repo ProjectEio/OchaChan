@@ -53,12 +53,7 @@ struct Notification {
     std::string value;
 };
 
-// Minimal zero-copy GPU container host:
-// - Uses the platform dynamic linker for plugins and runtime dependencies
-// - Passes direct data/save/plugin paths
-// - Hands ANativeWindow* / HWND straight to the plugin via OCHA_SURFACE
-// - Owns native SDK input bindings and forwards control/notifications
-// - ZERO pixel copying, ZERO framebuffer/cache ownership in the host.
+// Owns plugin sessions and passes each platform's native window to the selected player.
 class Engine {
     std::vector<std::unique_ptr<Module>> modules;
     std::vector<Module *> effects;
@@ -76,6 +71,13 @@ class Engine {
     std::map<void *, std::unique_ptr<ElfModule>> libHandles_;
     Fields fields;
     OchaHost host{};
+    void loadModules(const std::string &code, const std::string *enabled);
+    void bindResources();
+    void bindSession();
+    void bindControls();
+    void notify(OchaNotice notice, const char *value);
+    void setFont(const char *file, std::uint64_t offset, unsigned length);
+    void drawText(bool centered, float x, float y, float size, float maxW, unsigned argb, const char *utf8);
 
     std::vector<InputBindingEntry> bindings_;
     // One-based indices keep pointers valid across vector reallocations.

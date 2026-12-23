@@ -176,6 +176,45 @@ class Scan {
         return reads;
     }
 
+    // Share one prefix and one non-overlapping suffix across every matching rule.
+    bool readBoundaries(std::ifstream &stream, unsigned long long size, ReadPlan reads,
+                        string_view &start, string_view &end) {
+        if (start.empty() && reads.first) {
+            ++headReads;
+            const auto count = size_t(std::min<unsigned long long>(reads.first, size));
+            if (!stream.seekg(0).read(head.data(), count)) return false;
+            start = {head.data(), count};
+        }
+        if (!reads.last) return true;
+        const auto last = size_t(std::min<unsigned long long>(reads.last, size));
+        if (start.size() == size) {
+            end = start.substr(start.size() - last);
+            return true;
+        }
+        ++tailReads;
+        const size_t overlap = size > start.size() + last ? 0 : start.size() + last - size;
+        if (overlap) std::memcpy(tail.data(), start.data() + start.size() - overlap, overlap);
+        const size_t remaining = last - overlap;
+        if (!stream.seekg(-std::streamoff(remaining), std::ios::end).read(tail.data() + overlap, remaining))
+            return false;
+        end = {tail.data(), last};
+        return true;
+    }
+
+    void matchFile(RuleRef ref, const string &name, const string &entry, string_view start, string_view end) {
+        const auto &rule = *ref.rule;
+        if (!matches[ref.module].prefers(ref.rank, position) || rule.tail > end.size()) return;
+        if (!test(rule, rule.tail ? end.substr(end.size() - rule.tail) : start)) return;
+        if (!rule.companion.empty()) {
+            auto expected = name.substr(0, name.size() - rule.path.size()) + rule.companion;
+            if (!present.contains(expected)) {
+                pending.push_back({ref, entry, std::move(expected), position});
+                return;
+            }
+        }
+        accept(ref, entry, position);
+    }
+
   public:
     // Kept per scan so tests can assert I/O work independently of OS cache timing.
     size_t opens = 0, headReads = 0, tailReads = 0;
@@ -199,7 +238,7 @@ class Scan {
 #endif
         fileIndex[extension(file)].append(entry).push_back('\n');
         const bool companion = plan.companions.contains(file);
-        auto [first, last, page] = collect(name, file);
+        const auto reads = collect(name, file);
         if (active.empty() && !companion) return;
 
         const auto path = data + "/" + entry;
@@ -212,12 +251,11 @@ class Scan {
         if (companion) present.insert(name);
         if (active.empty()) return;
 
-        // A single open, one shared prefix and at most one non-overlapping tail read.
         string_view start, end;
 #if defined(__ANDROID__) || defined(OCHA_WEB_HOST_TEST)
         string htmlText, body, root;
         int validScripts = -1;
-        if (page && size >= 40 && size <= (16u << 20)) {
+        if (reads.page && size >= 40 && size <= (16u << 20)) {
             ++headReads;
             htmlText.resize(size_t(size));
             if (!stream.seekg(0).read(htmlText.data(), htmlText.size())) return;
@@ -227,31 +265,11 @@ class Scan {
                 root = path.substr(0, path.rfind('/') + 1);
             }
         }
-#else
-        (void)page;
 #endif
-        if (start.empty() && first) {
-            ++headReads;
-            first = size_t(std::min<unsigned long long>(first, size));
-            if (!stream.seekg(0).read(head.data(), first)) return;
-            start = {head.data(), first};
-        }
-        if (last) {
-            last = size_t(std::min<unsigned long long>(last, size));
-            if (start.size() == size) {
-                end = start.substr(start.size() - last);
-            } else {
-                ++tailReads;
-                const size_t overlap = size > start.size() + last ? 0 : start.size() + last - size;
-                if (overlap) std::memcpy(tail.data(), start.data() + start.size() - overlap, overlap);
-                if (!stream.seekg(-std::streamoff(last - overlap), std::ios::end)
-                         .read(tail.data() + overlap, last - overlap)) return;
-                end = {tail.data(), last};
-            }
-        }
+        if (!readBoundaries(stream, size, reads, start, end)) return;
         for (auto ref : active) {
             const auto &r = *ref.rule;
-            if (size < r.minimum || (!r.page && !matches[ref.module].prefers(ref.rank, position))) continue;
+            if (size < r.minimum) continue;
 #if defined(__ANDROID__) || defined(OCHA_WEB_HOST_TEST)
             if (r.page) {
                 if (body.find(r.contains) == body.npos || body.find(r.second) == body.npos) continue;
@@ -263,15 +281,7 @@ class Scan {
                 continue;
             }
 #endif
-            if (!test(r, r.tail ? end.substr(end.size() - r.tail) : start)) continue;
-            if (!r.companion.empty()) {
-                auto expected = name.substr(0, name.size() - r.path.size()) + r.companion;
-                if (!present.contains(expected)) {
-                    pending.push_back({ref, entry, std::move(expected), position});
-                    continue;
-                }
-            }
-            accept(ref, entry, position);
+            matchFile(ref, name, entry, start, end);
         }
     }
 
