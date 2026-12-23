@@ -87,7 +87,7 @@ class StorePlugin extends ReleaseAsset {
     requireTrust(
       plugin.id == row['id'] &&
           plugin.version == ini.version &&
-          _versionParts(plugin.version) != null,
+          releaseVersion(plugin.version) != null,
       '插件标识或版本与签名不符',
     );
     final archive = ReleaseAsset(proof.info, 40 << 20);
@@ -130,23 +130,10 @@ class StorePlugin extends ReleaseAsset {
     }
   }
 
-  static List<int>? _versionParts(String version) {
-    final fields = version.split('.');
-    if (fields.length != 3) return null;
-    final parts = <int>[];
-    for (final field in fields) {
-      final n = int.tryParse(field);
-      if (n == null || n < 0 || n > 999999999 || n.toString() != field)
-        return null;
-      parts.add(n);
-    }
-    return parts;
-  }
-
   bool newerThan(String installed) {
-    final other = _versionParts(installed);
+    final other = releaseVersion(installed);
     if (other == null) return false;
-    final current = _versionParts(version)!;
+    final current = releaseVersion(version)!;
     for (var i = 0; i < current.length; i++) {
       if (current[i] != other[i]) return current[i] > other[i];
     }

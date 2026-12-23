@@ -15,6 +15,47 @@ OchaContainer item(String id, String name) => OchaContainer(
 );
 
 void main() {
+  test(
+    'Unknown display settings cannot reset other preferences or mappings',
+    () async {
+      final container = item('g-1', 'Demo');
+      final saved = container.toJson()
+        ..['profile'] = {
+          'pointer': 'trackpad',
+          'pointerSpeed': 8,
+          'inputMode': 'unknown',
+          'opacity': 'broken',
+          'positions': {
+            'desktop': {
+              'key': [.3, .4],
+              'bad': [null, 1],
+            },
+          },
+        };
+      SharedPreferences.setMockInitialValues({
+        'ocha.ui.v1': jsonEncode({
+          'items': [saved],
+          'sort': 'missing',
+          'list': true,
+          'haptics': false,
+          'accent': 'invalid',
+          'preset': 'novel',
+        }),
+      });
+      final store = OchaStore(await SharedPreferences.getInstance());
+      addTearDown(store.dispose);
+      expect(store.haptics, isFalse);
+      expect(store.touchPreset, TouchPreset.novel);
+      final profile = store.allContainers.single.profile;
+      expect(profile.pointer, SurfaceMode.trackpad);
+      expect(profile.pointerSpeed, 2.5);
+      expect(profile.inputMode, InputMode.direct);
+      expect(profile.positions['desktop'], {
+        'key': [.3, .4],
+      });
+    },
+  );
+
   test('A missing catalog does not reset plugin permissions', () async {
     const ink = OchaPlugin('ink', 'Ink', '', '1', PluginKind.engines, path: '');
     SharedPreferences.setMockInitialValues({});

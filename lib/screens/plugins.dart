@@ -62,10 +62,12 @@ class _PluginsScreenState extends State<PluginsScreen> {
   @override
   Widget build(BuildContext context) {
     final store = widget.store;
-    final query = _search.text.trim().toLowerCase();
-    final plugins = store.available
-        .where((p) => matchesPlugin(query, p.name, p.label, p.description))
-        .toList();
+    final query = _search.text.trim();
+    final plugins = searchPlugins(
+      store.available,
+      query,
+      (p) => (p.name, p.label, p.description),
+    );
     return PopScope(
       canPop: !_searching,
       onPopInvokedWithResult: (popped, _) {

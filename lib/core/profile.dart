@@ -175,27 +175,6 @@ class ContainerProfile {
   factory ContainerProfile.fromJson(Object? value) {
     final profile = ContainerProfile();
     if (value is! Map) return profile;
-    void readNumber(
-      String key,
-      double min,
-      double max,
-      void Function(double) set,
-    ) {
-      if (value[key] case final num number when number.isFinite) {
-        set(number.toDouble().clamp(min, max));
-      }
-    }
-
-    void readChoice<T extends Enum>(
-      String key,
-      List<T> options,
-      void Function(T) set,
-    ) {
-      for (final option in options) {
-        if (option.name == value[key]) return set(option);
-      }
-    }
-
     if (value['recordHistory'] case final bool v) profile.recordHistory = v;
     if (value['confirmExit'] case final bool v) profile.confirmExit = v;
     if (value['showTitle'] case final bool v) profile.showTitle = v;
@@ -203,77 +182,99 @@ class ContainerProfile {
     profile.scene = BootSceneTheme.values
         .where((v) => v.id == value['scene'])
         .firstOrNull;
-    readChoice(
-      'direction',
-      ScreenDirection.values,
-      (v) => profile.direction = v,
+    profile.direction =
+        ScreenDirection.values.named(value['direction']) ?? profile.direction;
+    profile.ratio = ViewRatio.values.named(value['ratio']) ?? profile.ratio;
+    profile.preset = TouchPreset.values.named(value['preset']);
+    profile.pointer =
+        SurfaceMode.values.named(value['pointer']) ?? profile.pointer;
+    profile.inputMode =
+        InputMode.values.named(value['inputMode']) ?? profile.inputMode;
+    profile.speed = _number(value['speed'], profile.speed, 0, 2);
+    profile.intensity = _number(value['intensity'], profile.intensity, .5, 2);
+    profile.dim = _number(value['dim'], profile.dim, 0, .7);
+    profile.opacity = _number(value['opacity'], profile.opacity, .25, 1);
+    profile.buttonScale = _number(
+      value['buttonScale'],
+      profile.buttonScale,
+      .65,
+      1.4,
     );
-    readChoice('ratio', ViewRatio.values, (v) => profile.ratio = v);
-    readChoice('preset', TouchPreset.values, (v) => profile.preset = v);
-    readChoice('pointer', SurfaceMode.values, (v) => profile.pointer = v);
-    readChoice('inputMode', InputMode.values, (v) => profile.inputMode = v);
-    readNumber('speed', 0, 2, (v) => profile.speed = v);
-    readNumber('intensity', .5, 2, (v) => profile.intensity = v);
-    readNumber('dim', 0, .7, (v) => profile.dim = v);
-    readNumber('opacity', .25, 1, (v) => profile.opacity = v);
-    readNumber('buttonScale', .65, 1.4, (v) => profile.buttonScale = v);
-    readNumber('pointerSpeed', .5, 2.5, (v) => profile.pointerSpeed = v);
+    profile.pointerSpeed = _number(
+      value['pointerSpeed'],
+      profile.pointerSpeed,
+      .5,
+      2.5,
+    );
     final delay = value['fadeDelay'];
     if (delay is num && const [0, 3, 5, 10].contains(delay)) {
       profile.fadeDelay = delay.toInt();
     }
-    // Restore independent sections separately so a damaged layout cannot
-    // discard keyboard mappings or shortcuts.
-    if (value['customKeys'] != null) {
-      try {
-        profile.customKeys = InputSpec.parseButtons(value['customKeys']);
-      } on FormatException {
-        // Never activate a different layout when the selected one is invalid.
-        profile.customKeys = const [];
-      }
+    profile.positions = readPositions(value['positions']);
+    profile._restoreInput(value);
+    return profile;
+  }
+
+  static double _number(
+    Object? value,
+    double initial,
+    double min,
+    double max,
+  ) => value is num && value.isFinite
+      ? value.toDouble().clamp(min, max)
+      : initial;
+
+  // A damaged entry in saved settings must not discard unrelated controls.
+  // Explicit layout imports still report every error to the author.
+  static T? _saved<T>(Object? data, T Function(Object?) parse) {
+    if (data == null) return null;
+    try {
+      return parse(data);
+    } on FormatException {
+      return null;
     }
+  }
+
+  void _restoreInput(Map value) {
+    customKeys =
+        _saved(value['customKeys'], InputSpec.parseButtons) ?? const [];
     if (value['shortcuts'] != null) {
-      try {
-        profile.shortcuts = InputSpec.chord(value['shortcuts']);
-      } on FormatException {
-        profile.shortcuts = const [];
-      }
+      shortcuts = _saved(value['shortcuts'], InputSpec.chord) ?? const [];
     }
-    if (value['bindings'] case final Map bindings) {
-      for (final entry in bindings.entries) {
-        if (profile.bindings.length >= InputSpec.maxBindings) break;
+    if (value['bindings'] case final Map saved) {
+      for (final entry in saved.entries) {
+        if (bindings.length >= InputSpec.maxBindings) break;
         if (!InputSpec.validKey(entry.key)) continue;
-        try {
-          profile.bindings[entry.key] = InputSpec.chord(entry.value);
-        } on FormatException {
-          continue;
-        }
+        final keys = _saved(entry.value, InputSpec.chord);
+        if (keys != null) bindings[entry.key] = keys;
       }
     }
     if (value['buttonEdits'] case final Map edits) {
       for (final entry in edits.entries) {
-        if (entry.key is! String) continue;
-        try {
-          profile.setButtonEdit(entry.key, ButtonEdit.parse(entry.value));
-        } on FormatException {
-          // An invalid override must not discard the other buttons.
-        }
+        if (entry.key is! String || !ButtonId.isButton(entry.key)) continue;
+        final edit = _saved(entry.value, ButtonEdit.parse);
+        if (edit != null && !edit.isDefault) buttonEdits[entry.key] = edit;
       }
     }
-    final layouts = value['positions'];
-    if (layouts is Map) {
-      for (final preset in TouchPreset.values) {
-        final layout = layouts[preset.name];
-        if (layout is! Map) continue;
-        profile.positions[preset.name] = {
-          for (final entry in layout.entries)
-            if (entry.value is List &&
-                entry.value.length == 2 &&
-                entry.value.every((v) => v is num && v.isFinite))
-              entry.key: List<num>.from(entry.value),
-        };
-      }
-    }
-    return profile;
   }
+}
+
+extension SavedChoice<T extends Enum> on List<T> {
+  T? named(Object? name) => where((value) => value.name == name).firstOrNull;
+}
+
+Map<String, dynamic> readPositions(Object? value) {
+  if (value is! Map) return {};
+  final layouts = <String, dynamic>{};
+  for (final preset in TouchPreset.values) {
+    final buttons = value[preset.name];
+    if (buttons is! Map) continue;
+    layouts[preset.name] = {
+      for (final button in buttons.entries)
+        if (button.value case [final num x, final num y]
+            when x.isFinite && y.isFinite)
+          button.key: [x, y],
+    };
+  }
+  return layouts;
 }

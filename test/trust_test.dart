@@ -243,6 +243,26 @@ void main() {
       expect(() => PackageProof.split(Uint8List(12)), throwsFormatException);
       final fake = File('${tmp.path}/raw.zip')..writeAsBytesSync(payload);
       await expectLater(storage.installFile(fake.path), throwsFormatException);
+      final suffix = Platform.isWindows ? 'dll' : 'so';
+      final library = File('${tmp.path}/dev.$suffix')
+        ..writeAsBytesSync(payload);
+      await expectLater(
+        storage.sessionPlugins([library.path]),
+        throwsFormatException,
+      );
+      storage.developerMode = true;
+      expect(await storage.sessionPlugins([library.path]), library.path);
+      for (final invalid in [
+        fake.path,
+        'relative.$suffix',
+        '${library.path},other',
+        '${tmp.path}/missing.$suffix',
+      ]) {
+        await expectLater(
+          storage.sessionPlugins([invalid]),
+          throwsFormatException,
+        );
+      }
     },
   );
 }

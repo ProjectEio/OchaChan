@@ -10,7 +10,20 @@ import 'release_key.dart';
 
 typedef Json = Map<String, dynamic>;
 int get epoch => DateTime.now().toUtc().millisecondsSinceEpoch ~/ 1000;
-final _version = RegExp(r'^[0-9]+\.[0-9]+\.[0-9]+$');
+
+List<int>? releaseVersion(String version) {
+  final fields = version.split('.');
+  if (fields.length != 3) return null;
+  final parts = <int>[];
+  for (final field in fields) {
+    final n = int.tryParse(field);
+    if (n == null || n < 0 || n > 999999999 || n.toString() != field)
+      return null;
+    parts.add(n);
+  }
+  return parts;
+}
+
 final _serial = RegExp(r'^[0-9a-f]{32}$');
 final _hash = RegExp(r'^[0-9a-f]{64}$');
 
@@ -78,7 +91,7 @@ class Channel {
       app = ReleaseAsset(data['app'], 256 << 20) {
     requireTrust(
       data['app']['id'] == 'dev.ocha' &&
-          _version.hasMatch(app.version) &&
+          releaseVersion(app.version) != null &&
           build > 0 &&
           revoked.every(_serial.hasMatch) &&
           expires > issued &&

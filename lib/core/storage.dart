@@ -106,26 +106,31 @@ class Storage {
   Channel? channel;
   final _trusted = <String>{};
 
+  Future<PluginManifest?> _verifiedInstall(String id) async {
+    final directory = Directory('$plugins/${pluginId(id)}');
+    final receipt = File('${directory.path}/${PackageProof.receipt}');
+    try {
+      if (!receipt.existsSync()) return null;
+      requireTrust(receipt.lengthSync() <= PackageProof.maxHeader, '插件签名过大');
+      final proof = await PackageProof.verify(
+        receipt.readAsBytesSync(),
+        channel,
+      );
+      requireTrust(proof.id == id, '插件目录不符');
+      return proof.verifyDirectory(directory);
+    } on FormatException {
+      return null;
+    } on FileSystemException {
+      return null;
+    } on TypeError {
+      return null;
+    }
+  }
+
   Future<void> audit([Iterable<String>? selected]) async {
     _trusted.clear();
     for (final id in selected ?? _ids()) {
-      pluginId(id);
-      final directory = Directory('$plugins/$id');
-      final receipt = File('${directory.path}/${PackageProof.receipt}');
-      try {
-        if (!receipt.existsSync()) continue;
-        requireTrust(receipt.lengthSync() <= PackageProof.maxHeader, '插件签名过大');
-        final proof = await PackageProof.verify(
-          receipt.readAsBytesSync(),
-          channel,
-        );
-        requireTrust(proof.id == id, '插件目录不符');
-        proof.verifyDirectory(directory);
-        _trusted.add(id);
-      } catch (_) {
-        // A revoked, expired or changed module must not reach dlopen.
-        continue;
-      }
+      if (await _verifiedInstall(id) != null) _trusted.add(id);
     }
   }
 
@@ -135,11 +140,22 @@ class Storage {
           !File('$plugins/$id/${PackageProof.receipt}').existsSync());
 
   Future<String> sessionPlugins(List<String> ids) async {
-    await audit(ids);
-    for (final id in ids) {
+    final installed = ids.where((id) => !_developmentLibrary(id)).toList();
+    await audit(installed);
+    for (final id in installed) {
       if (!_allowed(id)) throw FormatException('插件签名无效或证书已吊销  $id');
     }
     return ids.join(',');
+  }
+
+  bool _developmentLibrary(String path) {
+    if (!developerMode ||
+        path.contains(',') ||
+        !path.toLowerCase().endsWith(_binaryExt)) {
+      return false;
+    }
+    final library = File(path);
+    return library.isAbsolute && library.existsSync();
   }
 
   final String base;
@@ -316,6 +332,13 @@ class Storage {
       channel,
       listing: download,
     );
+    if (download != null) {
+      final current = await _verifiedInstall(download.id);
+      requireTrust(
+        current == null || download.newerThan(current.version),
+        '已安装相同或更新的版本',
+      );
+    }
     final input = zip.InputMemoryStream(payload);
     try {
       final archive = _Archive(input, true, null);

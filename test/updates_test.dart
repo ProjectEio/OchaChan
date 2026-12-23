@@ -128,10 +128,15 @@ void main() {
   test(
     'Plugin searches include IDs and ignore case in labels and descriptions',
     () {
-      for (final query in ['ink', 'inkle', 'html5']) {
-        expect(matchesPlugin(query, 'ink', 'Inkle', 'HTML5'), isTrue);
+      const ink = ('ink', 'Inkle', 'HTML5');
+      const bink = ('bink', 'RAD Bink', 'video');
+      const items = [bink, ink];
+      for (final query in ['ink', ' INK ', 'inkle', 'html5']) {
+        expect(searchPlugins(items, query, (row) => row).first, ink);
       }
-      expect(matchesPlugin('other', 'ink', 'Inkle', 'HTML5'), isFalse);
+      expect(searchPlugins(items, 'ink', (row) => row), [ink, bink]);
+      expect(searchPlugins(items, 'other', (row) => row), isEmpty);
+      expect(searchPlugins(items, '', (row) => row), items);
     },
   );
 

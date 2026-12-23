@@ -41,6 +41,15 @@ abstract final class InputSpec {
     return validKey(value) || (value is String && ButtonId.isTarget(value));
   }
 
+  static String buttonLabel(Object? value) {
+    if (value is! String ||
+        value.trim().isEmpty ||
+        value.characters.length > 24) {
+      throw const FormatException('按键名称需为 1 至 24 个字符');
+    }
+    return value;
+  }
+
   static List<String> chord(Object? value) {
     if (value is! List ||
         value.isEmpty ||
@@ -78,14 +87,8 @@ class ButtonEdit {
   factory ButtonEdit.parse(Object? value) {
     if (value is! Map) throw const FormatException('按键设置无效');
     final label = value['label'];
-    if (label != null &&
-        (label is! String ||
-            label.trim().isEmpty ||
-            label.characters.length > 24)) {
-      throw const FormatException('按键名称无效');
-    }
     return ButtonEdit(
-      label: label as String?,
+      label: label == null ? null : InputSpec.buttonLabel(label),
       keys: value['keys'] == null ? null : InputSpec.chord(value['keys']),
       hidden: value['hidden'] == true,
     );
@@ -139,16 +142,33 @@ class OverlayKey {
   final Map<String, List<String>> directions;
   String directionId(PadDirection direction) => '$buttonId/${direction.name}';
 
+  static Offset _landscape(Object? value, String label) {
+    if (value case [final num x, final num y]
+        when x >= 0 && x <= 1 && y >= 0 && y <= 1) {
+      return Offset(x.toDouble(), y.toDouble());
+    }
+    throw FormatException('按键 $label 的横屏坐标需为两个 0 到 1 之间的数字');
+  }
+
+  static Map<String, List<String>> _directions(Object? value, bool hasPad) {
+    if (value == null) return const {};
+    if (value is! Map || !hasPad && value.isNotEmpty) {
+      throw const FormatException('请为方向盘设置按键');
+    }
+    final result = <String, List<String>>{};
+    for (final entry in value.entries) {
+      final direction = PadDirection.values.named(entry.key);
+      if (direction == null) throw const FormatException('方向盘按键无效');
+      result[direction.name] = InputSpec.chord(entry.value);
+    }
+    return Map.unmodifiable(result);
+  }
+
   factory OverlayKey.parse(Object? data) {
     if (data is! Map || !ButtonId.validLocal(data['id'])) {
       throw const FormatException('缺少有效的按键标识');
     }
-    final label = data['label'];
-    if (label is! String ||
-        label.trim().isEmpty ||
-        label.characters.length > 24) {
-      throw const FormatException('按键名称需为 1 至 24 个字符');
-    }
+    final label = InputSpec.buttonLabel(data['label']);
     double field(String name, double min, double max, [double? initial]) {
       final n = data[name] ?? initial;
       if (n is! num || !n.isFinite || n < min || n > max) {
@@ -157,34 +177,11 @@ class OverlayKey {
       return n.toDouble();
     }
 
-    final horizontal = data['landscape'];
-    Offset? landscape;
-    if (data.containsKey('landscape')) {
-      if (horizontal is! List ||
-          horizontal.length != 2 ||
-          !horizontal.every(
-            (v) => v is num && v.isFinite && v >= 0 && v <= 1,
-          )) {
-        throw FormatException('按键 $label 的横屏坐标需为两个 0 到 1 之间的数字');
-      }
-      landscape = Offset(
-        (horizontal.first as num).toDouble(),
-        (horizontal.last as num).toDouble(),
-      );
-    }
     final shape = data['shape'] ?? 'rect';
     if (shape != 'rect' && shape != 'circle') {
       throw const FormatException('未知按键形状');
     }
     final pad = data['pad'];
-    final directions = data['directions'] ?? {};
-    if (directions is! Map ||
-        (directions.isNotEmpty && pad == null) ||
-        !directions.keys.every(
-          (k) => PadDirection.values.any((d) => d.name == k),
-        )) {
-      throw const FormatException('方向盘按键无效');
-    }
     if (pad != null &&
         (!['wasd', 'arrows'].contains(pad) || data['keys'] != null)) {
       throw const FormatException('方向盘需指定 wasd 或 arrows，不能同时设置组合键');
@@ -193,14 +190,13 @@ class OverlayKey {
       id: data['id'],
       hidden: data['hidden'] == true,
       pad: pad,
-      directions: Map.unmodifiable({
-        for (final e in directions.entries)
-          e.key as String: InputSpec.chord(e.value),
-      }),
+      directions: _directions(data['directions'], pad != null),
       label: label,
       x: field('x', 0, 1),
       y: field('y', 0, 1),
-      landscape: landscape,
+      landscape: data.containsKey('landscape')
+          ? _landscape(data['landscape'], label)
+          : null,
       width: field('width', pad == null ? 28 : 92, 200, pad == null ? 60 : 132),
       height: field('height', 28, 160, 48),
       circle: pad != null || shape == 'circle',

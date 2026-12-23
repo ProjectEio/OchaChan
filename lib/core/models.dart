@@ -29,8 +29,8 @@ enum ShelfSort {
 }
 
 const appName = 'Ocha Chan';
-const appVersion = '1.0.0';
-const appBuild = 10000;
+const appVersion = '1.0.1';
+const appBuild = 10001;
 
 enum PluginKind {
   engines('engine', '引擎插件'),
@@ -40,11 +40,29 @@ enum PluginKind {
   final String id, label;
 }
 
-bool matchesPlugin(String query, String id, String name, String description) =>
-    query.isEmpty ||
-    id.contains(query) ||
-    name.toLowerCase().contains(query) ||
-    description.toLowerCase().contains(query);
+List<T> searchPlugins<T>(
+  Iterable<T> plugins,
+  String query,
+  (String, String, String) Function(T) fields,
+) {
+  final text = query.trim().toLowerCase();
+  if (text.isEmpty) return plugins.toList();
+  final exact = <T>[], prefixes = <T>[], matches = <T>[];
+  for (final plugin in plugins) {
+    final (id, label, description) = fields(plugin);
+    final name = label.toLowerCase();
+    if (id == text || name == text) {
+      exact.add(plugin);
+    } else if (id.startsWith(text) || name.startsWith(text)) {
+      prefixes.add(plugin);
+    } else if (id.contains(text) ||
+        name.contains(text) ||
+        description.toLowerCase().contains(text)) {
+      matches.add(plugin);
+    }
+  }
+  return [...exact, ...prefixes, ...matches];
+}
 
 class OchaPlugin {
   const OchaPlugin(

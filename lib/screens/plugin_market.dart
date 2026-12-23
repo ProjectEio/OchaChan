@@ -77,14 +77,12 @@ class _PluginMarketState extends State<PluginMarket> {
   Widget build(BuildContext context) {
     final service = Engine.updates;
     final entries = service?.plugins ?? const <StorePlugin>[];
-    final query = _search.text.trim().toLowerCase();
-    final results = entries
-        .where(
-          (p) =>
-              p.kind == _kind.id &&
-              matchesPlugin(query, p.id, p.name, p.description),
-        )
-        .toList();
+    final query = _search.text.trim();
+    final results = searchPlugins(
+      entries.where((p) => p.kind == _kind.id),
+      query,
+      (p) => (p.id, p.name, p.description),
+    );
     final installed = {
       for (final p in widget.store.available) p.name: p.version,
     };
@@ -161,7 +159,9 @@ class _PluginMarketState extends State<PluginMarket> {
           for (final kind in PluginKind.values)
             ChoiceChip(
               label: Text(
-                '${kind.label}  ${items.where((p) => p.kind == kind.id).length}',
+                items.isEmpty && (_refreshing || error != null)
+                    ? kind.label
+                    : '${kind.label}  ${items.where((p) => p.kind == kind.id).length}',
               ),
               selected: _kind == kind,
               onSelected: (_) => setState(() => _kind = kind),
@@ -188,7 +188,12 @@ class _ListingCard extends StatelessWidget {
   final VoidCallback? install;
 
   String get label {
-    if (percent != null) return percent == 100 ? '验证中' : '$percent%';
+    if (percent != null)
+      return switch (percent) {
+        0 => '连接中',
+        100 => '验证中',
+        _ => '$percent%',
+      };
     if (installed == null) return '安装';
     return item.newerThan(installed!) ? '更新' : '已安装';
   }

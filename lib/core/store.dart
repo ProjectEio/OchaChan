@@ -34,20 +34,17 @@ class OchaStore extends ChangeNotifier {
       if (!groups.contains(container.group)) container.group = null;
     }
     if (tabs.contains(state['scope'])) _scope = state['scope'];
-    _sort = ShelfSort.values.byName(state['sort'] ?? _sort.name);
-    _listMode = state['list'] ?? _listMode;
+    _sort = ShelfSort.values.named(state['sort']) ?? _sort;
+    _listMode = state['list'] == true;
     _fromFolders = state['fromFolders'] == true;
-    haptics = state['haptics'] ?? haptics;
+    if (state['haptics'] case final bool enabled) haptics = enabled;
     _restorePlugins(state);
-    accent = OchaAccentPreset.values.byName(state['accent'] ?? accent.name);
-    touchPreset = TouchPreset.values.byName(
-      state['preset'] ?? touchPreset.name,
-    );
-    touchOpacity = ((state['opacity'] ?? touchOpacity) as num).toDouble().clamp(
-      .25,
-      1,
-    );
-    _positions = Map<String, dynamic>.from(state['positions'] ?? {});
+    accent = OchaAccentPreset.values.named(state['accent']) ?? accent;
+    touchPreset = TouchPreset.values.named(state['preset']) ?? touchPreset;
+    if (state['opacity'] case final num opacity when opacity.isFinite) {
+      touchOpacity = opacity.toDouble().clamp(.25, 1);
+    }
+    _positions = readPositions(state['positions']);
   }
 
   // Keep selections by ID. A temporarily unavailable certificate list can hide

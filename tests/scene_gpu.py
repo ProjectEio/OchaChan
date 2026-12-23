@@ -36,7 +36,7 @@ def build(work):
 
 
 def stage(work):
-    src = ROOT / 'local/hoshizora/session'
+    src = Path(os.environ.get('OCHA_SCENE_SESSION', ROOT / 'local/hoshizora/session'))
     identifier = (src / 'id').read_text().strip()
     if not re.fullmatch(r'g-[a-f0-9-]+', identifier):
         raise ValueError(identifier)
