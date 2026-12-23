@@ -25,6 +25,10 @@ class GameCanvas extends ChangeNotifier {
   String? playerEntry;
   String? _playerEngine;
   VoidCallback? onWebFrame;
+  VoidCallback? onCloseGame;
+  VoidCallback? onDisplayMode;
+  bool? fullscreen;
+  (int, int)? _bufferSize;
   MethodChannel? _web;
   List<List> _texts = const [];
   late final double width, height;
@@ -133,13 +137,40 @@ class GameCanvas extends ChangeNotifier {
     }
   }
 
-  Future<void> _attachSurface() async {
-    textureId = await _surfaceChannel.invokeMethod<int>('attach', {
+  Future<void> _attachSurface({(int, int)? size}) async {
+    final dims = size ?? (width.toInt(), height.toInt());
+    if (_bufferSize == dims && textureId != null) return;
+    final next = await _surfaceChannel.invokeMethod<int>('attach', {
       'session': id,
-      'width': width.toInt(),
-      'height': height.toInt(),
+      'width': dims.$1,
+      'height': dims.$2,
     });
-    if (textureId == null) throw StateError('Android 未返回游戏画面纹理');
+    if (next == null) throw StateError('Android 未返回游戏画面纹理');
+    if (_closed) {
+      await _surfaceChannel.invokeMethod<void>('detach', {'session': id});
+      return;
+    }
+    textureId = next;
+    _bufferSize = dims;
+    if (size != null) notifyListeners();
+  }
+
+  // Keep hit testing and the Flutter text overlay in logical units.
+  // The renderer can change its pixel density without changing aspect ratio.
+  Future<void> _resizeSurface(String value) async {
+    if (!Platform.isAndroid || textureId == null) return;
+    final match = RegExp(r'^(\d{1,4})x(\d{1,4})$').firstMatch(value);
+    if (match == null) return;
+    final w = int.parse(match[1]!);
+    final h = int.parse(match[2]!);
+    if (w < 1 ||
+        h < 1 ||
+        w > 4096 ||
+        h > 4096 ||
+        w * h > 4096 * 2160 ||
+        w * height != h * width)
+      return;
+    await _attachSurface(size: (w, h));
   }
 
   Future<void> _detachSurface() async {
@@ -347,6 +378,22 @@ class GameCanvas extends ChangeNotifier {
         final name = raw[0] as String;
         final value = raw[1] as String;
         if (name == 'message') notify(value);
+        if (name == 'fullscreen' && (value == '1' || value == '0')) {
+          fullscreen = value == '1';
+          onDisplayMode?.call();
+        }
+        if (name == 'surface_size') await _resizeSurface(value);
+        if (name == 'close_game' && value == '1') onCloseGame?.call();
+        if (name == 'haptic') {
+          switch (value) {
+            case '1':
+              unawaited(HapticFeedback.lightImpact());
+            case '2':
+              unawaited(HapticFeedback.mediumImpact());
+            case '3':
+              unawaited(HapticFeedback.heavyImpact());
+          }
+        }
       }
     }
 
@@ -379,7 +426,7 @@ class GameCanvas extends ChangeNotifier {
   @override
   void dispose() {
     _closed = true;
-    onWebFrame = null;
+    onWebFrame = onCloseGame = onDisplayMode = null;
     panel.dispose();
     _web?.setMethodCallHandler(null);
     _web = null;

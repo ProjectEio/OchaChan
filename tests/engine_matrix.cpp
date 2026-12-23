@@ -152,6 +152,12 @@ static void playLive(ocha::Engine &host, const fs::path &dir) {
 #include "srpgstudio.hpp"
 #include "giga.hpp"
 #include "package_imports.hpp"
+#include "caramelbox.hpp"
+#include "den.hpp"
+#include "kscript.hpp"
+#include "e3.hpp"
+#include "lambda.hpp"
+#include "gem.hpp"
 #include "djsystem.hpp"
 #include "taskforce.hpp"
 #include "supernekox.hpp"
@@ -747,6 +753,12 @@ int main(int argc, char **argv) {
     native_scenarios::playSuperNekoX(host, fs::path(argv[2]) / "supernekox-native");
     native_scenarios::playTaskforce(host, fs::path(argv[2]) / "taskforce-native");
     native_scenarios::playDjSystem(host, fs::path(argv[2]) / "djsystem-native");
+    native_scenarios::playGem(host, fs::path(argv[2]) / "gem-native");
+    native_scenarios::playLambda(host, fs::path(argv[2]) / "lambda-native");
+    native_scenarios::playE3(host, fs::path(argv[2]) / "e3-native");
+    native_scenarios::playKscript(host, fs::path(argv[2]) / "kscript-native");
+    native_scenarios::playDen(host, fs::path(argv[2]) / "den-native");
+    native_scenarios::playCaramelBox(host, fs::path(argv[2]) / "caramelbox-native");
     native_scenarios::report(fs::path(argv[2]));
     playAI5(host, fs::path(argv[2]) / "ai5-native");
     playWolf(host, fs::path(argv[2]) / "wolf-native");

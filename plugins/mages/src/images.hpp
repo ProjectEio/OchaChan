@@ -22,6 +22,7 @@ struct Book : Package, Directory {
     map<u32, Chapter> story;
     Bytes alpha, lip;
     PcText words;
+    VisualMacros visuals;
     string previewDir;
     // All three mouth states reference the same PNG. Decode it only once
     // while a character is talking, independent of the stage texture cache.
@@ -53,6 +54,13 @@ struct Book : Package, Directory {
             return false;
         }
         words.read(*this);
+        for (auto &[id, name] : scripts) {
+            if (name != "macrosys.scx") continue;
+            // This additional visual table does not affect replay positions.
+            Sc3 sourceFx;
+            if (sourceFx.open(read("script/" + to_string(id), 256 << 10)))
+                visuals.load(sourceFx);
+        }
         loadSeeds(index);
         for (auto &[id, name] : scripts) {
             Sc3 data;
@@ -99,12 +107,12 @@ struct Book : Package, Directory {
     }
 
     bool loadFont();
-    static constexpr int messageWidth = 1536, messagePitch = 62;
+    static constexpr int messageWidth = 1440, messagePitch = 75;
     struct Edge {
         int x, top, bottom;
     };
     bool bitmapText(string_view run, Image &out, vector<Edge> *edges = nullptr,
-                    int wrapPixels = 0, int pitch = 54) const;
+                    int wrapPixels = 0, int pitch = 54, int surface = 0, bool handset = false) const;
     bool character(u32 id, u32 face, Image &out, u32 mouth = 0) const;
     u32 mouth(u32 voice, u32 tick) const {
         if (lip.size() < 4)

@@ -85,6 +85,15 @@ struct Decoder {
         colors = sws_getCachedContext(colors, w, h, AVPixelFormat(frame->format),
             w, h, AV_PIX_FMT_RGBA, SWS_BILINEAR, nullptr, nullptr, nullptr);
         if (!colors) return -1;
+#ifdef OCHA_BINK2
+        // The PC renderer treats composited Bink effects as full-range. The
+        // opaque prologue and ending reels use the ordinary video range.
+        if (frame->format == AV_PIX_FMT_YUVA420P) {
+            const int *matrix = sws_getCoefficients(SWS_CS_ITU601);
+            if (sws_setColorspaceDetails(colors, matrix, 1, matrix, 1, 0, 65536, 65536) < 0)
+                return -1;
+        }
+#endif
         pixels.resize(size_t(w) * h + 16);
         uint8_t *dst[] = {reinterpret_cast<uint8_t *>(pixels.data()), nullptr, nullptr, nullptr};
         int stride[] = {4*w, 0, 0, 0};

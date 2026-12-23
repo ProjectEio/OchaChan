@@ -245,6 +245,17 @@ inline constexpr Box help[] = {
     {1692,  935,   60,   32}, // 1
     {1758,  935,   60,   32}, // 2
 };
+inline constexpr unsigned char tracks[] = {
+    0, 1, 3, 5, 43, 47, 7, 41, 45, 9, 11, 25,
+    24, 27, 33, 37, 17, 15, 13, 35, 57, 59, 19, 39,
+    31, 21, 29, 66, 68, 70, 72, 74, 76, 81, 82,
+};
+inline constexpr unsigned char reels[] = {
+    32, 34, 35, 1, 3, 4, 5, 2, 25, 26, 0, 33,
+};
+inline constexpr unsigned char reelOrder[] = {
+    0, 1, 4, 3, 5, 2, 6, 7, 8, 9, 10, 11,
+};
 inline constexpr unsigned char advance[] = {
     32, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17,
     17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17,

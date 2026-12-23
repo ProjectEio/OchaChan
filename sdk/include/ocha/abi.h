@@ -81,6 +81,10 @@ typedef enum OchaNotice {
     OCHA_NOTICE_READY = 6,
     /* Relative entry only. The host supplies the registered engine ID. */
     OCHA_NOTICE_OPEN_PLAYER = 7,
+    /* Optional presentation requests. Logical pointer coordinates are unchanged. */
+    OCHA_NOTICE_SURFACE_SIZE = 8,
+    OCHA_NOTICE_CLOSE_GAME = 9,
+    OCHA_NOTICE_HAPTIC = 10,
     OCHA_NOTICE_COUNT
 } OchaNotice;
 

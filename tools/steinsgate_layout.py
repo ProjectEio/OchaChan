@@ -1,6 +1,6 @@
 """Compare the plug-in's PC hit regions to a local STEINS;GATE Game.exe.
 
-Only reads numeric rectangles. Does not load the executable, load DLLs or
+Only reads numeric layout, media indices and glyph advances. Does not load the executable, load DLLs or
 access installed software. The generated header is sufficient for Android.
 """
 import argparse
@@ -70,6 +70,24 @@ def generate(data):
         lines.append(f"inline constexpr Box {name}[] = {{")
         for i, (x, y, w, h) in enumerate(regions(data, name, count, signature)):
             lines.append(f"    {{{x:4}, {y:4}, {w:4}, {h:4}}}, // {i}")
+        lines.append("};")
+    # Small media tables live next to the menu definitions in this build.
+    # The song list uses non-loop OGG entries and is not sorted by MPK id.
+    for label, signature, fmt, upper in (
+        ("tracks", bytes([0, 1, 3, 5, 43, 47, 7, 41, 45]), "<35B", 83),
+        ("reels", Struct("<6i").pack(32, 34, 35, 1, 3, 4), "<12i", 38),
+        ("reelOrder", Struct("<6i").pack(0, 1, 4, 3, 5, 2), "<12i", 12),
+    ):
+        pos = data.find(signature)
+        layout = Struct(fmt)
+        if pos < 0 or pos + layout.size > len(data) or data.find(signature, pos + 1) >= 0:
+            raise ValueError(f"Unrecognised PC table {label}")
+        indices = layout.unpack_from(data, pos)
+        if min(indices) < 0 or max(indices) >= upper or len(set(indices)) != len(indices):
+            raise ValueError(f"Invalid PC table {label}")
+        lines.append(f"inline constexpr unsigned char {label}[] = {{")
+        for row in range(0, len(indices), 12):
+            lines.append("    " + ", ".join(map(str, indices[row:row+12])) + ",")
         lines.append("};")
     # Latin and punctuation widths, in 1/32 em. The CJK range is uniformly full width.
     sig = bytes([32] + [17] * 127 + [22, 14, 20, 20, 21])

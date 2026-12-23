@@ -592,7 +592,16 @@ int main(int argc, char **argv) {
 
     // Caramel BOX ARC4 header validator
     {
-        MountedPack pack;
+        auto valid = [&](const string &bytes) {
+            ofstream(argv[1], ios::binary) << bytes;
+            FILE *f = fopen(argv[1], "rb");
+            assert(f);
+            caramel::Header header;
+            bool ok = header.read(f, bytes.size()) && header.arc4 && header.offset == 48 &&
+                      header.count == 1 && header.size == 8;
+            fclose(f);
+            return ok;
+        };
         string cb = "ARC4";
         cb.resize(0x30 + 8);
         put(cb, 4, 0x010000u);
@@ -602,11 +611,9 @@ int main(int argc, char **argv) {
         put(cb, 0x14, 0x30);
         put(cb, 0x1c, 0x34);
         put(cb, 0x24, 0x36);
-        ofstream(argv[1], ios::binary) << cb;
-        assert(mountArchive<mountCaramelArc4Header>(argv[1], pack));
+        assert(valid(cb));
         cb.resize(0x30);
-        ofstream(argv[1], ios::binary) << cb;
-        assert(!mountArchive<mountCaramelArc4Header>(argv[1], pack));
+        assert(!valid(cb));
     }
 
     // Silkys / Pajamas GAMEDAT PAC2: 16 header + 32 name + 8 offset/size
@@ -773,14 +780,13 @@ int main(int argc, char **argv) {
 
     // GEM AXRe header validator
     {
-        MountedPack pack;
         string gm = "AXRe";
         gm.resize(20);
         ofstream(argv[1], ios::binary) << gm;
-        assert(mountArchive<mountGemAxrHeader>(argv[1], pack));
+        assert(gem::hasAxrHeader(argv[1]));
         gm.resize(8);
         ofstream(argv[1], ios::binary) << gm;
-        assert(!mountArchive<mountGemAxrHeader>(argv[1], pack));
+        assert(!gem::hasAxrHeader(argv[1]));
     }
 
     // E3 PackDat3 has a packed length at +0x104, not +0x108.

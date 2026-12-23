@@ -74,10 +74,67 @@ struct Sc3 {
     }
 };
 
+// MACROSYS uses aliases for several speeds. Read their arguments from the
+// script so aliases sharing one code address produce exactly the same ramp.
+struct VisualMacros {
+    struct Preset {
+        enum Kind { None, Cover, Reveal, Flash, Shake } kind = None;
+        u32 ticks = 0, value = 0;
+    };
+    array<Preset, 888> table{};
+    array<array<int, 4>, 12> order{};
+    VisualMacros() {
+        for (auto &row : order)
+            row = {9,7,5,3};
+    }
+    void load(const Sc3 &code) {
+        for (u32 index = 147; index < 159; ++index) {
+            auto p = code.label(index);
+            if (!p) continue;
+            for (int i = 0; i < 8 && code.at(p, "\xfe\x28\x0a\xc0") &&
+                                code.at(p+6,"\x14\x14\0"); ++i) {
+                u32 addr = le16(&code.bytes[p+4]), level;
+                p += 9;
+                if (!code.number(p,level) || level > 100) break;
+                if (addr >= 5110 && addr <= 5230 && (addr-5110)%40==0)
+                    order[index-147][(addr-5110)/40] = int(level);
+            }
+        }
+        for (u32 index=658;index<797;++index) {
+            u32 p=code.label(index), color=0, ticks;
+            if (!p) continue;
+            bool up = code.at(p, "\xfe\x2d\x0a\xa0\x2f\x14\x14\0");
+            if (up && !code.number(p+=8, color)) continue;
+            if (!code.at(p, "\xfe\x2d\x0a\xa0\x30\x14\x14\0") ||
+                !code.number(p+=8,ticks) || ticks>512 ||
+                !code.at(p,"\0\7") || code.strings-p<4 ||
+                le16(&code.bytes[p+2])!=(up?775:797)) continue;
+            table[index]={up?Preset::Cover:Preset::Reveal,ticks,color&0xffffffu};
+        }
+        for (u32 index=804;index<888;++index) {
+            bool flash = index <= 816;
+            if (!flash && index < 846) continue;
+            u32 p=code.label(index),count,level;
+            if (!p) continue;
+            if (code.at(p,"\0\x0b")) p+=6;
+            if (!code.at(p,"\xfe\x28\x0a\x81\x14\x14\0") ||
+                !code.number(p+=7,count) || count>512 ||
+                !code.at(p,"\xfe\x28\x0a\x82\x14\x14\0") ||
+                !code.number(p+=7,level)) continue;
+            table[index]={flash?Preset::Flash:Preset::Shake,count,level};
+        }
+    }
+};
+
 enum class Op {
     Say,
     Background,
     CopyBackground,
+    Handset,
+    LensFade,
+    VisualMacro,
+    Wait,
+    ColorField,
     Camera,
     Transition,
     Swap,
@@ -98,6 +155,7 @@ enum class Op {
     MailTest,
     Expire,
     Dial,
+    Address,
     ContactCase,
     Timer,
     Retry,
@@ -116,6 +174,7 @@ struct Chapter {
     u32 firstLine = 0;
     u32 start = 0, next = 0, alternate = 0, condition = 0, mail = 999;
     u64 completion = 0;
+    u32 addContacts=0,removeContacts=0;
     vector<Cue> cues;
     vector<string> lines;
 };
@@ -154,6 +213,13 @@ inline bool routes(const Sc3 &main, const map<u32, string> &names, map<u32, Chap
         part.start = start;
         part.next = calls[n + 1].script;
         for (u32 address = end; address < calls[n + 1].pos; ++address) {
+            if (main.at(address,"\x10\x37\x0f") || main.at(address,"\x10\x37\x10")) {
+                u32 p=address+3, who;
+                if (main.number(p,who) && who<13) {
+                    auto &bits=main.bytes[address+2]==15?part.addContacts:part.removeContacts;
+                    bits|=1u<<who;
+                }
+            }
             if (!main.at(address, "\0\x2f\1"))
                 continue;
             u32 at = address + 3, award;
@@ -279,6 +345,7 @@ inline bool compile(const Sc3 &s, Chapter &part) {
         labels.insert(le(&s.bytes[off]));
     u32 line = 0, param = UINT32_MAX, thread = UINT32_MAX, timer = UINT32_MAX, retry = 0;
     u32 frames = UINT32_MAX;
+    bool lens = false, bright = false;
     for (u32 i = start; i < s.strings;) {
         u32 p = i + 2, a, b;
         if (cues.size() >= 32768)
@@ -289,6 +356,9 @@ inline bool compile(const Sc3 &s, Chapter &part) {
             if (!s.message(p, line, a))
                 return false;
             cues.push_back({Op::Say, line++, a});
+        } else if (s.at(i, "\0\x33") && s.number(p,a) && s.number(p,b) &&
+                   b==0 && a>1 && a<=1800) {
+            cues.push_back({Op::Wait,a});
         } else if (s.at(i, "\x01\x09\0")) {
             p = i + 5; // page number
         } else if (s.at(i, "\0\x0d") && s.strings - i >= 9 && s.bytes[i + 2] >= 0x80 &&
@@ -305,7 +375,17 @@ inline bool compile(const Sc3 &s, Chapter &part) {
                 // staging plane into the foreground on completion.
                 cues.push_back({Op::Transition, macro, frames});
                 frames = UINT32_MAX;
-            } else if (s.bytes[i + 2] == 0x87 && macro == 145)
+            } else if (s.bytes[i + 2] == 0x86 &&
+                       ((macro >= 6 && macro < 14) || macro == 29 ||
+                        (macro >= 63 && macro <= 70) || (macro >= 147 && macro <= 236) ||
+                        (macro >= 658 && macro <= 796) || (macro >= 804 && macro <= 816) ||
+                        (macro >= 846 && macro <= 887))) {
+                cues.push_back({Op::VisualMacro, macro, frames});
+                if (macro >= 159 && macro <= 236)
+                    frames = UINT32_MAX;
+            } else if (s.bytes[i+2]==0x86 && macro==935 && param>0 && param<=1800)
+                cues.push_back({Op::Wait,param,1});
+            else if (s.bytes[i + 2] == 0x87 && macro == 145)
                 thread = param;
             else if (s.bytes[i + 2] == 0x87 && macro == 149 && thread >= 1023 && thread <= 1026)
                 cues.push_back({Op::Forum, thread - 1000, thread});
@@ -316,7 +396,9 @@ inline bool compile(const Sc3 &s, Chapter &part) {
             else if (s.bytes[i + 2] == 0x87 && macro == 365)
                 cues.push_back({Op::Movie, 36});
             else if (s.bytes[i + 2] == 0x87 &&
-                     (macro == 55 || macro == 56 || macro == 121 || macro == 129 || macro == 130 ||
+                     (macro == 9 || macro == 12 || (macro >= 14 && macro <= 18) || macro == 51 ||
+                      (macro >= 55 && macro <= 59) || macro == 61 || macro == 62 || macro == 65 || macro == 66 || macro == 109 || macro == 117 || macro == 212 ||
+                      macro == 121 || macro == 129 || macro == 130 ||
                       macro == 132 || macro == 140 || macro == 210 ||
                       (macro >= 241 && macro <= 286) || (macro >= 303 && macro <= 323) ||
                       (macro >= 351 && macro <= 364) || (macro >= 405 && macro <= 411)))
@@ -355,6 +437,9 @@ inline bool compile(const Sc3 &s, Chapter &part) {
                         joins.insert(dest - 4);
                 }
             }
+        } else if ((s.at(i,"\x10\x37\x0f") || s.at(i,"\x10\x37\x10")) &&
+                   s.number(++p,a) && a<13) {
+            cues.push_back({Op::Address,a,u32(s.bytes[i+2]==15)});
         } else if (s.at(i, "\x10\x37\x13")) {
             cues.push_back({Op::Expire, 0});
             ++p;
@@ -406,12 +491,20 @@ inline bool compile(const Sc3 &s, Chapter &part) {
         } else if ((s.at(i, "\x10\1") || s.at(i, "\x10\2")) && s.number(p = i + 2, a) &&
                    s.number(p, b)) {
             cues.push_back({s.bytes[i + 1] == 1 ? Op::Background : Op::Swap, a, b});
+            if (s.bytes[i + 1] == 1 && b == 340)
+                lens = true;
         } else if (s.at(i, "\x10\5\0") && s.number(++p, a) && s.number(p, b)) {
             cues.push_back({Op::LoadActor, a, b});
         } else if (s.at(i, "\xfe\x28\x0a\xa3\xfe\x14\x14\0") && s.number(p += 6, a)) {
             frames = a;
         } else if (s.at(i, "\xfe\x28\x0a\x81\x14\x14\0") && s.number(p += 5, a)) {
             param = a;
+        } else if (lens && bright && s.at(i, "\xfe\x28\x0a\x82\x14\x14\0") &&
+                   s.number(p += 5, a) && a > 0 && a <= 512) {
+            // IBG001 and the white mask share an SC3 loop counter. This
+            // also occurs when the story returns to the station.
+            cues.push_back({Op::LensFade, a, 340});
+            lens = bright = false;
         } else if (s.at(i, "\xfe\x28\x0a\xa5") && s.at(i + 5, "\x14\x14\0") &&
                    s.number(p += 6, b)) {
             a = s.bytes[i + 4] + 1280;
@@ -426,10 +519,16 @@ inline bool compile(const Sc3 &s, Chapter &part) {
                 ++i;
                 continue;
             }
+            if (a == 4410)
+                bright = b == 0xffffff;
             if (a >= 5100 && a < 5420)
                 cues.push_back({Op::ActorField, a - 5100, b});
-            if (a >= 4500 && a < 4820 && (a - 4500) % 40 <= 4)
+            if (a >= 4500 && a < 4820 && (a - 4500) % 40 <= 18)
                 cues.push_back({Op::Camera, a - 4500, b});
+            if (a >= 4400 && a <= 4422 && a % 10 <= 2)
+                cues.push_back({Op::ColorField, a - 4400, b});
+            if (((a == 6802 || a == 6842 || a==6812 || a==6815 || a==6821 || a==6803) && b < 256) || (a==6851 && b<=256))
+                cues.push_back({Op::Handset, a, b});
             if (a == 6817)
                 cues.push_back({Op::MailWork, a, b});
             if (a == 6836)
@@ -437,6 +536,8 @@ inline bool compile(const Sc3 &s, Chapter &part) {
         } else if ((s.at(i, "\0\x12") || s.at(i, "\0\x13")) && s.number(p, a)) {
             if (a >= 2400 && a < 2414)
                 cues.push_back({Op::Visibility, a - 2400, u32(s.bytes[i + 1] == 0x12)});
+            if (a == 2600 || a == 2612 || a == 2616)
+                cues.push_back({Op::Handset, a, u32(s.bytes[i + 1] == 0x12)});
         } else if (s.at(i, "\0\x21") && s.strings - i > 3 && s.bytes[i + 2] <= 1 &&
                    s.number(++p, a)) {
             cues.push_back({Op::Music, a});

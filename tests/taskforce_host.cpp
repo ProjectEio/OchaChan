@@ -1,6 +1,6 @@
 // Optional host regression for the publisher's Taskforce trial. The second
 // argument is a locally imported game folder, including index.tsv.
-#include "engine.hpp"
+#include "trial_display.hpp"
 #include "../plugins/taskforce/src/player.hpp"
 #include <cassert>
 #include <iostream>
@@ -14,13 +14,13 @@ int main(int argc, char **argv) {
     assert(info.find("engine_id\ttaskforce\n") != info.npos &&
            info.find("playable\tyes\n") != info.npos);
     host.open(argv[2]);
-#ifdef _WIN32
-    // The test renderer consumes the off-screen canvas. It opens no window.
-    host.setSurface(reinterpret_cast<void *>(1), 1280, 720);
-#endif
+    TrialDisplay display(host);
+    display.muteTaskforce();
+    display.attach(false);
     float tick = .1f;
     auto frame = [&]() {
         auto json = host.frameResponseJson(1, tick);
+        display.consume();
         assert(json.find("无法解码") == string::npos && json.find("执行状态无效") == string::npos &&
                json.find("解码失败") == string::npos && json.find("资源缺失") == string::npos);
         auto pos = json.find("\"texts\":");
@@ -62,6 +62,7 @@ int main(int argc, char **argv) {
     assert(frame() == second);
     assert(key("PageUp") != second);
     assert(key("Escape") == second);
+    display.detach();
     e.type = OCHA_STOP;
     host.dispatch(e);
     cout << "PASS Taskforce original host entry, timed title, touch, dialogue, quick save/load and "
@@ -71,7 +72,6 @@ int main(int argc, char **argv) {
     // Compare the VM's blocking states to actual input delivered through the
     // SDK, including five-day schedules and the final quit. No frames, labels
     // or script strings are written to disk.
-    host.setSurface(nullptr, 1280, 720);
     host.open(argv[2]);
     tick = 0;
     auto menu = key("F10");

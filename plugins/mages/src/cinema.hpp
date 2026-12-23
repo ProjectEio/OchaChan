@@ -1,5 +1,6 @@
 #pragma once
 #include "media_api.h"
+#include <deque>
 #include "runtime/stage.hpp"
 #include "runtime/native_output.hpp"
 
@@ -13,23 +14,80 @@ struct Cinema {
     decltype(&ocha_media_close) close = nullptr;
     void *stream = nullptr;
     OchaMediaFrame frame{};
-    double clock = 0;
-    u32 texture = 0, width = 0, height = 0, offset = 0;
-    bool paused = false, finished = false;
+    double clock = 0, pictureTime = -1, endTime = 0;
+    u32 texture = 0, width = 0, height = 0;
+    bool paused = false, finished = false, eof = false, suspended = false;
     string route;
-    u32 volume = 5;
-    vector<int16_t> scaled;
-    void writePcm(const int16_t *data, u32 frames) {
-        if (volume >= 5) {
-            audio.audio(data, frames);
-            return;
+    u32 volume = 100;
+    // These reels multiplex ~760 ms of audio before picture zero. Holding
+    // the demuxer at the first future sample stalls all video by that amount.
+    // Own the PCM until its timestamp and bound the queue independently of
+    // the decoder, whose frame pointers expire on next().
+    struct Samples {
+        double time;
+        u32 offset;
+        vector<int16_t> data;
+        u32 count() const { return u32(data.size()/2); }
+        u32 due(double seconds) const {
+            return u32(clamp((seconds-time)*48000.+.5,0.,double(count())));
         }
-        if (frames > 192000)
-            return;
-        scaled.resize(size_t(frames) * 2);
-        for (size_t i = 0; i < scaled.size(); ++i)
-            scaled[i] = int16_t(int(data[i]) * int(volume) / 5);
-        audio.audio(scaled.data(), frames);
+    };
+    static constexpr u32 audioLimit=48000*3;
+    u32 queued=0;
+    std::deque<Samples> pending;
+    vector<int16_t> scaled;
+    bool queuePcm() {
+        if (frame.count>audioLimit-queued || !frame.count || !isfinite(frame.time) ||
+            frame.time<0 || pending.size()>=256) return false;
+        pending.push_back({frame.time,0,vector<int16_t>(frame.samples,frame.samples+2*frame.count)});
+        queued+=frame.count;
+        endTime=max(endTime,frame.time+double(frame.count)/48000.);
+        return true;
+    }
+    u32 writePcm(const int16_t *data, u32 frames) {
+        if (!frames || frames>audioLimit) return 0;
+        if (volume<100) {
+            scaled.resize(size_t(frames)*2);
+            for (size_t i=0; i<scaled.size(); ++i)
+                scaled[i]=int16_t(int(data[i])*int(volume)/100);
+            data=scaled.data();
+        }
+#ifdef __ANDROID__
+        audio.startAudio();
+        if (audio.sound) {
+            auto n=AAudioStream_write(audio.sound,data,int32_t(frames),0);
+            if (n>=0) return min(u32(n),frames);
+            audio.stopAudio();
+        }
+#else
+        audio.audio(data,frames);
+#endif
+        return frames;
+    }
+    void drainPcm() {
+        if (paused||suspended) return;
+        // Keep a short lead for the hardware buffer. Retry a short write
+        // next frame, never shift the next block over the unwritten samples.
+        for (auto &block:pending) {
+            u32 due=block.due(clock+.060);
+            if (block.offset<due) {
+                block.offset+=writePcm(block.data.data()+2*block.offset,due-block.offset);
+                if (block.offset<due) break;
+            }
+            if (due<block.count()) break;
+        }
+        while (!pending.empty() && pending.front().due(clock)==pending.front().count()) {
+            queued-=pending.front().count();
+            pending.pop_front();
+        }
+    }
+    void suspend(bool value) {
+        suspended=value;
+        if (value) resetAudio();
+    }
+    void resetAudio() {
+        audio.stopAudio();
+        for (auto &block:pending) block.offset=block.due(clock);
     }
 
     bool load(ocha_session host) {
@@ -55,20 +113,22 @@ struct Cinema {
         stream = nullptr;
         route.clear();
         audio.stopAudio();
-        paused = finished = false;
-        offset = 0;
-        clock = 0;
+        paused = finished = eof = false;
+        clock = endTime = 0;
+        pictureTime = -1;
+        queued=0;
+        pending.clear();
+        frame={};
     }
     void pause(bool value) {
         paused = value;
-        if (value)
-            audio.stopAudio();
+        if (value) resetAudio();
     }
 
     // Render on the game's EGL surface. The audio and video clocks both start
     // at zero for each clip, including consecutive prologue reels.
     bool show(Stage &stage, const string &path, float dt, bool layer = false, bool repeat = false,
-              float left = 0) {
+              float left = 0, void (*beforeSwap)(void *) = nullptr, void *user = nullptr) {
         if (path.empty() || !open || !next || !close)
             return false;
         if (finished && !paused && route == path) {
@@ -91,25 +151,22 @@ struct Cinema {
             route = path;
             audio.attached = true;
             audio.sampleRate = 48000;
-        } else if (!paused && isfinite(dt))
+        } else if (!paused && !suspended && isfinite(dt))
             clock += clamp(dt, 0.f, .15f);
         if (!layer && !stage.beginFrame())
             return true;
-        for (int i = 0; i < 40 && !paused; ++i) {
+        for (int i = 0; i < 64 && !paused && !suspended && !eof; ++i) {
             if (frame.samples) {
-                unsigned due =
-                    unsigned(clamp((clock + .06 - frame.time) * 48000., 0., double(frame.count)));
-                if (due > offset) {
-                    audio.startAudio();
-                    writePcm(frame.samples + offset * 2, due - offset);
-                    offset = due;
+                if (!queuePcm()) {
+                    if (!layer) stage.endFrame();
+                    return false;
                 }
-                if (offset < frame.count)
-                    break;
-                offset = 0;
             } else {
                 if (frame.time > clock + .0001)
                     break;
+                double interval=pictureTime>=0?clamp(frame.time-pictureTime,1./240,1./8):1./30;
+                pictureTime=frame.time;
+                endTime=max(endTime,pictureTime+interval);
                 if (!frame.rgba || !frame.width || !frame.height || frame.width > 4096 ||
                     frame.height > 2160) {
                     if (!layer)
@@ -135,15 +192,25 @@ struct Cinema {
 #endif
                 }
             }
-            if (next(stream, &frame) != 1) {
-                finished = true;
+            auto result=next(stream, &frame);
+            if (result!=1) {
+                if (result<0) {
+                    if (!layer) stage.endFrame();
+                    return false;
+                }
+                eof=true;
                 break;
             }
         }
+        drainPcm();
+        finished=eof && clock+.0001>=endTime;
         if (texture)
             stage.drawQuad(texture, left, 0, 1280, 720, 0xffffffff, false);
-        if (!layer)
+        if (!layer) {
+            if (beforeSwap)
+                beforeSwap(user);
             stage.endFrame();
+        }
         return true;
     }
 };

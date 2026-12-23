@@ -37,7 +37,7 @@ def build_one(key):
         for folder in ("sdk/include", "plugins/shared", "plugins/" + key, "third_party/lzma"):
             shutil.copytree(ROOT / folder, work / folder)
         for name in recipe(key).get("sources", []):
-            if name not in ("lua54", "stb"):
+            if name not in ("lua54", "stb", "pl_mpeg", "minimp3"):
                 raise ValueError(f"Unknown dependency {name}")
             shutil.copytree(ROOT / "third_party" / name, work / "third_party" / name)
         vorbis = Path("third_party/vorbis/stb_vorbis.c")

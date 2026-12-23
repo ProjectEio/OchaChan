@@ -3,7 +3,7 @@
 #include "pc_layout.hpp"
 
 namespace ocha::mages {
-struct Settings {
+struct LegacySettings {
     u32 fingerprint = 0, textSpeed = 2, movie = 5;
     u8 tips = 1, phoneStop = 1, autoSave = 0, sync = 1, skipVoice = 1;
     array<u8, 12> voice{5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5};
@@ -16,6 +16,49 @@ struct Settings {
         return fingerprint == expected && textSpeed <= 4 && movie <= 5 && autoSave <= 2 &&
                tips <= 1 && phoneStop <= 1 && sync <= 1 && skipVoice <= 1 &&
                all_of(voice.begin(), voice.end(), [](u8 v) { return v <= 5; });
+    }
+};
+// Keep the old 0..5 controls readable, but do not quantize the PC sliders
+// through the shared reader's six-step volume buttons.
+struct Settings {
+    u32 fingerprint = 0, textSpeed = 2, movie = 50;
+    u8 tips = 1, phoneStop = 1, autoSave = 1, sync = 1, skipVoice = 0;
+    array<u8, 12> voice{};
+    array<u8, 3> mix{50, 50, 50};
+    u8 autoRate = 3, resolution = 1, fullscreen = 0, reserved = 0;
+    Settings() { voice.fill(100); }
+    // Byte retained from v2. Incoming mail and calls use separate sounds
+    // and each has its own four-position vibration control.
+    unsigned smsTone() const { return min(unsigned(reserved & 15), 10u); }
+    void smsTone(unsigned n) { reserved = u8((reserved & 0xf0) | min(n, 10u)); }
+    unsigned vibration(bool sms) const { return (reserved >> (sms ? 6 : 4)) & 3; }
+    void vibration(bool sms, unsigned n) {
+        int shift = sms ? 6 : 4;
+        reserved = u8((reserved & ~(3u << shift)) | ((n & 3u) << shift));
+    }
+    size_t character(const string &code) const {
+        return LegacySettings{}.character(code);
+    }
+    bool valid(u32 expected) const {
+        auto level = [](u8 v) { return v <= 100; };
+        return fingerprint == expected && textSpeed <= 10 && autoRate <= 10 && movie <= 100 &&
+               autoSave <= 2 && tips <= 1 && phoneStop <= 1 && sync <= 1 && skipVoice <= 1 &&
+               resolution <= 2 && fullscreen <= 1 &&
+               all_of(voice.begin(), voice.end(), level) && all_of(mix.begin(), mix.end(), level);
+    }
+    void upgrade(const LegacySettings &s, const auto &save) {
+        textSpeed = s.textSpeed * 10 / 4;
+        movie = s.movie * 20;
+        tips = s.tips;
+        phoneStop = s.phoneStop;
+        autoSave = s.autoSave;
+        sync = s.sync;
+        skipVoice = s.skipVoice;
+        autoRate = clamp(u32(save.speed), 0u, 4u) * 10 / 4;
+        for (int i = 0; i < 3; ++i)
+            mix[i] = u8(min(5u, u32(save.volume[i])) * 20);
+        for (size_t i = 0; i < voice.size(); ++i)
+            voice[i] = u8(s.voice[i] * 20);
     }
 };
 // Keep the 12 established slot indices in the existing save. Additional
@@ -86,34 +129,82 @@ struct Pc {
         TipTextScroll,
         PageEarlier,
         PageLater,
-        NormalMode
+        NormalMode,
+        ZoomIn,
+        ZoomOut,
+        WindowMode,
+        FullMode,
+        Resolution,
+        StepResolution = 605,
+        ScreenShot,
+        MediaScroll,
+        PhoneMenu, PhoneBookDetail, PhoneAlert, PhoneVibration, PhonePreview, PhoneTop, PhoneBottom,
+        PhoneApply, PhoneCall, PhoneSms, PhoneMail, PhoneFiles, PhonePrevious, PhoneNext,
+        LogRow = 640,
+        DeviceRow = 850,
+        SelectMail = 870,
+        Digit = 888
     };
     enum Sub { Main, Load, Extra };
     Sub sub = Main;
     bool splash = true, system = false, quick = false, force = false, revealed = false;
-    enum PhonePage { Off, Home, Contacts, SettingsPage };
+    enum PhonePage { Off, Standby, Home, Contacts, SettingsPage, Vibrate, ContactDetails };
     PhonePage phone = Off;
-    bool resumeSkip = false, fullscreen = true;
-    int address = 0;
+    bool resumeSkip = false;
+    int resolutionApplied = -1;
+    float pageTurn = 0;
+    int address = 0, mobileFirst = 0, mobileFocus = 0, phoneChoice = 0, mailOffset = 0;
+    bool sms = false, mobileRaised = false;
+    float toastTime = 0, vibrationTime = 0;
+    int mobileToast = -1, ringtoneBus = -1;
     int help = -1, config = 0, overwrite = -1;
     float clock = 0, slide = 0, letterTime = 0, opening = 0;
     enum Intro { Ready, Creating, Writing, Reading, Mages, Five, Nitro, Bink };
     Intro intro = Ready;
     float introTick = 0, quickTick = 0;
     bool freshSystem = false;
+    float lensLeft = 0, cueTime = 0, cueTicks = 0;
+    bool startPending = false;
     string speaker, body;
     PcHistory history;
     float fractionalTime = 0;
     bool compatManual = false, compatQuick = false;
     int pendingShot = -1, pendingLoad = -1, question = -1;
-    int returnFocus = 0;
+    int returnFocus = 0, resumeMenu = -1;
+    float saveTick = 0;
     int pages(bool fast) const {
         return (fast ? compatQuick : compatManual) ? ExtraSlots::pages : ExtraSlots::nativePages;
     }
+    int playMode = 2, nowPlaying = -1, mediaStart = 0;
+    float trackTime = 0;
+    u32 shuffle = 19701031;
+    bool cgGuide = true, screenshot = false;
+    int zoom = 0;
+    float panX = 0, panY = 0, panRangeX = 0, panRangeY = 0;
     bool achievements = false;
     int tipGroup = -1, firstTip = 0;
     bool showNewTips = false;
     vector<u32> recentTips;
+    deque<u32> tipQueue;
+    void nextNotice() {
+        if (tipQueue.empty()) {
+            tipSeconds=0;
+            noticeTip=UINT32_MAX;
+            return;
+        }
+        noticeTip=tipQueue.front();
+        tipQueue.pop_front();
+        tipSeconds=3;
+    }
+    void enqueueNotice(u32 id) {
+        tipQueue.push_back(id);
+        if (tipSeconds<=0) nextNotice();
+    }
+    // The notification outlives its line, including while Ctrl advances the script.
+    u32 noticeTip = UINT32_MAX;
+    float tipSeconds = 0;
+    int writingSlot = -1;
+    bool wasEmpty = false;
     static constexpr int logos[] = {503, 499, 504, 500};
     static constexpr int dialogueWidth = Book::messageWidth, dialoguePitch = Book::messagePitch;
     u32 lastChapter = 0;
@@ -121,7 +212,7 @@ struct Pc {
     Settings settings;
     unique_ptr<ExtraSlots> book = make_unique<ExtraSlots>();
     array<u8, 12> unmute{};
-    static constexpr const char *saveFile = "mages-slots-v1", *prefs = "mages-options-v1";
+    static constexpr const char *saveFile = "mages-slots-v1", *prefs = "mages-options-v2";
     static constexpr u32 gold = 0xffffab32;
     static constexpr const char *titleNames[] = {"开始游戏", "读取存档", "鉴赏与资料", "设置",
                                                  "帮助"};
@@ -148,7 +239,17 @@ struct Pc {
     }
     void reset() {
         phone = Off;
-        resumeSkip = false;
+        mobileRaised = sms = false;
+        mobileToast = -1;
+        toastTime = vibrationTime = 0;
+        phoneChoice = mobileFocus = mobileFirst = mailOffset = 0;
+        resumeMenu = -1;
+        saveTick = tipSeconds = 0;
+        tipQueue.clear();
+        writingSlot = -1;
+        noticeTip = UINT32_MAX;
+        resumeSkip = startPending = false;
+        lensLeft = cueTicks = cueTime = 0;
         sub = Main;
         system = quick = force = false;
         help = overwrite = pendingLoad = question = -1;

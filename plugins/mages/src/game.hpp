@@ -17,8 +17,9 @@ struct Collection {
 };
 
 struct Game : Reader<Player, Book, Game, StorySaves> {
+    static constexpr u32 white = 0xffffffffu;
     Game() : Reader("mages-sg-v3") {}
-    ~Game() { cinema.stop(stage); }
+    ~Game() { releaseEffects(); cinema.stop(stage); }
     int onParse(ocha_session h);
     enum Tab {
         Inbox,
@@ -83,12 +84,19 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
     Collection collection;
     Progress progress;
     Pc pc;
+#include "pc_effects.inl"
 #include "pc_controls.inl"
+#include "pc_config.inl"
 #include "pc_render.inl"
 #include "pc_library.inl"
 #include "pc_save.inl"
     RecordsData records{}, persistedRecords{};
     static constexpr u32 bonusMail = 645, albumMail = 512;
+#include "pc_gallery.inl"
+#include "pc_media.inl"
+#include "pc_log.inl"
+#include "pc_handset.inl"
+#include "pc_phone_ui.inl"
     static constexpr const char *recordFile = "mages-records-v1";
     bool hasBonus() const { return records.got(19) && arc.mail.size() > bonusMail; }
     bool unread(u32 id) const {
@@ -194,7 +202,7 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
     int returnSheet = 0;
     u32 watching = Player::empty;
     bool missingDecoder = false, inBackground = false;
-    int pageSize() const { return tab == Album ? 9 : 7; }
+    int pageSize() const { return tab == Album ? 12 : tab == Music || tab == Movies ? mediaRows() : 7; }
     static constexpr const char *extras = "mages-collection-v1";
     static constexpr const char *readFile = "mages-read-v1";
     void saveProgress() {
@@ -270,6 +278,7 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
         saveProgress();
         cinema.stop(stage);
         cinema.library.close();
+        releaseEffects();
         stop();
         return 0;
     }
@@ -282,24 +291,31 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
             automatic = 0;
         }
         inBackground = true;
-        cinema.audio.stopAudio();
+        cinema.suspend(true);
         return Reader::onPause(h, e);
     }
     int onResume(ocha_session h, ocha_event e) {
         inBackground = false;
+        cinema.suspend(false);
         if (!showing())
             return Reader::onResume(h, e);
         return 0;
     }
     int onSurface(ocha_session h, ocha_event e) {
-        if (stage.window != e->window || !e->window)
+        if (stage.window != e->window || !e->window) {
+            releaseEffects();
             cinema.release(stage);
+        }
         return Reader::onSurface(h, e);
     }
+    u32 autoDelay() const {
+        // The PC menu has eleven waiting times, including immediate advance.
+        return 5000 - min(10u, u32(pc.settings.autoRate)) * 490;
+    }
     int onTimer(ocha_session h, ocha_event e) {
-        if (tab != Closed || showing() || fileIndex >= 0 || pc.system || pc.help >= 0)
+        if (tab != Closed || showing() || fileIndex >= 0 || pc.system || pc.help >= 0 || mobilePanel())
             return 0;
-        if (automatic == 1 && isTyping()) {
+        if (automatic == 1 && (isTyping() || entering())) {
             tell(OCHA_NOTICE_TIMER, "150");
             return 0;
         }
@@ -341,6 +357,26 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
                     return 0;
                 }
         }
+        if (panel == Panel::History) {
+            pressed = 0;
+            if (Pc::region(0, {}, layout::backlog[2]).hit(e->x, e->y)) {
+                float t = clamp((1.5f * e->y - 115) / 837, 0.f, 1.f);
+                historyOffset = int(roundf((1 - t) * max(0, logCount() - 1)));
+                return 0;
+            }
+            for (auto &b : buttons())
+                if (b.hit(e->x, e->y)) {
+                    action(b.command);
+                    return 0;
+                }
+            if (e->x < 100 || e->x > 1188)
+                action(OCHA_ACT_BACK);
+            return 0;
+        }
+        if ((tab == Music || tab == Movies) && mediaScroll(e->x, e->y)) {
+            pressed = 0;
+            return 0;
+        }
         if (tab == Tips) {
             for (int id : {2, 5}) {
                 auto track = layout::tips[id];
@@ -361,10 +397,10 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
         }
         if (panel == Panel::Settings && touchSetting(e->x, e->y))
             return 0;
-        if (pc.system || pc.help >= 0 || pc.phone != Pc::Off) {
+        if (pc.system || pc.help >= 0 || mobilePanel()) {
             pressed = 0;
             for (auto &b : buttons())
-                if (b.hit(e->x, e->y - (pc.phone != Pc::Off ? phoneOffset() : 0))) {
+                if (b.hit(e->x, e->y)) {
                     action(b.command);
                     return 0;
                 }
@@ -541,6 +577,7 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
         sheet = 0;
         closeFile();
         pageDesktop();
+        phonePage();
         readingMail = false;
         composing = -1;
         digits.clear();
@@ -583,9 +620,6 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
         records.visit(player);
         syncRecords();
         collection.awards |= player.awards;
-        if (player.menu == Player::Menu::Phone && player.flag == 47 &&
-            collection.tone < arc.tones.size())
-            sound.play(arc, 2, "se/" + to_string(arc.tones[collection.tone]));
         for (u32 id : player.phone.log)
             if (player.phone.has(id, 1))
                 unlockMail(id);
@@ -599,6 +633,9 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
         }
         for (u32 id : player.unlocked)
             if (id < collection.tips.size() && !collection.tips[id]) {
+                if (id == player.latestTip && pc.settings.tips) {
+                    pc.enqueueNotice(id);
+                }
                 pc.recentTips.push_back(id);
                 collection.tips[id] = 1;
             }
@@ -630,6 +667,7 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
     }
     bool customFrame(float dt, bool &playing) {
         tickDesktop(dt, playing);
+        tickMusic(dt, playing);
         if (scrolling && inForum() && !inBackground) {
             tickPost(dt);
             playing |= scrolling;
@@ -652,7 +690,9 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
         if (showing()) {
             u32 id = watching == Player::empty ? player.film : watching;
             sound.pause(true);
-            if (missingDecoder || !cinema.show(stage, arc.film(id), inBackground ? 0 : dt)) {
+            if (missingDecoder || !cinema.show(stage, arc.film(id), inBackground ? 0 : dt, false, false,
+                                              0, [](void *ctx) { static_cast<Game *>(ctx)->beforeSwap(); },
+                                              this)) {
                 if (cinema.route.empty())
                     message("无法打开视频，请检查插件中的解码库");
                 endMovie();
@@ -671,8 +711,10 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
     void list(Tab item) {
         resetScroll();
         pc.resumeSkip = false;
-        if (tab == Music && item != Music)
+        if (tab == Music && item != Music) {
+            stopMusic();
             sound.play(arc, 0, atTitle ? theme : player.scene.music);
+        }
         tab = item;
         pc.achievements = false;
         pc.firstTip = 0;
@@ -705,21 +747,9 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
                 if (i < progress.boards.size() && progress.boards[i])
                     rows.push_back(i);
         } else if (item == Album) {
-            for (u32 i = 207; i < 340; ++i)
-                if (collection.gallery[i] && arc.find("bg/" + to_string(i)))
-                    rows.push_back(i);
-            for (u32 id : {0u, 1u, 2u, 3u, 14u, 15u})
-                if (records.pictures >> id & 1)
-                    rows.push_back(albumMail + id);
-        } else if (item == Music) {
-            for (auto &[i, name] : arc.music)
-                if (i < collection.music.size() && collection.music[i])
-                    rows.push_back(i);
-        } else if (item == Movies) {
-            for (u32 i = 0; i < size(Book::films); ++i)
-                if (i != 31 && !arc.film(i).empty() &&
-                    (collection.films[i] || i == 33 || i == 37 || (collection.awards >> 53 & 1)))
-                    rows.push_back(i);
+            albumRows();
+        } else if (item == Music || item == Movies) {
+            mediaFirst();
         } else if (item == Wallpaper) {
             for (u32 i = 0; i < min(collection.pictures.size(), arc.wallpaperNames.size()); ++i)
                 if (collection.pictures[i])
@@ -765,7 +795,11 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
             return;
         }
         detail = int(id);
-        if (tab == Album || tab == Wallpaper)
+        if (tab == Album) {
+            showCG(int(id));
+            return;
+        }
+        if (tab == Wallpaper)
             return;
         if (tab == Inbox || tab == Sent) {
             pages = paginate(arc.mail[id].body, 33);
@@ -790,18 +824,7 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
         if (desktopButtons(buttons))
             return;
         if (panel == Panel::History) {
-            int end = int(player.backlog.size()) - historyOffset, start = max(0, end - 4);
-            buttons = {{Close, "返回", 517, 552, 246, 56}};
-            if (start)
-                buttons.push_back({OCHA_ACT_LEFT, "更早", 250, 552, 212, 56});
-            if (historyOffset)
-                buttons.push_back({OCHA_ACT_RIGHT, "更新", 818, 552, 212, 56});
-            for (int i = start; i < end; ++i) {
-                float y = 174 + 91.f * (i - start);
-                if (player.backlog[i].voice != Player::empty)
-                    buttons.push_back({LogVoice + i - start, "重听", 874, y, 101, 54});
-                buttons.push_back({LogReturn + i - start, "回到此处", 986, y, 147, 54});
-            }
+            logButtons(buttons);
             return;
         }
         if (panel != Panel::None || hidden || showing())
@@ -904,7 +927,14 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
         buttons.push_back({Leave, "关闭", 58, 612, 194, 48});
     }
     bool extraAction(int cmd) {
+        if (cmd == Pc::ScreenShot) {
+            pc.screenshot = true;
+            ocha_request_frames(host, 1);
+            return true;
+        }
         if (desktopAction(cmd))
+            return true;
+        if (panel == Panel::History && logAction(cmd))
             return true;
         if (panel != Panel::None && cmd == OCHA_ACT_CONFIRM) {
             auto b = buttons();
@@ -912,15 +942,8 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
                 return extraAction(b[focus].command);
         }
         if (panel == Panel::History) {
-            if (cmd == OCHA_ACT_LEFT || cmd == OCHA_ACT_RIGHT || cmd == OCHA_ACT_UP ||
-                cmd == OCHA_ACT_DOWN) {
-                if ((cmd == OCHA_ACT_LEFT || cmd == OCHA_ACT_UP) &&
-                    historyOffset + 4 < int(player.backlog.size()))
-                    historyOffset += 4;
-                if ((cmd == OCHA_ACT_RIGHT || cmd == OCHA_ACT_DOWN) && historyOffset > 0)
-                    historyOffset -= 4;
-                return true;
-            }
+            // Preserve existing custom key bindings for jumping to and
+            // replaying one of the previous four lines.
             if ((cmd >= LogVoice && cmd < LogVoice + 4) ||
                 (cmd >= LogReturn && cmd < LogReturn + 4)) {
                 int end = int(player.backlog.size()) - historyOffset;
@@ -1069,10 +1092,11 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
             elapsed = 0;
             return true;
         }
-        if (cmd == LatestTip && player.latestTip < arc.tips.size()) {
+        if (cmd == LatestTip && pc.tipSeconds > 0 && pc.noticeTip < arc.tips.size()) {
             list(Tips);
-            pc.tipGroup = clamp(int(arc.tips[player.latestTip].group), 0, 9);
-            openTip(player.latestTip);
+            pc.tipGroup = clamp(int(arc.tips[pc.noticeTip].group), 0, 9);
+            openTip(pc.noticeTip);
+            pc.nextNotice();
             return true;
         }
         if (cmd == PrevText || cmd == MoreText) {
@@ -1189,8 +1213,12 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
             detail = -1;
             focus = 0;
             pages.clear();
-        } else if (cmd == Leave)
-            list(Closed);
+        } else if (cmd == Leave) {
+            if (atTitle && tab >= Tips && tab <= Records)
+                closeExtra();
+            else
+                list(Closed);
+        }
         return true;
     }
     void run(const string &s, float x, float y, float w, float h, float size = 24) {
@@ -1203,7 +1231,7 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
         stage.drawQuad(tex.id, x, y, tex.w * scale, tex.h * scale, white, false);
     }
     void drawButton(const Button &b, bool selected) {
-        if (desktopButton(b, selected))
+        if (panel == Panel::History || desktopButton(b, selected))
             return;
         if (b.label.empty()) {
             if (selected) {
@@ -1245,23 +1273,12 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
         if (desktopScreen())
             return true;
         if (panel == Panel::History) {
-            stage.drawColorRect(0, 0, 1280, 720, 0xff070912);
-            backdrop("backlog");
-            label("回看", 146, 108, 32, 476, cyan);
-            label("回到此处会更新自动存档", 615, 113, 22, 525, cyan, true);
-            int end = int(player.backlog.size()) - historyOffset, start = max(0, end - 4);
-            for (int i = start; i < end; ++i) {
-                auto &line = player.backlog[i];
-                float y = 164 + 91.f * (i - start);
-                stage.drawColorRect(136, y + 83, 1003, 1, 0x404b8495);
-                arc.drawLine(stage, arc.story.at(line.script).lines[line.line], 143, y, 715, 80);
-            }
+            logScreen();
             return true;
         }
-        if (hidden && playingLayer && stage.ready) {
-            stage.scene(arc, player, previous, fade, u64(elapsed), u64(previousTime));
-            cinema.show(stage, arc.film(player.videoLayer), layerTime, true,
-                        player.videoLayer != 28);
+        if (hidden && (playingLayer || player.handset.raised) && stage.ready) {
+            sceneWithMovie(true);
+            scriptedPhone();
             return true;
         }
         if (panel != Panel::None || hidden)
@@ -1274,6 +1291,7 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
             stage.drawColorRect(0, 0, 1280, 720, 0xff09131b);
             if (videoLine >= 0) {
                 if (videoLine < clearSignal) {
+                    closeupFrame();
                     if (missingDecoder || !cinema.show(stage, arc.film(6), layerTime, true, true))
                         label("无法播放影像，请检查影片与解码库", 205, 270, 27, 870, cyan, true);
                 } else if (stage.ready)
@@ -1315,16 +1333,9 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
         if (tab == Closed) {
             if (!atTitle && player.choices.empty() && arc.find("data01.dds")) {
                 if (stage.ready) {
-                    stage.scene(arc, player, previous, fade, u64(elapsed), u64(previousTime));
-                    if (playingLayer)
-                        cinema.show(stage, arc.film(player.videoLayer), layerTime, true,
-                                    player.videoLayer != 28);
+                    storyStage();
                     drawDialogue();
                 }
-                if (player.date)
-                    ink(Pc::calendar(player.date), 48, 28, 28, 320);
-                if (seen)
-                    ink("已读", 1102, 656, 18, 76, cyan, true);
                 return true;
             }
             if (!atTitle || !arc.find("title_chip.dds"))
@@ -1460,12 +1471,14 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
         }
         if (hidden || atTitle || panel != Panel::None || tab != Closed || fileIndex >= 0)
             return;
-        if (pc.system || pc.phone != Pc::Off || pc.help >= 0)
+        if (pc.system || mobilePanel() || pc.help >= 0)
+            return;
+        if (entering())
             return;
         if (pc.quickTick > 0) {
             int frame = (int((1.5f - pc.quickTick) * 9.f) % 4 + 4) % 4;
             u32 alpha = u32(clamp(pc.quickTick * 4.f, 0.f, 1.f) * 255);
-            pcChip("data01", 74, 146 + 87 * frame, 180, 81, 70, 146, (alpha << 24) | 0xffffff);
+            pcChip("data01", 74, 146 + 87 * frame, 182, 81, 66, 976.5f, (alpha << 24) | 0xffffff);
         }
         if (player.menu == Player::Menu::None)
             return;

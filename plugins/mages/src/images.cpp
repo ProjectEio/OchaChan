@@ -119,7 +119,7 @@ bool Book::loadFont() {
 
 // The shipped translation replaces the atlas without a Unicode map. Build a
 // premultiplied texture per visible page, shared by dialogue and scrollback.
-bool Book::bitmapText(string_view run, Image &out, vector<Edge> *edges, int wrapPixels, int pitch) const {
+bool Book::bitmapText(string_view run, Image &out, vector<Edge> *edges, int wrapPixels, int pitch, int surface, bool handset) const {
     if (alpha.empty() || run.empty() || run.size() > 1024 ||
         wrapPixels < 0 || wrapPixels > 4096 || pitch < cell || pitch > 128)
         return false;
@@ -133,7 +133,10 @@ bool Book::bitmapText(string_view run, Image &out, vector<Edge> *edges, int wrap
     bool name = false;
     u32 ink = white;
     const int wrap = wrapPixels ? wrapPixels : (run.size() > 240 ? 48 : 40) * cell;
-    auto advance = [](int id) { return PcText::advance(id); };
+    auto advance = [handset](int id) {
+        // PHONE uses fixed half-width cells for numbers and e-mail addresses.
+        return handset ? PcText::phoneAdvance(id) : PcText::advance(id);
+    };
     auto nextLine = [&] {
         if (x)
             y += pitch;
@@ -245,6 +248,44 @@ bool Book::bitmapText(string_view run, Image &out, vector<Edge> *edges, int wrap
             }
         return !edges->empty();
     }
+    if (surface) {
+        // ADV and backlog use a 51-pixel glyph on a 48-pixel grid. Scaling
+        // the complete string changes line breaks and the cursor position.
+        // Filter each glyph at surface resolution once per cached line.
+        if (surface < 640 || surface > 1920)
+            return false;
+        auto px = [=](int n) { return (n * surface + 960) / 1920; };
+        out.w = px(width + 3);
+        out.h = px(y + cell + 3);
+        out.rgba.assign(out.w * out.h, 0);
+        for (auto &g : glyphs) {
+            int x0 = px(g.x), y0 = px(g.y);
+            int size = max(1, px(g.size == cell ? 51 : g.size));
+            int src = (g.id / columns * fontWidth + g.id % columns) * cell;
+            struct Filter { int i, f; };
+            Filter filter[51];
+            for (int j = 0; j < size; ++j) {
+                int z = clamp((2*j+1) * cell * 128 / size - 128, 0, (cell-1)*256);
+                int i = min(z / 256, cell - 2);
+                filter[j] = {i, z - i * 256};
+            }
+            for (int j = 0; j < size && y0 + j < int(out.h); ++j) {
+                auto [v, fy] = filter[j];
+                auto p = &alpha[src + v * fontWidth];
+                auto row = out.rgba.data() + (y0 + j) * out.w + x0;
+                for (int i = 0; i < size && x0 + i < int(out.w); ++i) {
+                    auto [u, fx] = filter[i];
+                    auto bilinear = [&](int k) { return p[k] * (256 - fx) + p[k + 1] * fx; };
+                    u32 a = (bilinear(u) * (256 - fy) + bilinear(u + fontWidth) * fy + 32768) >> 16;
+                    if (a <= row[i] >> 24)
+                        continue;
+                    row[i] = (a << 24) | (((g.color >> 16) * a / 255) << 16) |
+                             (((g.color >> 8 & 255) * a / 255) << 8) | ((g.color & 255) * a / 255);
+                }
+            }
+        }
+        return true;
+    }
     out.w = width;
     out.h = y + cell;
     out.rgba.assign(out.w * out.h, 0);
@@ -344,6 +385,27 @@ bool Book::character(u32 id, u32 face, Image &out, u32 mouth) const {
 
 bool Book::decode(const Resources &arc, const string &key, Image &image) {
     auto &book = static_cast<const Book &>(arc);
+    if (key.starts_with("matte/")) {
+        // Mask art stores its ramp in alpha. The RGB channels are a
+        // different gradient. Shifting the threshold relative to the
+        // softness gives both the opaque hold and the feathered edge.
+        unsigned color, mask, cut, softness;
+        if (sscanf(key.c_str() + 6, "%u/%u/%u/%u", &color, &mask, &cut, &softness) != 4 ||
+            cut > 512 || !softness || softness > 256)
+            return false;
+        if (mask == UINT32_MAX) {
+            image.w = image.h = 1;
+            image.rgba.assign(1, 0);
+        } else if (mask >= 256 || !png(book.read("mask/" + to_string(mask)), image))
+            return false;
+        for (auto &pixel : image.rgba) {
+            int value = int(cut) - int(pixel >> 24);
+            u32 alpha = 255u * clamp(value, 0, int(softness)) / softness;
+            pixel = alpha << 24 | ((color >> 16 & 255) * alpha / 255) |
+                    ((color >> 8 & 255) * alpha / 255 << 8) | ((color & 255) * alpha / 255 << 16);
+        }
+        return true;
+    }
     if (key == "manual/0" || key == "manual/1")
         return png(book.read(key), image);
     if (key.starts_with("snap/"))
@@ -354,7 +416,7 @@ bool Book::decode(const Resources &arc, const string &key, Image &image) {
         if (sscanf(key.c_str() + 3, "%24[a-z0-9_]/%d/%d/%d/%d", name, &x, &y, &w, &h) != 5 ||
             x < 0 || y < 0 || x > 4096 || y > 4096 || w < 1 || h < 1 || w > 3072 || h > 2048)
             return false;
-        return dds(book.read(string(name) + ".dds", 10 << 20), image, x, y, w, h);
+        return dds(book.read(string(name) + ".dds", 16 << 20), image, x, y, w, h);
     }
     if (key == "dialogue")
         return dds(book.read("data01.dds"), image, 1152, 1206, 1920, 330);
@@ -379,13 +441,26 @@ bool Book::decode(const Resources &arc, const string &key, Image &image) {
         unsigned id;
         if (sscanf(key.c_str() + 5, "%u", &id) != 1 || id >= 19)
             return false;
-        int x = (int(id % 9) * 415 + 3) & ~3;
-        int y = (int(id / 9) * 477 + 3) & ~3;
-        return dds(book.read("pwcg.dds", 12 << 20), image, x, y, 408, 468);
+        int x = int(id % 9) * 415;
+        int y = int(id / 9) * 477;
+        return dds(book.read("pwcg.dds", 12 << 20), image, x, y, 414, 476);
+    }
+    if (key.starts_with("adv/") || key.starts_with("log/")) {
+        int w = 0;
+        auto index = key.find('/', 4);
+        bool log = key[0] == 'l';
+        if (index == string::npos || index > 8 || sscanf(key.c_str()+4, "%d/", &w) != 1 || !w)
+            return false;
+        return book.bitmapText(string_view(key).substr(index+1), image, nullptr,
+                               Book::messageWidth, log ? 51 : Book::messagePitch, w);
     }
     if (key.starts_with("line/"))
         return book.bitmapText(string_view(key).substr(5), image, nullptr, Book::messageWidth,
                                Book::messagePitch);
+    if (key.starts_with("mask/"))
+        return png(book.read(key),image);
+    if (key.starts_with("hand/"))
+        return book.bitmapText(string_view(key).substr(5),image,nullptr,0,54,0,true);
     if (key.starts_with("text/"))
         return book.bitmapText(string_view(key).substr(5), image);
     if (key.starts_with("actor/")) {

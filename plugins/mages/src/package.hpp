@@ -24,8 +24,8 @@ struct Package : Resources {
         Bytes table(count * 256);
         if (runtime::readFileAt(path.c_str(), 64, table.data(), table.size()) != int(table.size()))
             return false;
-        // The optional help pages have no effect on story replay.
-        if (kind != "manual")
+        // Optional visual assets do not change the script bookmarks.
+        if (kind != "manual" && kind != "mask")
             fingerprint = (fingerprint ^ runtime::fnv1a(table.data(), table.size())) * 16777619u;
         for (u32 i = 0; i < count; ++i) {
             const auto p = table.data() + i * 256;
@@ -42,6 +42,9 @@ struct Package : Resources {
                     return false;
             } else if (kind == "manual") {
                 if (id > 1 || name != "page" + to_string(id + 1) + ".png")
+                    return false;
+            } else if (kind == "mask") {
+                if (!name.ends_with(".png"))
                     return false;
             } else if (kind == "system") {
                 if (name != "font.png" && name != "wavtable.dat" && !name.ends_with(".dds"))
@@ -95,10 +98,10 @@ struct Package : Resources {
             if (!movies.contains(name) || dir.ends_with("1280x720/"))
                 movies[name] = string(ocha_data_dir(h)) + "/" + file;
         }
-        for (string id : {"script", "system", "bg", "chara", "voice", "bgm", "se", "manual"}) {
+        for (string id : {"script", "system", "bg", "chara", "voice", "bgm", "se", "manual", "mask"}) {
             auto item = packs.find(id + ".mpk");
             if (item == packs.end()) {
-                if (id == "voice" || id == "bgm" || id == "se" || id == "manual")
+                if (id == "voice" || id == "bgm" || id == "se" || id == "manual" || id == "mask")
                     continue;
                 error = "缺少同目录的 " + id + ".mpk";
                 return false;

@@ -20,7 +20,7 @@ static inline const char *ocha_field_name(OchaField field) {
 static inline const char *ocha_notice_name(OchaNotice notice) {
     static const char *const kNames[OCHA_NOTICE_COUNT] = {
         "message", "timer",     "modal",   "fullscreen", "animating",
-        "local_web", "ready",   "open_player",
+        "local_web", "ready",   "open_player", "surface_size", "close_game", "haptic",
     };
     return (unsigned)notice < (unsigned)OCHA_NOTICE_COUNT ? kNames[notice] : NULL;
 }

@@ -4,7 +4,7 @@
 #include <string>
 
 int main(int argc, char **argv) {
-    assert(argc == 2);
+    assert(argc == 3);
     using Fields = std::array<std::string, OCHA_FIELD_COUNT>;
     Fields values{};
     OchaHost host{};
@@ -31,5 +31,35 @@ int main(int argc, char **argv) {
     assert(values[OCHA_FIELD_VERSION] == "4.2");
     assert(values[OCHA_FIELD_FORMAT].find("IL2CPP v31") != std::string::npos);
     assert(!values[OCHA_FIELD_REASON].empty());
-    std::puts("PASS original package, incomplete package, wrong engine, unsafe path, no fallback");
+    host.lib_path = [](void *, const char *name) -> const char * {
+        return (!std::strcmp(name, "libmain.so") || !std::strcmp(name, "libunity.so") ||
+                !std::strcmp(name, "libil2cpp.so")) ? name : nullptr;
+    };
+    assert(plugin.onParse(&host) == OCHA_INDEX_ONLY);
+    assert(values[OCHA_FIELD_REASON].find("pvzfusion.zip") != std::string::npos);
+    host.plugin_dir = argv[2];
+    values[OCHA_FIELD_REASON].clear();
+    assert(plugin.onParse(&host) == 0);
+    assert(values[OCHA_FIELD_RUNTIME] == "Unity Android + FEX x64");
+    assert(values[OCHA_FIELD_ENTRY] == "PlantsVsZombiesRH.exe");
+    assert(values[OCHA_FIELD_METADATA] == values[OCHA_FIELD_ENTRY]);
+    assert(values[OCHA_FIELD_REASON].empty());
+    bool requested = false;
+    struct Launch {
+        Fields fields;
+        bool *requested;
+    } launch{values, &requested};
+    host.context = &launch;
+    host.get_field = [](void *p, OchaField key) {
+        return static_cast<Launch *>(p)->fields.at(key).c_str();
+    };
+    host.notify = [](void *p, OchaNotice notice, const char *value) {
+        auto *state = static_cast<Launch *>(p);
+        assert(notice == OCHA_NOTICE_OPEN_PLAYER);
+        assert(state->fields[OCHA_FIELD_ENTRY] == value);
+        *state->requested = true;
+    };
+    assert(!requested);
+    assert(plugin.onStart(&host, {}) == 0 && requested);
+    std::puts("PASS package, version, path, missing runtime or conversion, explicit Android launch");
 }

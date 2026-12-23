@@ -239,8 +239,6 @@ struct Runtime : Interface {
             *max_element(begin(saved.levels), end(saved.levels)) > 100)
             saved = {};
         saved.fingerprint = game.fingerprint;
-        if (!game.audio.empty())
-            mixer.start();
         levels();
         vm.begin(game);
         if (game.images.contains("titlebg.bmp"))
@@ -254,10 +252,13 @@ struct Runtime : Interface {
         return 0;
     }
     int onSurface(ocha_session h, ocha_event e) {
+        if (!e->window)
+            mixer.device.close();
         return output.attach(h, e->window, paused) ? 0 : OCHA_EVENT_ERROR;
     }
     int onPause(ocha_session, ocha_event) {
         paused = true;
+        mixer.device.close();
         syncPause();
         return 0;
     }
@@ -285,6 +286,8 @@ struct Runtime : Interface {
                 }
             }
         }
+        if (!mixer.device.update(mixer, output.attached && !paused))
+            ocha_notify(h, OCHA_NOTICE_MESSAGE, "无法打开或写入 Android 音频设备");
         ocha_request_frames(h, !paused && active() && panel == Panel::None &&
                                    (vm.stop == Stop::Delay || automatic));
         if (!render() && error.empty())

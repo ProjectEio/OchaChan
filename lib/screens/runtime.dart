@@ -211,7 +211,11 @@ class _RuntimeStageScreenState extends State<RuntimeStageScreen>
   bool get _typing => _mode == InputMode.keyboard || _mode == InputMode.strip;
   void _enterImmersive() {
     if (!_isolated) {
-      SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+      SystemChrome.setEnabledSystemUIMode(
+        _game?.fullscreen == false
+            ? SystemUiMode.edgeToEdge
+            : SystemUiMode.immersiveSticky,
+      );
     }
   }
 
@@ -286,6 +290,21 @@ class _RuntimeStageScreenState extends State<RuntimeStageScreen>
       view.panel.addListener(syncPanel);
       syncPanel();
       setState(() => _game = view);
+      view.onCloseGame = () {
+        if (mounted &&
+            _game == view &&
+            ModalRoute.of(context)?.isCurrent == true) {
+          unawaited(_exit());
+        }
+      };
+      view.onDisplayMode = () {
+        if (mounted &&
+            _game == view &&
+            ModalRoute.of(context)?.isCurrent == true) {
+          _enterImmersive();
+        }
+      };
+      if (view.fullscreen != null) _enterImmersive();
       if (view.playerEntry != null) {
         await view.runPlayer(item.id, firstFrame);
         if (mounted) Navigator.pop(context);

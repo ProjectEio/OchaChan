@@ -271,16 +271,16 @@ static void deepControls(Game &game) {
     assert(game.panel == Panel::Settings);
     game.action(Pc::NextSetting);
     game.action(Pc::MovieVolume);
-    assert(game.cinema.volume == 0);
+    assert(game.cinema.volume == 55);
     game.action(Pc::ResetPage);
     game.action(Pc::ConfirmYes);
-    assert(game.pc.question == 55 && game.pc.settings.movie == 5);
+    assert(game.pc.question == 55 && game.pc.settings.movie == 50);
     game.action(OCHA_ACT_CONFIRM);
     game.action(Pc::NextSetting);
     game.action(Pc::VoiceToggle);
     assert(game.pc.settings.voice[0] == 0);
     game.action(Pc::VoiceToggle);
-    assert(game.pc.settings.voice[0] == 5);
+    assert(game.pc.settings.voice[0] == 100);
     game.action(Close);
     game.action(Pc::OpenTitle);
     assert(!game.atTitle && game.pc.question == 38);
@@ -298,7 +298,20 @@ static void deepControls(Game &game) {
     game.action(Pc::TitleLoad);
     game.action(Pc::QuickResume);
     assert(!game.atTitle && p.mark.page == snapshot.page + 1);
+    // At this point SC3 is holding the unlit phone on the right. It
+    // blocks free operation until the first interactive handset window.
+    auto beforePhone = p.mark;
+    assert(p.handset.raised && p.handset.screen == 99 && !game.manualPhone());
     game.action(Pc::Handset);
+    assert(game.pc.phone == Pc::Off);
+    while (!game.manualPhone() || !p.choices.empty() || p.text.empty()) {
+        assert(p.mark.page < 600);
+        assert(p.step(p.choices.empty() ? -1 : 0));
+    }
+    game.onPage();
+    game.action(Pc::Handset);
+    assert(game.pc.phone == Pc::Standby);
+    game.action(OCHA_ACT_CONFIRM);
     assert(game.pc.phone == Pc::Home);
     game.action(OCHA_ACT_RIGHT);
     game.action(OCHA_ACT_CONFIRM);
@@ -309,16 +322,31 @@ static void deepControls(Game &game) {
     game.action(Pc::PhoneSettings);
     game.action(OCHA_ACT_CONFIRM);
     assert(game.tab == Game::Wallpaper && game.pc.phone == Pc::Off);
-    game.action(Game::Leave);
+    game.action(OCHA_ACT_BACK);
+    assert(game.pc.phone == Pc::SettingsPage && game.tab == Game::Closed);
+    game.action(Pc::DeviceRow + 2);
+    assert(game.tab == Game::Ringtone && game.pc.sms);
+    game.action(OCHA_ACT_DOWN);
+    game.action(OCHA_ACT_CONFIRM);
+    assert(game.pc.phone == Pc::SettingsPage && game.pc.settings.smsTone() == 1 && game.collection.tone == 0);
+    game.action(Pc::DeviceRow + 3);
+    game.action(Pc::DeviceRow + 2);
+    assert(game.pc.settings.vibration(false) == 2 && game.pc.settings.vibration(true) == 0);
+    game.action(Pc::DeviceRow + 4);
+    game.action(Pc::DeviceRow + 3);
+    assert(game.pc.settings.vibration(true) == 3 && game.pc.settings.vibration(false) == 2 && game.pc.settings.smsTone() == 1);
+    game.action(Pc::Handset);
+    assert(game.pc.phone == Pc::Off && game.tab == Game::Closed);
+    game.open(beforePhone);
     game.action(OCHA_ACT_CONFIG);
     game.action(Pc::NextSetting);
     assert(game.touchSetting(358, 298) && game.cinema.volume == 0);
-    assert(game.touchSetting(603, 298) && game.cinema.volume == 5);
+    assert(game.touchSetting(603, 298) && game.cinema.volume == 100);
     game.action(Close);
     game.pc.settings.voice[0] = 2;
     game.applyVoice(0);
     assert(game.pc.settings.character("crs") == 0 && game.pc.settings.character("mix") == 11);
-    game.pc.settings.voice[0] = 5;
+    game.pc.settings.voice[0] = 100;
     vector<Book::Edge> edges;
     Image dummy;
     assert(book.bitmapText(p.text, dummy, &edges) && !edges.empty());
@@ -348,12 +376,28 @@ static void deepControls(Game &game) {
     for (int i = 207; i < 218; ++i)
         game.collection.gallery[i] = 1;
     game.list(Game::Album);
-    game.action(Game::Item + 8);
-    assert(game.detail == 215 && game.page == 0);
+    assert(game.pageSize() == 12 && game.variantAt(3) == 214 && game.variantAt(4) == -1);
+    game.action(Game::Item + 3);
+    assert(game.detail == 214 && game.page == 0);
     game.action(Game::NextCG);
-    assert(game.detail == 216 && game.page == 1);
+    assert(game.detail == 215 && game.page == 0 && game.focus == 3);
     game.action(OCHA_ACT_LEFT);
-    assert(game.detail == 215 && game.page == 0);
+    assert(game.detail == 214 && game.page == 0);
+    game.action(Pc::ZoomIn);
+    assert(game.pc.zoom == 1);
+    game.action(Pc::NormalMode);
+    assert(!game.pc.cgGuide);
+    game.action(OCHA_ACT_BACK);
+    game.action(Pc::AlbumPage + 6);
+    assert(game.page == 6 && game.detail == -1);
+    game.action(Game::Item + 7);
+    assert(game.detail == -1);
+    game.action(Pc::PageLater);
+    assert(game.page == 0);
+    for (int i = 207; i < 340; ++i)
+        assert(Game::albumIndex(i) >= 0);
+    assert(Game::albumIndex(207) == 0 && Game::albumIndex(331) == 10 &&
+           Game::albumIndex(333) == 76 && Game::albumIndex(527) == 82);
     game.list(Game::Closed);
     game.forumPages(24);
     assert(game.postPages.size() == 9);
@@ -648,15 +692,30 @@ static void regression(const string &folder) {
     assert(book.mail.size() == 646 && book.tips.size() == 224 && book.threads.size() == 27);
     assert(book.mail[297].keywords.size() == 3 && book.mail[297].links[1] == 299);
     assert(start.scene.voice == "voice/4937" && start.scene.background == "bg/59");
+    assert(start.handset.raised && start.handset.screen == 99 && start.lensTicks == 128);
+    assert(!book.mobileText[0].empty() && !book.mobileText[81].empty() && book.contacts.size() == 13);
+    assert(!Game::letterLayout(book.mail[297]).empty());
+    for (const auto &letter : book.mail) {
+        assert(letter.keywordOffsets.size() == letter.keywords.size());
+        auto lines = Game::letterLayout(letter);
+        vector<string> keys(letter.keywords.size());
+        for (auto &row : lines)
+            for (auto &chunk : row)
+                if (chunk.key >= 0)
+                    keys.at(chunk.key) += chunk.text;
+        assert(keys == letter.keywords);
+    }
     assert(book.bitmapText(start.text, image) && image.h > 48);
     assert(loadImage(book, start.scene.background, image) && image.w == 1920);
     for (int i = 0; i < 4; ++i)
         assert(start.step());
-    assert(start.scene.sprites.at(0).file == "actor/132/4");
+    assert(start.scene.sprites.at(0).file == "actor/132/4" && start.handset.raised && !start.lensTicks);
     assert(loadImage(book, start.scene.sprites.at(0).file, image));
     assert(any_of(image.rgba.begin(), image.rgba.end(), [](u32 c) { return c >> 24; }));
     assert(loadImage(book, "title", image) && image.w == 1920);
-    assert(loadImage(book, "wall/1", image) && image.h == 468);
+    for (int id = 0; id < 19; ++id)
+        assert(loadImage(book, "wall/" + to_string(id), image) && image.w == 414 && image.h == 476);
+    assert(!loadImage(book, "wall/19", image));
     assert(book.contacts.size() == 13 && book.tones.size() == 11);
     assert(book.attachments.size() == 22);
     set<u32> pictures, tones, articles;

@@ -2,9 +2,11 @@
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
+import tempfile
 import uuid
 from pathlib import Path
 
@@ -19,7 +21,7 @@ def run(*args):
     subprocess.run(args, cwd=ROOT, check=True)
 
 
-def verify_input():
+def verify_input(data):
     exe = WORK / 'parse.exe'
     run(
         'clang++',
@@ -37,7 +39,43 @@ def verify_input():
         '-o',
         exe,
     )
-    run(exe, WORK / 'fixture/data')
+    with tempfile.TemporaryDirectory(dir=WORK) as directory:
+        assets = Path(directory) / 'assets'
+        assets.mkdir()
+        # Parsing only probes the recipe signature. The production decoder checks the payload.
+        (assets / 'fusion42.dat').write_bytes(b'OCHA4F01')
+        run(exe, data, directory)
+
+
+def verify_init(data):
+    from pvzfusion_fex import configure
+    from pvzfusion_recipe import check
+
+    pc = data / 'PlantsVsZombiesRH_Data'
+    check(pc)
+    _, obj, cmake = configure(offline=os.getenv('OCHA_OFFLINE') == '1')
+    run(cmake, '--build', obj, '--target', 'pvzfusion_init', '--parallel', '4')
+    probe = obj / 'Bin/pvzfusion_init'
+    adb = SDK / 'platform-tools/adb.exe'
+    # Use ANDROID_SERIAL to select the test device. Never alter installed apps.
+    if subprocess.check_output([adb, 'shell', 'getconf', 'PAGESIZE']).strip() != b'4096':
+        raise RuntimeError('The Fusion 4.2 guest currently requires 4 KiB Android pages')
+    target = '/data/local/tmp/ocha-fusion-init-' + uuid.uuid4().hex
+    files = {
+        'probe': probe,
+        'GameAssembly.dll': data / 'GameAssembly.dll',
+        'il2cpp_data/Metadata/global-metadata.dat': pc / 'il2cpp_data/Metadata/global-metadata.dat',
+    }
+    run(adb, 'shell', 'mkdir', '-m', '700', target)
+    try:
+        run(adb, 'shell', 'mkdir', '-p', target + '/il2cpp_data/Metadata')
+        for name, file in files.items():
+            run(adb, 'push', file, target + '/' + name)
+        run(adb, 'shell', 'chmod', '700', target + '/probe')
+        run(adb, 'shell', 'timeout', '90', target + '/probe', target)
+    finally:
+        run(adb, 'shell', 'rm', '-f', *(target + '/' + name for name in files))
+        run(adb, 'shell', 'rmdir', target + '/il2cpp_data/Metadata', target + '/il2cpp_data', target)
 
 
 def verify_device():
@@ -184,6 +222,8 @@ if __name__ == '__main__':
     parser.add_argument(
         '--remill', choices=('smoke', 'all'), help='Verify AMD64 to ARM64 translation without IDA'
     )
+    parser.add_argument('--game', type=Path, default=WORK / 'fixture/data', help='PC ZIP or game directory')
+    parser.add_argument('--init', action='store_true', help='Check the original x64 IL2CPP domain on Android')
     parser.add_argument('--device', action='store_true')
     parser.add_argument(
         '--mix',
@@ -196,8 +236,15 @@ if __name__ == '__main__':
     options = parser.parse_args()
     if options.compiled_only and not (options.device or options.mix or options.remill):
         parser.error('--compiled-only requires a native test')
-    if not options.compiled_only:
-        verify_input()
+    if not options.compiled_only or options.init:
+        from pvzfusion_recipe import game_source
+
+        WORK.mkdir(parents=True, exist_ok=True)
+        with game_source(options.game, WORK) as base:
+            if not options.compiled_only:
+                verify_input(base.parent)
+            if options.init:
+                verify_init(base.parent)
     if options.device:
         verify_device()
     if options.mix:

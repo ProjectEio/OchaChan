@@ -25,17 +25,55 @@ struct Player {
         int x = 640, y = 360;
         float scaleX = 1, scaleY = 1;
         bool visible = false;
+        u32 opacity = 256;
+        int order = -1;
     };
     struct Plane {
         u32 id = empty;
         bool visible = false;
-        int x = 640, y = 360;
-        u32 scale = 1000;
+        int x = 640, y = 360, offsetX = 0, offsetY = 0;
+        unsigned scale = 1000, sourceW = width, sourceH = height;
+        u32 mode = 0, priority = 0, opacity = 256, effect = 0, mask = empty, softness = 32;
+        void set(u32 field, u32 value) {
+            // SC3 short immediates also carry negative offsets (13-bit).
+            auto coord = [](u32 n) {
+                if (n >= 6144 && n < 8192) return int(n) - 8192;
+                return clamp(int(n), -4096, 4096);
+            };
+            switch (field) {
+            case 0: x = coord(value); break;
+            case 1: y = coord(value); break;
+            case 2: offsetX = coord(value); break;
+            case 3: offsetY = coord(value); break;
+            case 4: scale = value && value <= 8000 ? value : 1000; break;
+            case 5: sourceW = value && value <= 4096 ? value : width; break;
+            case 6: sourceH = value && value <= 4096 ? value : height; break;
+            case 8: priority = min(value, 100u); break;
+            case 9: mode = value; break;
+            case 10: opacity = min(value, 512u); break;
+            case 11: effect = value; break;
+            case 14: mask = value; break;
+            case 15: softness = clamp(value, 1u, 256u); break;
+            }
+        }
     };
+    struct ColorPanel {
+        u32 color = 0, opacity = 0, priority = 100;
+    };
+    array<ColorPanel, 3> filters{};
+    array<int, 4> priority{9,7,5,3};
+    struct Transition {
+        u32 color=0, cover=0, reveal=0, flash=0, flashColor=0;
+        u32 mask=empty, softness=32, ticks=0, quake=0, amplitude=0;
+        bool inverse=false;
+        int actorMs=-1;
+        u32 total() const { return cover + reveal + flash; }
+    } transition;
     const Book *book = nullptr;
     const Chapter *chapter = nullptr;
     u32 script = 0, pc = 0, next = 0, date = 0;
     int fadeDuration = -1;
+    u32 lensTicks = 0;
     array<Actor, 4> actors{};
     array<Plane, 8> planes{};
     Scene scene;
@@ -49,7 +87,25 @@ struct Player {
     set<u32> inspected;
     enum class Menu { None, Phone, Letter, Reply, Timer, Forum } menu{};
     Phone phone;
+    // The script can hold an open phone in front of the scene even when
+    // its screen is dark and the player has no input focus.
+    struct Handset {
+        bool raised = false, blocked = true, enabled = false, scripted = false;
+        bool incoming = false, closeup = false;
+        u32 screen = 99, placement = 39;
+        u32 menu=0, mailbox=0, entry=0, person=Phone::none;
+    } handset;
+    // Captured at SC3 wait instructions, before intervening phone macros
+    // change the visible screen or consume the unread indicator.
+    struct Hold {
+        u32 until;
+        Handset pose;
+        bool unread, hideWindow;
+    };
+    vector<Hold> holds;
+    u32 waitTicks() const { return holds.empty()?0:holds.back().until; }
     u32 target = 0, flag = 0, voice = empty, film = empty, currentLine = 0;
+    bool mailArrived = false;
     u32 videoLayer = empty, legacyMovies = 0;
     u32 replySlot = Phone::none, available = Phone::none, mistakes = 0, latestTip = empty;
     u64 awards = 0;
@@ -61,8 +117,10 @@ struct Player {
     bool filmActive() const { return film != empty; }
 
     bool enter(u32 id) {
-        if (chapter)
+        if (chapter) {
             awards |= chapter->completion;
+            phone.registered=(phone.registered|chapter->addContacts)&~chapter->removeContacts;
+        }
         if (!id) {
             ended = true;
             return false;
@@ -96,60 +154,202 @@ struct Player {
         next = chapter->next;
         actors = {};
         planes = {};
+        filters = {};
+        priority = {9,7,5,3};
+        handset = {};
         scene = {};
         return true;
     }
     static int slot(u32 mask) {
         return has_single_bit(mask) && mask <= 128 ? countr_zero(mask) : -1;
     }
+    void visual(u32 macro,u32 ticks) {
+        if (macro>=6 && macro<14)
+            planes[macro-6]={};
+        else if (macro==29) {
+            // MACROSYS clears the staging slots as well as the front layers.
+            actors={};
+            planes={};
+            filters={};
+            priority={9,7,5,3};
+        } else if (macro>=63 && macro<=70)
+            actors[(macro-63)%4]={};
+        else if (macro>=147 && macro<=158)
+            priority=book->visuals.order[macro-147];
+        else if (macro>=159 && macro<=236)
+            transition.actorMs = (macro - 159) % 6 == 2 ? 0 :
+                ticks == empty ? 16 * 1000 / 60 : int(min(ticks,256u)*1000/60);
+        else if (macro<book->visuals.table.size()) {
+            using Fx = VisualMacros::Preset;
+            auto p=book->visuals.table[macro];
+            if (p.kind==Fx::Cover) {
+                if (p.ticks || !transition.cover) {
+                    transition.color=p.value;
+                    transition.cover=p.ticks;
+                }
+                filters[0]={p.value,256,100};
+            } else if (p.kind==Fx::Reveal) {
+                transition.reveal=p.ticks;
+                if (!transition.cover) transition.color=filters[0].color;
+                filters[0]={};
+            } else if (p.kind==Fx::Flash) {
+                transition.flash=p.ticks;
+                transition.flashColor=p.value;
+            } else if (p.kind==Fx::Shake) {
+                transition.quake=p.ticks;
+                transition.amplitude=min(p.value,48u);
+            }
+        }
+    }
+    void colorField(u32 a,u32 b) {
+        if (a/10>=filters.size()) return;
+        auto &f=filters[a/10];
+        if (a%10==0) f.color=b&0xffffff;
+        if (a%10==1) f.opacity=min(b,256u);
+        if (a%10==2) f.priority=min(b,100u);
+    }
+    void changePlane(u32 macro,u32 frames) {
+        if ((macro>=495&&macro<503)||(macro>=517&&macro<525)) frames=60;
+        u32 duration = frames==empty ? 16 : min(frames,256u);
+        fadeDuration=int(duration*1000/60);
+        auto wipe = [&](const Plane &plane, bool inverse) {
+            if ((plane.effect==15||plane.effect==16) && plane.mask<256) {
+                transition.mask=plane.mask;
+                transition.ticks=duration;
+                transition.softness=plane.softness;
+                transition.inverse=inverse;
+            }
+        };
+        if (macro>=495 && macro<=510) {
+            auto &plane=planes[(macro-495)%8];
+            wipe(plane,false);
+            plane.visible=true;
+        } else if (macro>=517 && macro<=532) {
+            auto &plane=planes[(macro-517)%8];
+            wipe(plane,true);
+            plane.visible=false;
+        } else if (macro==431 || macro==436) {
+            wipe(planes[1],macro==436);
+            planes[1].visible=macro==431;
+        } else if (macro==420 || macro==425 || macro==441) {
+            u32 index=macro==441?2:1;
+            wipe(planes[index],false);
+            if (macro==425)
+                for(auto &actor:actors) actor.visible=false;
+            planes[index-1]=planes[index];
+            auto &target=planes[index-1];
+            target.visible=true;
+            target.effect=0;
+            target.priority=index==1?0:20;
+            planes[index]={};
+        }
+    }
     void compose() {
-        string background;
-        Plane camera;
-        scene.clearColor = 0xff000000;
-        for (auto plane : planes) {
-            if (!plane.visible || plane.id == empty)
-                continue;
-            if (plane.id >> 24 == 255) {
-                scene.clearColor = plane.id;
-                continue;
-            }
-            auto path = "bg/" + to_string(plane.id);
-            if (book->find(path)) {
-                background = std::move(path);
-                camera = plane;
-            }
-        }
         auto previous = std::move(scene.sprites);
-        scene.motionMs = 0;
+        string oldBackground = std::move(scene.background);
+        u32 oldColor=scene.clearColor;
+        scene.clearColor = 0xff000000;
+        scene.setBackground({});
+        scene.motionMs=scene.fadeMs=0;
+        scene.shakeMs=int(transition.quake*1000/60);
+        scene.shakeX=scene.shakeY=float(transition.amplitude);
         int duration = fadeDuration < 0 ? 230 : fadeDuration;
-        scene.fadeMs = scene.background == background ? 0 : duration;
         fadeDuration = -1;
-        scene.setBackground(background);
-        if (!background.empty() && camera.scale > 1000) {
-            Sprite zoom;
-            zoom.file = background;
-            float scale = float(camera.scale) * .001f;
-            zoom.width = width * scale;
-            zoom.height = height * scale;
-            zoom.x = clamp(width * .5f - camera.x * scale, width - zoom.width, 0.f);
-            zoom.y = clamp(height * .5f - camera.y * scale, height - zoom.height, 0.f);
-            if (auto it = previous.find(-1); it != previous.end() &&
-                                             it->second.file == background &&
-                                             (it->second.x != zoom.x || it->second.y != zoom.y ||
-                                              it->second.width != zoom.width)) {
-                scene.sprites[-1] = it->second;
-                scene.animate(-1, zoom, duration, false);
-            } else
-                scene.sprites[-1] = zoom;
+        bool replaceLayer=false;
+        auto matte = [](u32 color,u32 mask,u32 cut,u32 softness) {
+            return "matte/"+to_string(color&0xffffff)+"/"+to_string(mask)+"/"+
+                   to_string(cut)+"/"+to_string(softness);
+        };
+        // Low priorities are painted first. Keep the base plate even when a
+        // transparent event plane, zoomed inset or solid-color mask covers it.
+        for (int i=0;i<8;++i) {
+            const auto &plane=planes[i];
+            if (!plane.visible || plane.id==empty) continue;
+            Sprite target;
+            target.z=int(plane.priority)*16+i;
+            target.width=width;
+            target.height=height;
+            if ((plane.id>>24)==255) {
+                bool mask=(plane.effect==15 || plane.effect==16) && plane.mask<256 &&
+                          book->find("mask/"+to_string(plane.mask));
+                bool translucent=plane.effect==1 || mask;
+                if (!i && !translucent && !plane.priority) {
+                    scene.clearColor=plane.id;
+                    continue;
+                }
+                target.file=matte(plane.id,mask?plane.mask:empty,mask?plane.opacity:256,
+                                  mask?plane.softness:256);
+                if (plane.effect==1)
+                    target.alpha=min(1.f,plane.opacity/256.f);
+            } else {
+                target.file="bg/"+to_string(plane.id);
+                if (!book->find(target.file)) continue;
+                if (plane.mode==2 || plane.scale!=1000) {
+                    float scale=plane.scale*.001f;
+                    target.width=width*scale;
+                    target.height=height*scale;
+                    // Camera centers can extend beyond the image. A higher
+                    // priority mask may intentionally conceal the edges.
+                    target.x=width*.5f-plane.x*scale;
+                    target.y=height*.5f-plane.y*scale;
+                } else if (plane.mode==1) {
+                    target.width=width*float(width)/plane.sourceW;
+                    target.height=height*float(height)/plane.sourceH;
+                    target.x=-plane.offsetX*float(width)/plane.sourceW;
+                    target.y=-plane.offsetY*float(height)/plane.sourceH;
+                } else {
+                    target.x=-float(plane.x==640?0:plane.x);
+                    target.y=-float(plane.y==360?0:plane.y);
+                }
+                if (plane.effect==1)
+                    target.alpha=min(1.f,plane.opacity/256.f);
+                if (!i && !plane.priority && !target.x && !target.y &&
+                    target.width==width && target.height==height && target.alpha==1) {
+                    scene.background=target.file;
+                    continue;
+                }
+            }
+            int slot=-1-i;
+            auto old=previous.find(slot);
+            if (old!=previous.end() && old->second.file==target.file &&
+                (old->second.x!=target.x||old->second.y!=target.y||
+                 old->second.width!=target.width||old->second.height!=target.height)) {
+                scene.sprites[slot]=old->second;
+                scene.animate(slot,target,duration,false);
+            } else {
+                scene.sprites[slot]=target;
+                replaceLayer |= old==previous.end()||old->second.file!=target.file;
+            }
         }
+        for (int i=0;i<3;++i) {
+            auto &filter=filters[i];
+            if (!filter.opacity) continue;
+            auto &shade=scene.sprites[-10-i];
+            shade.z=int(filter.priority)*16+12+i;
+            shade.file=matte(filter.color,empty,256,256);
+            shade.width=width;
+            shade.height=height;
+            shade.alpha=filter.opacity/256.f;
+        }
+        for (const auto &[layer,sprite]:previous)
+            if (layer<0 && !scene.sprites.contains(layer)) replaceLayer=true;
+        if (replaceLayer || oldBackground!=scene.background || oldColor!=scene.clearColor)
+            scene.fadeMs=duration;
+        if (transition.total() || lensTicks)
+            scene.fadeMs=0;
+        int actorMs=transition.actorMs<0?130:transition.actorMs;
         for (int i = 0; i < 4; ++i) {
             auto &a = actors[i];
-            if (!a.visible || a.id == empty)
+            if (!a.visible || a.id == empty) {
+                if (previous.contains(i)) scene.fadeMs=max(scene.fadeMs,actorMs);
                 continue;
+            }
             Sprite sprite;
             sprite.file = "actor/" + to_string(a.id) + "/" + to_string(a.face);
             sprite.width = width;
             sprite.height = height;
+            sprite.z = (a.order < 0 ? priority[i] : a.order) * 16 + 8 + i;
+            sprite.alpha = a.opacity / 256.f;
             sprite.scaleX = a.scaleX;
             sprite.scaleY = a.scaleY;
             sprite.x = float(a.x) - width * a.scaleX / 2;
@@ -166,7 +366,7 @@ struct Player {
             } else {
                 scene.sprites[i] = sprite;
                 if (old == previous.end() || old->second.file != sprite.file)
-                    scene.fadeMs = max(scene.fadeMs, 130);
+                    scene.fadeMs = max(scene.fadeMs, actorMs);
             }
         }
     }
@@ -174,6 +374,29 @@ struct Player {
         const auto [op, a, b] = cue;
         int i = slot(a);
         switch (op) {
+        case Op::Wait:
+            if (holds.size()<64 && waitTicks()<7200) {
+                bool pending=phone.last<book->mail.size()&&!phone.has(phone.last,1);
+                holds.push_back({waitTicks()+min(a,1800u),handset,pending,b!=0});
+            }
+            break;
+        case Op::LensFade:
+            lensTicks = a;
+            break;
+        case Op::Handset:
+            if (a == 2600) handset.raised = b;
+            if (a == 2612) handset.blocked = b;
+            if (a == 2616) {
+                handset.enabled = b;
+                handset.scripted = true;
+            }
+            if (a == 6802) handset.screen = b;
+            if (a == 6803) handset.menu=b;
+            if (a == 6812) handset.mailbox=b;
+            if (a == 6815 || a==6821) handset.entry=b;
+            if (a == 6851) handset.closeup = b!=0;
+            if (a == 6842) handset.placement = b;
+            break;
         case Op::Background:
             if (i >= 0)
                 planes[i] = {b, true};
@@ -182,37 +405,19 @@ struct Player {
             if (i >= 0 && b < planes.size())
                 planes[i] = {planes[b].id, true};
             break;
-        case Op::Camera: {
-            if (a / 40 >= planes.size())
-                break;
-            auto &plane = planes[a / 40];
-            if (a % 40 == 0 && b <= 1280)
-                plane.x = int(b);
-            if (a % 40 == 1 && b <= 720)
-                plane.y = int(b);
-            if (a % 40 == 4 && b <= 4000)
-                plane.scale = b ? b : 1000;
+        case Op::ColorField:
+            colorField(a,b);
             break;
-        }
-        case Op::Transition: {
-            u32 frames = b;
-            if ((a >= 495 && a < 503) || (a >= 517 && a < 525))
-                frames = 60;
-            fadeDuration = frames == empty ? 265 : int(min(frames, 120u) * 1000 / 60);
-            if (a >= 495 && a <= 510)
-                planes[(a - 495) % 8].visible = true;
-            else if (a >= 517 && a <= 532)
-                planes[(a - 517) % 8].visible = false;
-            else if (a == 431 || a == 436)
-                planes[1].visible = a == 431;
-            else if (a == 420 || a == 425 || a == 441) {
-                u32 from = a == 441 ? 2 : 1;
-                swap(planes[from - 1], planes[from]);
-                planes[from - 1].visible = true;
-                planes[from].visible = false;
-            }
+        case Op::VisualMacro:
+            visual(a,b);
             break;
-        }
+        case Op::Camera:
+            if (a / 40 < planes.size())
+                planes[a/40].set(a%40,b);
+            break;
+        case Op::Transition:
+            changePlane(a,b);
+            break;
         case Op::Swap:
             if (i >= 0 && slot(b) >= 0) {
                 swap(planes[i], planes[slot(b)]);
@@ -245,6 +450,10 @@ struct Player {
                 actor.y = int(b);
             if ((a % 40 == 5 || a % 40 == 6) && b >= 100 && b <= 4000)
                 (a % 40 == 5 ? actor.scaleX : actor.scaleY) = b / 1000.f;
+            if (a % 40 == 7 && b <= 256)
+                actor.opacity = b;
+            if (a % 40 == 10 && b <= 100)
+                actor.order = int(b);
             if (a % 40 == 12 && b && b < 256)
                 actor.face = b;
             break;
@@ -404,18 +613,55 @@ struct Player {
     }
     bool macro(u32 id) {
         if (id >= 241 && id <= 286) {
+            // MACROSYS2 265 initializes the original World Line address book.
+            // Both 282 and 283 invoke 291, which deletes those four numbers.
+            if (id==265) phone.registered=Phone::originalContacts;
+            if (id==282||id==283) phone.registered&=~((1u<<5)|(1u<<7)|(1u<<8)|(1u<<12));
             if (!legacyMail) {
                 if (auto it = book->timelines.find(id); it != book->timelines.end())
                     shift(it->second);
             }
             return false;
         }
-        if (id == 55 || id == 56 || id == 210) {
+        // Screen work performed by MACROSYS2. A scripted read uses the
+        // current message without inserting an interactive bookmark page.
+        if (id == 18) {
+            filters[1] = filters[2] = {};
+        } else if (id == 51) {
+            handset.raised = true;
+            handset.screen = 0;
+        } else if (id == 117) {
+            handset.raised = false;
+            handset.incoming = false;
+        } else if (id == 9 || id == 12 || (id >= 14 && id <= 17) || id == 109 || id == 212) {
+            handset.screen = id == 14 ? 0 : id == 12 ? 11 : id == 109 ? 22 :
+                             id == 9 || id == 212 ? 10 : 39;
+            handset.incoming = false;
+        } else if (id==62) {
+            handset.screen=3;
+        } else if (id==65 || id==66) {
+            handset.screen=6;
+            handset.person=id==66?phone.caller:Phone::none;
+            handset.entry=0;
+        } else if (id == 61) {
+            handset.incoming = false;
+            handset.screen = 4;
+        } else if (id >= 57 && id <= 59) {
+            if (phone.last < book->mail.size()) {
+                handset.screen = 5;
+                handset.incoming = false;
+                inspectMail(phone.last);
+            }
+        } else if (id == 55 || id == 56 || id == 210) {
             u32 letter = id == 210 ? phone.draft : phone.current;
             if (letter < book->mail.size()) {
                 phone.receive(letter);
                 if (!book->mail[letter].incoming())
                     phone.read(letter);
+                else if (id == 55 || id == 56) {
+                    mailArrived = handset.incoming = true;
+                    handset.screen = 0;
+                }
             }
         } else if (id == 129 || id == 130 || id == 132) {
             if (id == 132 && phone.delay > 1)
@@ -500,6 +746,10 @@ struct Player {
         text.clear();
         scene.effect.clear();
         scene.stopEffect = false;
+        lensTicks = 0;
+        transition = {};
+        holds.clear();
+        mailArrived = false;
         changed.fill(false);
         scene.voice.clear();
         scene.fadeMs = 0;
@@ -630,6 +880,12 @@ struct Player {
             case Op::Expire:
                 available = Phone::none;
                 break;
+            case Op::Address:
+                if (a<13) {
+                    if (b) phone.registered|=1u<<a;
+                    else phone.registered&=~(1u<<a);
+                }
+                break;
             case Op::Dial:
                 phone.numbers[b - 20] = a;
                 break;
@@ -718,8 +974,16 @@ struct Player {
                     continue;
                 }
             }
-            if (page == saved.page)
+            if (page == saved.page) {
+                if (saved.page > 1) {
+                    // A saved line resumes after all preceding stage directions.
+                    lensTicks = 0;
+                    transition = {};
+                    holds.clear();
+                    mailArrived = false;
+                }
                 return index == saved.count;
+            }
             int pick = -1;
             if (!choices.empty()) {
                 if (index >= saved.count)

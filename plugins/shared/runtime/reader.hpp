@@ -32,7 +32,7 @@ struct Button {
 };
 
 template <class VM, class Store = Resources, class Extension = void,
-          class SaveData = Saves> struct Reader {
+          class SaveData = Saves, class Mixer = Sound> struct Reader {
     using Mark = decltype(SaveData::latest);
     const char *saveName;
     explicit Reader(const char *slot) : saveName(slot) {}
@@ -44,7 +44,7 @@ template <class VM, class Store = Resources, class Extension = void,
     double elapsed = 0, previousTime = 0;
     VM player;
     Stage stage;
-    Sound sound;
+    Mixer sound;
     SaveData saves;
     Panel panel = Panel::None;
     bool atTitle = true, hidden = false, started = false;
@@ -128,7 +128,13 @@ template <class VM, class Store = Resources, class Extension = void,
                 history.pop_front();
         }
         sound.play(arc, 0, player.scene.music);
-        sound.play(arc, 1, player.scene.voice);
+        if constexpr (requires(Extension *ext) { ext->deferVoice(); }) {
+            if (static_cast<Extension *>(this)->deferVoice())
+                sound.play(arc, 1, {});
+            else
+                sound.play(arc, 1, player.scene.voice);
+        } else
+            sound.play(arc, 1, player.scene.voice);
         if (player.scene.stopEffect || !player.scene.effect.empty())
             sound.play(arc, 2, player.scene.effect);
         saves.latest = player.mark;
@@ -283,11 +289,15 @@ template <class VM, class Store = Resources, class Extension = void,
         if constexpr (!is_void_v<Extension>) {
             if (static_cast<Extension *>(this)->customFrame(dt, playing)) return;
         }
+        sound.update(host, stage.ready);
         ocha_request_frames(host, fade < 1 || playing);
         if (panel != Panel::None)
             tell(OCHA_NOTICE_MODAL, "1");
         if (automatic && !hidden && !atTitle && panel == Panel::None && player.choices.empty()) {
-            string delay = to_string(automatic == 2 ? 80 : (5 - saves.speed) * 1000);
+            unsigned ms = automatic == 2 ? 80 : (5 - saves.speed) * 1000;
+            if constexpr (requires(Extension *ext) { ext->autoDelay(); })
+                if (automatic == 1) ms = static_cast<Extension *>(this)->autoDelay();
+            string delay = to_string(ms);
             tell(OCHA_NOTICE_TIMER, delay.c_str());
         }
         // The host requests its initial text overlay before attaching a window.
@@ -371,8 +381,11 @@ template <class VM, class Store = Resources, class Extension = void,
             label(b.label, b.x + 6, b.y + (b.h - size * 1.16f) / 2, size, b.w - 12, white, true);
         }
         ocha_ui(host, controls, count);
-        if (stage.ready)
+        if (stage.ready) {
+            if constexpr (requires(Extension *ext) { ext->beforeSwap(); })
+                static_cast<Extension *>(this)->beforeSwap();
             stage.endFrame();
+        }
     }
 
     void action(int command) {
@@ -505,6 +518,7 @@ template <class VM, class Store = Resources, class Extension = void,
         return 0;
     }
     int onSurface(ocha_session, ocha_event e) {
+        if (!e->window) sound.device.close();
         if (stage.window != e->window || !e->window) stage.clear();
         if (e->window) {
             if (!stage.attachWindow(e->window, u32(e->width), u32(e->height))) return -1;
@@ -518,6 +532,7 @@ template <class VM, class Store = Resources, class Extension = void,
     }
     int onResume(ocha_session, ocha_event) {
         sound.pause(false);
+        sound.update(host, stage.ready);
         return 0;
     }
     int onFrame(ocha_session, ocha_event e) {

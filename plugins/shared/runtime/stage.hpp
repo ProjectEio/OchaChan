@@ -198,14 +198,11 @@ struct Stage : Screen {
         }
     }
 
-    void scene(const Resources &arc, const auto &p, const Scene &before, float progress,
-               u64 elapsed = 0, [[maybe_unused]] u64 previousTime = 0) {
-        float ms = progress * p.scene.duration();
-        float opacity = p.scene.fadeMs ? 1 - min(1.f, ms / p.scene.fadeMs) : 0;
 #if defined(__ANDROID__) || defined(OCHA_TEST_PBUFFER)
+    bool captureScene(const Resources &arc, const auto &p, const Scene &before, u64 previousTime) {
         // Snapshot the entire outgoing composition once. Keep the old actors,
         // overlays and alpha masks together without a GPU-to-CPU readback.
-        if (opacity > 0 && !captured && u64(surfaceW) * surfaceH <= (8u << 20)) {
+        if (!captured && u64(surfaceW) * surfaceH <= (8u << 20)) {
             compose(arc, p, before, before, before.duration(), previousTime);
             if (!snapshot)
                 glGenTextures(1, &snapshot);
@@ -215,6 +212,16 @@ struct Stage : Screen {
             glCopyTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 0, 0, surfaceW, surfaceH, 0);
             captured = snapshot && glGetError() == GL_NO_ERROR;
         }
+        return captured;
+    }
+#endif
+    void scene(const Resources &arc, const auto &p, const Scene &before, float progress,
+               u64 elapsed = 0, [[maybe_unused]] u64 previousTime = 0) {
+        float ms = progress * p.scene.duration();
+        float opacity = p.scene.fadeMs ? 1 - min(1.f, ms / p.scene.fadeMs) : 0;
+#if defined(__ANDROID__) || defined(OCHA_TEST_PBUFFER)
+        if (opacity > 0)
+            captureScene(arc, p, before, previousTime);
 #endif
         compose(arc, p, p.scene, before, ms, elapsed);
         if (opacity > 0 && captured)

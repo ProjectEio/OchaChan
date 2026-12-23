@@ -6,7 +6,7 @@ static void readerInputs(ocha_session h) {
     };
     key(OCHA_ACT_CONFIRM, "Enter", "确认");
     key(OCHA_ACT_CONFIRM, "Space", "确认");
-    key(OCHA_ACT_BACK, "Escape", "返回");
+    key(Pc::ExitGame, "Escape", "结束游戏");
     key(OCHA_ACT_BACK, "Backspace", "返回");
     key(OCHA_ACT_UP, "ArrowUp", "上");
     key(OCHA_ACT_DOWN, "ArrowDown", "下");
@@ -23,14 +23,23 @@ static void readerInputs(ocha_session h) {
     key(OCHA_ACT_CONFIG, "F9", "设置");
     key(Pc::OpenTitle, "F10", "返回标题");
     key(Pc::ToggleScreen, "F11", "全屏");
-    key(Pc::System, "Digit1", "系统菜单");
-    key(Pc::Handset, "KeyZ", "手机");
-    key(Pc::Handset, "KeyC", "手机");
+    key(Pc::ScreenShot, "F12", "截图");
+    key(Pc::System, "Digit1", "系统菜单 / 数字 1");
+    for (int i = 0; i <= 9; ++i) {
+        auto label = to_string(i), row = "Digit"+label, padCode = "Numpad"+label;
+        if (i != 1)
+            key(Pc::Digit+i, row.c_str(), label.c_str());
+        key(Pc::Digit+i, padCode.c_str(), label.c_str());
+    }
+    key(Pc::Digit+10, "NumpadMultiply", "清除");
+    key(Pc::Digit+11, "NumpadAdd", "#");
+    key(Pc::ZoomOut, "KeyZ", "手机 / 缩小");
+    key(Pc::ZoomIn, "KeyC", "手机 / 放大");
     key(Pc::LockCell, "Insert", "回看 / 存档锁定 / 播放模式");
     key(Pc::PageEarlier, "KeyQ", "上一页");
     key(Pc::PageEarlier, "PageUp", "上一页 / 回看");
     key(Pc::PageLater, "PageDown", "下一页");
-    key(OCHA_ACT_AUTO, "Delete", "自动");
+    key(Pc::NormalMode, "Delete", "自动 / 默认值 / 操作指南");
     key(OCHA_ACT_AUTO, "KeyA", "自动");
     key(OCHA_ACT_SKIP, "KeyE", "快进");
     key(Pc::HoldSkip, "ControlLeft", "强制快进");
@@ -62,10 +71,20 @@ void loadDesktop(const char *directory) {
     auto &s = pc.settings;
     pc.freshSystem = !runtime::loadSaveFile(directory, Pc::prefs, &s, sizeof s) ||
                      !s.valid(arc.fingerprint);
-    if (pc.freshSystem)
+    if (pc.freshSystem) {
         s = {};
+        LegacySettings previous{};
+        if (runtime::loadSaveFile(directory, "mages-options-v1", &previous, sizeof previous) &&
+            previous.valid(arc.fingerprint)) {
+            s.upgrade(previous, saves);
+            pc.freshSystem = false;
+        }
+    }
     s.fingerprint = arc.fingerprint;
-    cinema.volume = s.movie;
+    mixSettings();
+    applyResolution();
+    if (s.fullscreen)
+        tell(OCHA_NOTICE_FULLSCREEN, "1");
     if (!runtime::loadSaveFile(directory, Pc::saveFile, pc.book.get(), sizeof(ExtraSlots)) ||
         pc.book->fingerprint != arc.fingerprint || pc.book->head >= ExtraSlots::total)
         pc.book = make_unique<ExtraSlots>();
@@ -119,9 +138,8 @@ void captureSlot() {
     auto &stamp = pc.history.cells[index];
     if (!player.mark.page || stamp.signature != signature(player.mark))
         return;
-    stage.scene(arc, player, previous, fade, u64(elapsed), u64(previousTime));
-    if (cinema.texture && player.videoLayer != Player::empty && cinema.route == arc.film(player.videoLayer))
-        stage.drawQuad(cinema.texture, 0, 0, 1280, 720, white, false);
+    sceneWithMovie(false);
+    scriptedPhone();
     auto thumb = make_unique<PcPicture>();
     thumb->signature = stamp.signature;
     thumb->revision = stamp.revision;
@@ -141,14 +159,12 @@ void applyVoice(u32 voice) {
     auto it = arc.voices.find(voice);
     auto slot = s.character(it == arc.voices.end() ? "" : it->second);
     lock_guard<mutex> guard(sound.lock);
-    sound.volume[1] = float(saves.volume[1]) * s.voice[slot] / 25;
+    sound.volume[1] = float(s.mix[1]) * s.voice[slot] / 10000;
     if (s.skipVoice && (pc.force || automatic == 2))
         sound.tracks[1].reset();
 }
 void storeSettings() {
-    cinema.volume = pc.settings.movie;
-    volumes();
-    applyVoice(player.voice);
+    mixSettings();
     if (!host)
         return;
     if (!runtime::writeSaveFile(ocha_save_dir(host), Pc::prefs, &pc.settings, sizeof pc.settings))
@@ -157,10 +173,16 @@ void storeSettings() {
     saveProgress();
 }
 int onConfig(ocha_session h, ocha_event e) {
-    auto r = Reader::onConfig(h, e);
-    if (panel == Panel::Settings)
-        applyVoice(player.voice);
-    return r;
+    if (panel == Panel::Settings && !hasPrompt()) {
+        if (e->action == Speed)
+            pc.settings.autoRate = u8(clamp(int(e->value), 0, 4) * 10 / 4);
+        else if (e->action >= Volume && e->action < Volume + 3)
+            pc.settings.mix[e->action - Volume] = u8(clamp(int(e->value), 0, 100));
+        else
+            return Reader::onConfig(h, e);
+        storeSettings();
+    }
+    return 0;
 }
 int onInput(ocha_session h, ocha_event e) {
     if (e->action == Pc::HoldSkip) {
@@ -212,17 +234,19 @@ void saveQuick(bool notify) {
     b.quick[b.head] = saves.quick = player.mark;
     b.recent[b.head] = preview();
     recordStamp(ExtraSlots::total + slot);
-    if (storeSlots() && (!host || persist()) && notify)
+    if (storeSlots() && (!host || persist()) && (notify || !automatic))
         pc.quickTick = 1.5f;
 }
 void saveManual(int n) {
     if (n < 0 || n >= ExtraSlots::total || atTitle || locked(n))
         return;
+    pc.writingSlot = n;
+    pc.wasEmpty = !physicalMark(n).page;
     (n < 12 ? saves.slots[n] : pc.book->spare[n - 12]) = player.mark;
     pc.book->manual[n] = preview();
     recordStamp(n);
     if (storeSlots() && (!host || persist()))
-        show(Panel::None);
+        pc.saveTick = .6f;
     pc.overwrite = -1;
 }
 void beginStartup() {
@@ -259,7 +283,51 @@ void nextStartup() {
         break;
     }
 }
+bool entering() const {
+    return pc.lensLeft>0 || pc.cueTime < pc.cueTicks;
+}
+float stageDuration() const {
+    // An entrance is part of the following line. Fast-forward, a restored
+    // bookmark and the script-only runner all use the settled composition.
+    if (!stage.ready || automatic == 2 || player.filmActive() || !player.choices.empty() ||
+        player.text.empty() || player.lensTicks)
+        return 0;
+    float duration = float(player.waitTicks() + player.transition.total());
+    if (fade < 1 && !player.transition.total())
+        duration += max(float(player.transition.ticks),player.scene.fadeMs*.06f);
+    return duration;
+}
+const Player::Hold *activeHold() const {
+    if (pc.cueTime>=pc.cueTicks) return nullptr;
+    float ticks=pc.cueTime-float(player.transition.cover);
+    if (ticks<0) return nullptr;
+    for (auto &hold:player.holds)
+        if (ticks<float(hold.until)) return &hold;
+    return nullptr;
+}
+const Player::Handset &currentPhone() const {
+    auto hold=activeHold();
+    return hold?hold->pose:player.handset;
+}
+bool deferVoice() const {
+    return stage.ready && automatic != 2 && !player.filmActive() &&
+           (player.lensTicks || stageDuration()>0);
+}
+void finishLens() {
+    pc.lensLeft = 0;
+    pc.cueTime = pc.cueTicks;
+    fade = 1;
+    elapsed = 0;
+    sound.play(arc, 1, player.scene.voice);
+}
 void pageDesktop() {
+    pc.resumeMenu = -1;
+    pc.saveTick = 0;
+    pc.cueTime = 0;
+    pc.cueTicks = stageDuration();
+    pc.lensLeft = deferVoice() ? float(player.lensTicks) : 0;
+    if (pc.lensLeft)
+        fade = 1;
     pc.phone = Pc::Off;
     pc.system = false;
     pc.help = -1;
@@ -290,14 +358,16 @@ void pageDesktop() {
     }
     if (player.filmActive() || !player.choices.empty())
         pc.force = false;
-    if (!player.filmActive() && pc.settings.autoSave && pc.lastChapter != player.script &&
-        pc.lastChapter)
+    if (!player.filmActive() && pc.settings.autoSave != 0 && pc.lastChapter != player.script &&
+        (pc.lastChapter || pc.startPending))
         saveQuick(false);
-    else if (pc.settings.autoSave == 2 && !player.choices.empty() &&
+    else if (pc.settings.autoSave != 1 && !player.choices.empty() &&
              player.menu != Player::Menu::Reply)
         saveQuick(false);
-    if (!player.filmActive())
+    if (!player.filmActive()) {
+        pc.startPending = false;
         pc.lastChapter = player.script;
+    }
 }
 bool isReading() const {
     return !atTitle && pc.phone == Pc::Off && !hidden && panel == Panel::None && tab == Closed &&
@@ -305,7 +375,7 @@ bool isReading() const {
            !player.text.empty();
 }
 bool isTyping() const {
-    return isReading() && stage.ready && !pc.revealed && pc.settings.textSpeed < 4 &&
+    return isReading() && stage.ready && !pc.revealed && pc.settings.textSpeed < 10 &&
            automatic != 2;
 }
 void tickDesktop(float dt, bool &playing) {
@@ -329,19 +399,42 @@ void tickDesktop(float dt, bool &playing) {
             nextStartup();
         return;
     }
+    if (pc.saveTick > 0) {
+        pc.saveTick = max(0.f, pc.saveTick - dt);
+        playing = true;
+    }
+    if (pc.pageTurn > 0) {
+        pc.pageTurn = max(0.f, pc.pageTurn - 3.5f * dt);
+        playing = true;
+    }
+    if (entering() && !atTitle) {
+        if (panel == Panel::None && tab == Closed && !pc.system && pc.phone == Pc::Off) {
+            if (pc.lensLeft>0) pc.lensLeft=max(0.f,pc.lensLeft-dt*60);
+            else pc.cueTime=min(pc.cueTicks,pc.cueTime+dt*60);
+            if (!entering() || automatic == 2)
+                finishLens();
+            playing = true;
+        }
+        return;
+    }
+    if (pc.tipSeconds > 0 && !atTitle && panel == Panel::None && tab == Closed &&
+        !pc.system && pc.help < 0 && !mobilePanel()) {
+        pc.tipSeconds = max(0.f, pc.tipSeconds - dt);
+        if (!pc.tipSeconds) pc.nextNotice();
+        playing = true;
+    }
     if (pc.quickTick > 0) {
         pc.quickTick -= dt;
         playing = true;
     }
-    if (pc.phone != Pc::Off && pc.opening < 1) {
-        pc.opening = min(1.f, pc.opening + dt * 4.4f);
-        playing = true;
-    }
+    tickPhone(dt, playing);
     if (atTitle && panel == Panel::None && tab == Closed && pc.help < 0) {
         if (!pc.splash)
             pc.slide = min(1.f, pc.slide + dt * 3.5f);
         playing |= pc.splash || pc.slide < 1;
     }
+    if (isReading() && !automatic)
+        playing = true;
     if (isTyping()) {
         if (pc.edges.empty()) {
             Image dummy;
@@ -350,7 +443,7 @@ void tickDesktop(float dt, bool &playing) {
                 return;
             }
         }
-        constexpr float rates[] = {12, 24, 42, 70};
+        constexpr float rates[] = {10, 16, 24, 30, 36, 42, 50, 60, 80, 100};
         float rate = rates[pc.settings.textSpeed];
         if (pc.settings.sync && player.voice != Player::empty &&
             player.voice < arc.lip.size() / 4 && 8ull + 4ull * player.voice <= arc.lip.size()) {
@@ -365,59 +458,13 @@ void tickDesktop(float dt, bool &playing) {
             playing = true;
     }
 }
-bool configChange(int cmd, int delta = 1) {
-    auto &s = pc.settings;
-    auto inc = [&](auto &v, int maximum = 5) {
-        v = (int(v) + delta + maximum + 1) % (maximum + 1);
-    };
-    if (cmd >= Pc::VoiceCell && cmd < Pc::VoiceCell + 12)
-        inc(s.voice[cmd - Pc::VoiceCell]);
-    else if (cmd >= Pc::VoiceToggle && cmd < Pc::VoiceToggle + 12) {
-        int i = cmd - Pc::VoiceToggle;
-        if (s.voice[i]) {
-            pc.unmute[i] = s.voice[i];
-            s.voice[i] = 0;
-        } else
-            s.voice[i] = pc.unmute[i] ? pc.unmute[i] : 5;
-    } else if (cmd >= Volume && cmd < Volume + 3)
-        inc(saves.volume[cmd - Volume]);
-    else if (cmd == Speed)
-        inc(saves.speed, 4);
-    else if (cmd == Pc::Rate)
-        inc(s.textSpeed, 4);
-    else if (cmd == Pc::MovieVolume)
-        inc(s.movie);
-    else if (cmd == Pc::ToggleSync)
-        s.sync ^= 1;
-    else if (cmd == Pc::ToggleVoice)
-        s.skipVoice ^= 1;
-    else if (cmd == Pc::TogglePhone)
-        s.phoneStop ^= 1;
-    else if (cmd == Pc::ToggleTips)
-        s.tips ^= 1;
-    else if (cmd == Pc::ToggleAutoSave)
-        inc(s.autoSave, 2);
-    else if (cmd == SkipRead) {
-        progress.skipAll = !progress.skipAll;
-        ++pendingRead;
-    } else if (cmd == Pc::ResetPage) {
-        if (!pc.config) {
-            s.textSpeed = saves.speed = 2;
-            s.autoSave = progress.skipAll = 0;
-            s.phoneStop = s.tips = 1;
-            ++pendingRead;
-        } else if (pc.config == 1) {
-            saves.volume[0] = 2;
-            saves.volume[1] = 5;
-            saves.volume[2] = 3;
-            s.movie = 5;
-            s.sync = s.skipVoice = 1;
-        } else
-            s.voice.fill(5);
-    } else
-        return false;
-    storeSettings();
-    return true;
+void leaveDesktop() {
+    show(Panel::None);
+    pc.saveTick = 0;
+    if (!atTitle && pc.resumeMenu >= 0) {
+        pc.system = true;
+        focus = exchange(pc.resumeMenu,-1);
+    }
 }
 bool desktopAction(int cmd) {
     if (showing())
@@ -436,60 +483,34 @@ bool desktopAction(int cmd) {
     }
     if (hasPrompt())
         return questionInput(cmd);
+    if (entering() && !atTitle && panel == Panel::None && cmd != Pc::ExitGame) {
+        if (cmd == OCHA_ACT_CONFIRM || cmd == OCHA_ACT_SKIP)
+            finishLens();
+        if (cmd != OCHA_ACT_SKIP)
+            return true;
+    }
+    if (cmd == Pc::ExitGame) {
+        ask(0);
+        return true;
+    }
     bool title = atTitle && tab == Closed && panel == Panel::None;
     bool slots = panel == Panel::Load || panel == Panel::Save;
     bool config = panel == Panel::Settings;
-    if (pc.phone != Pc::Off) {
-        if (cmd == Pc::Handset || cmd == OCHA_ACT_BACK || cmd == Pc::PhoneReturn) {
-            pc.phone = pc.phone == Pc::Home || cmd == Pc::Handset ? Pc::Off : Pc::Home;
-            focus = 0;
-            return true;
-        }
-        if (cmd >= OCHA_ACT_UP && cmd <= OCHA_ACT_RIGHT) {
-            int d = cmd == OCHA_ACT_UP || cmd == OCHA_ACT_LEFT ? -1 : 1;
-            if (pc.phone == Pc::Contacts)
-                pc.address = clamp(pc.address + d, 0, max(0, int(arc.contacts.size()) - 1));
-            else {
-                int count = pc.phone == Pc::Home ? 4 : 2;
-                focus = (focus + d + count) % count;
-            }
-            return true;
-        }
-        if (cmd == OCHA_ACT_CONFIRM) {
-            auto v = buttons();
-            if (size_t(focus) < v.size())
-                action(v[focus].command);
-            return true;
-        }
-        if (cmd == Pc::BookList) {
-            pc.phone = Pc::Contacts;
-            focus = pc.address = 0;
-            return true;
-        }
-        if (cmd == Pc::PhoneSettings) {
-            pc.phone = Pc::SettingsPage;
-            focus = 0;
-            return true;
-        }
-        if (cmd == Prev || cmd == More) {
-            pc.address =
-                clamp(pc.address + (cmd == Prev ? -1 : 1), 0, max(0, int(arc.contacts.size()) - 1));
-            return true;
-        }
-        if (cmd >= Tabs && cmd < Tabs + int(Closed)) {
-            pc.phone = Pc::Off;
-            list(Tab(cmd - Tabs));
-        }
+    if ((tab == Music || tab == Movies) && mediaInput(cmd))
         return true;
-    }
+    if (tab == Album && albumInput(cmd == OCHA_ACT_SKIP ? int(Pc::PageLater) : cmd))
+        return true;
+    if (cmd == Pc::ZoomIn || cmd == Pc::ZoomOut)
+        cmd = Pc::Handset;
+    if (mobilePanel() && mobileAction(cmd))
+        return true;
     if (cmd == Pc::Handset) {
         if (tab != Closed && fileIndex < 0)
             list(Closed);
         else if (!atTitle && panel == Panel::None && !hidden && fileIndex < 0 && pc.help < 0 &&
-                 !pc.system && player.choices.empty()) {
-            pc.phone = Pc::Home;
+                 !pc.system && player.choices.empty() && manualPhone()) {
+            openPhone(player.handset.scripted ? Pc::Standby : Pc::Home);
             pc.opening = 0;
-            focus = automatic = 0;
         }
         return true;
     }
@@ -519,7 +540,7 @@ bool desktopAction(int cmd) {
             return true;
         }
         if (!pc.achievements && (cmd == OCHA_ACT_CONFIRM || cmd == OCHA_ACT_BACK || cmd == Leave)) {
-            list(Closed);
+            closeExtra();
             return true;
         }
     }
@@ -528,14 +549,18 @@ bool desktopAction(int cmd) {
             action(OCHA_ACT_LOG);
         return true;
     }
-    if (cmd == Pc::ToggleScreen) {
-        pc.fullscreen = !pc.fullscreen;
-        tell(OCHA_NOTICE_FULLSCREEN, pc.fullscreen ? "1" : "0");
+    if (config)
+        return configInput(cmd);
+    if (cmd == Pc::NormalMode) {
+        if (!atTitle && tab == Closed && panel == Panel::None)
+            action(OCHA_ACT_AUTO);
         return true;
     }
+    if (cmd == Pc::ToggleScreen)
+        return configChange(cmd);
     if (slots)
         return slotInput(cmd);
-    bool modal = pc.help >= 0 || pc.system || title || config;
+    bool modal = pc.help >= 0 || pc.system || title;
     if (modal && (cmd == OCHA_ACT_UP || cmd == OCHA_ACT_DOWN || cmd == OCHA_ACT_CONFIRM)) {
         auto visible = buttons();
         int n = int(visible.size());
@@ -554,40 +579,19 @@ bool desktopAction(int cmd) {
     if (pc.help >= 0) {
         if (cmd == Pc::Help || cmd == Pc::HelpBack || cmd == OCHA_ACT_BACK) {
             pc.help = -1;
-            focus = 0;
-        } else if (cmd == Pc::HelpPrev || cmd == Pc::HelpNext || cmd == OCHA_ACT_LEFT ||
-                   cmd == OCHA_ACT_RIGHT)
+            focus = atTitle ? 4 : 0;
+            if (!atTitle) leaveDesktop();
+        } else if (cmd == Pc::HelpPrev || cmd == Pc::HelpNext)
+            pc.help = cmd == Pc::HelpNext;
+        else if (cmd == OCHA_ACT_LEFT || cmd == OCHA_ACT_RIGHT)
             pc.help ^= 1;
         return true;
     }
     if (cmd == Pc::Help && tab == Closed && !hidden && panel == Panel::None && fileIndex < 0) {
         pc.help = 0;
+        if (pc.system) pc.resumeMenu = 8;
         focus = automatic = 0;
         pc.system = false;
-        return true;
-    }
-    if (config) {
-        if (cmd == Pc::ResetPage) {
-            ask(52);
-            return true;
-        }
-        if (cmd == Close || cmd == OCHA_ACT_BACK) {
-            storeSettings();
-            show(Panel::None);
-            return true;
-        }
-        if (cmd == Pc::PrevSetting || cmd == Pc::NextSetting) {
-            pc.config = (pc.config + (cmd == Pc::PrevSetting ? 2 : 1)) % 3;
-            focus = 0;
-            return true;
-        }
-        if (cmd == OCHA_ACT_RIGHT || cmd == OCHA_ACT_LEFT) {
-            auto b = buttons();
-            if (size_t(focus) < b.size())
-                configChange(b[focus].command, cmd == OCHA_ACT_RIGHT ? 1 : -1);
-            return true;
-        }
-        configChange(cmd);
         return true;
     }
     if (panel != Panel::None || hidden || fileIndex >= 0 || tab != Closed)
@@ -631,6 +635,7 @@ bool desktopAction(int cmd) {
         if (cmd == NewGame) {
             pc.lastChapter = 0;
             pc.reset();
+            pc.startPending = true;
         }
         if (cmd == OCHA_ACT_CONFIG || cmd == OCHA_ACT_LOAD || cmd == Pc::QuickList ||
             (cmd >= Tabs && cmd < Tabs + int(Closed))) {
@@ -639,6 +644,10 @@ bool desktopAction(int cmd) {
         }
     }
     if (pc.system) {
+        pc.resumeMenu = -1;
+        for (int i : {0, 2, 3, 4, 5, 6, 8})
+            if (cmd == (i == 5 ? Tabs + int(Tips) : Pc::menuActions[i]))
+                pc.resumeMenu = i;
         pc.system = false;
         focus = 0;
         if (cmd == Pc::HideSystem || cmd == OCHA_ACT_BACK || cmd == Pc::System)
@@ -651,9 +660,9 @@ bool desktopAction(int cmd) {
         }
         return true;
     }
-    if (cmd == Pc::OpenTitle || cmd == ToTitle || cmd == Pc::ExitGame) {
+    if (cmd == Pc::OpenTitle || cmd == ToTitle) {
         if (!atTitle)
-            ask(cmd == Pc::ExitGame ? 0 : 38);
+            ask(38);
         return true;
     }
     if (cmd == OCHA_ACT_SAVE || cmd == OCHA_ACT_LOAD || cmd == Pc::QuickList) {
@@ -696,6 +705,14 @@ bool desktopButtons(vector<Button> &b) const {
         promptButtons(b);
         return true;
     }
+    if (tab == Music || tab == Movies) {
+        mediaButtons(b);
+        return true;
+    }
+    if (tab == Album) {
+        albumButtons(b);
+        return true;
+    }
     if (tab == Tips) {
         b.clear();
         tipButtons(b);
@@ -705,26 +722,16 @@ bool desktopButtons(vector<Button> &b) const {
         b = {{Leave, "返回", 19, 654, 141, 56}, {Pc::Achievements, "本地成就", 19, 12, 272, 68}};
         return true;
     }
-    if (pc.phone != Pc::Off) {
-        b.clear();
-        if (pc.phone == Pc::Home) {
-            int commands[] = {Tabs, Pc::BookList, Tabs + int(Forum), Pc::PhoneSettings};
-            const char *icons[] = {"邮件", "通讯录", "@channel", "设置"};
-            for (int i = 0; i < 4; ++i)
-                b.push_back({commands[i], icons[i], 770.f + i * 82, 442, 81, 83});
-        } else if (pc.phone == Pc::Contacts) {
-            b = {{Prev, "上一个", 785, 445, 131, 60}, {More, "下一个", 945, 445, 131, 60}};
-        } else {
-            b = {{Tabs + int(Wallpaper), "手机壁纸", 783, 301, 294, 65},
-                 {Tabs + int(Ringtone), "来电铃声", 783, 377, 294, 65}};
-        }
-        b.push_back({Pc::PhoneReturn, "返回", 843, 603, 171, 63});
+    if (mobilePanel()) {
+        phoneButtons(b);
         return true;
     }
     if (pc.help >= 0) {
-        b = {{pc.help ? Pc::HelpPrev : Pc::HelpNext, pc.help ? "键盘与鼠标" : "手柄", 908, 666, 170,
-              44},
-             {Pc::HelpBack, "返回", 1090, 666, 152, 44}};
+        b = {Pc::region(Pc::HelpPrev, "键盘与鼠标", layout::help[1]),
+             Pc::region(Pc::HelpNext, "手柄", layout::help[2]),
+             {Pc::PageEarlier, "上一页", 18, 652, 88, 62},
+             {Pc::PageLater, "下一页", 106, 652, 69, 62},
+             {Pc::HelpBack, "返回", 175, 652, 122, 62}};
         return true;
     }
     if (panel == Panel::Save || panel == Panel::Load) {
@@ -732,37 +739,7 @@ bool desktopButtons(vector<Button> &b) const {
         return true;
     }
     if (panel == Panel::Settings) {
-        b.clear();
-        auto row = [&](int cmd, const string &name, int id) {
-            b.push_back(Pc::region(cmd, name, layout::settings[id]));
-        };
-        if (!pc.config) {
-            row(Pc::TogglePhone, "收到邮件停止快进", 5);
-            row(Pc::ToggleTips, "新 TIPS 提示", 6);
-            row(Pc::ToggleAutoSave, "自动快速保存", 7);
-            row(Pc::Rate, "消息速度", 13);
-            row(Speed, "自动等待时间", 14);
-            row(SkipRead, "快进模式", 15);
-        } else if (pc.config == 1) {
-            row(Volume + 1, "语音音量", 16);
-            row(Volume, "音乐音量", 17);
-            row(Volume + 2, "音效音量", 18);
-            row(Pc::MovieVolume, "影片音量", 19);
-            row(Pc::ToggleSync, "语音同步", 20);
-            row(Pc::ToggleVoice, "语音快进", 21);
-        } else {
-            static const char *cast[] = {"红莉栖",     "真由理",   "铃羽",     "琉华",
-                                         "菲莉丝",     "萌郁",     "冈部",     "桥田",
-                                         "天王寺裕吾", "天王寺绹", "中钵博士", "其他"};
-            for (int i = 0; i < 12; ++i) {
-                row(Pc::VoiceCell + i, string(cast[i]) + "音量", 22 + i);
-                row(Pc::VoiceToggle + i, string(cast[i]) + "静音", 34 + i);
-            }
-        }
-        b.push_back({Pc::PrevSetting, "上一页", 84, 660, 139, 46});
-        b.push_back({Pc::NextSetting, "下一页", 235, 660, 139, 46});
-        b.push_back({Pc::ResetPage, "恢复默认", 408, 660, 160, 46});
-        b.push_back({Close, "返回", 1060, 660, 152, 46});
+        configButtons(b);
         return true;
     }
     if (panel != Panel::None || hidden || tab != Closed || fileIndex >= 0)
@@ -800,47 +777,20 @@ bool desktopButtons(vector<Button> &b) const {
                                    layout::system[i]));
         return true;
     }
+    if (entering()) {
+        b.clear();
+        return true;
+    }
     if (player.choices.empty()) {
         b = {Pc::region(OCHA_ACT_AUTO, "自动", layout::dialogue[1], automatic == 1),
              Pc::region(OCHA_ACT_SKIP, "快进", layout::dialogue[2], automatic == 2),
              Pc::region(Pc::System, "菜单", layout::dialogue[3]),
              Pc::region(Pc::Handset, "手机", {1668, 0, 252, 174})};
+        if (!manualPhone()) b.pop_back();
         if (!lastVoice.empty())
             b.push_back(Pc::region(Replay, "重听", {1490, 986, 330, 94}));
-        if (pc.settings.tips && player.latestTip < arc.tips.size())
-            b.push_back(Pc::region(LatestTip, "新 TIPS", {856, 54, 762, 100}));
-        return true;
-    }
-    return false;
-}
-float phoneOffset() const {
-    return 720 * (1 - pc.opening) * (1 - pc.opening);
-}
-bool touchSetting(float x, float y) {
-    for (auto &b : buttons()) {
-        if (!b.hit(x, y))
-            continue;
-        int id = b.command;
-        auto &s = pc.settings;
-        auto step = [&](float a, float z, int count = 5) {
-            return u32(roundf(clamp((x - a) / (z - a), 0.f, 1.f) * count));
-        };
-        if (x < 328)
-            return false;
-        if (id == Speed)
-            saves.speed = step(338, 592, 4);
-        else if (id == Pc::Rate)
-            s.textSpeed = step(338, 592, 4);
-        else if (id == Pc::MovieVolume)
-            s.movie = step(358, 603);
-        else if (id >= Volume && id < Volume + 3)
-            saves.volume[id - Volume] = step(358, 603);
-        else if (id >= Pc::VoiceCell && id < Pc::VoiceCell + 12)
-            s.voice[id - Pc::VoiceCell] = u8(step(367, 608));
-        else
-            return false;
-        pressed = 0;
-        storeSettings();
+        if (pc.settings.tips && pc.tipSeconds > 0 && pc.noticeTip < arc.tips.size())
+            b.push_back(Pc::region(LatestTip, "新 TIPS", {571, 40, 747, 100}));
         return true;
     }
     return false;
