@@ -6,6 +6,7 @@ import '../core/store.dart';
 import '../core/theme.dart';
 import '../widgets/components.dart';
 import 'runtime.dart';
+import 'updates.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key, required this.store});
@@ -120,6 +121,7 @@ class SettingsScreen extends StatelessWidget {
           },
         ),
       ),
+      UpdateSettings(store: store),
       SurfaceCard(
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 9),
         child: ListTile(

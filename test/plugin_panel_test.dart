@@ -226,7 +226,7 @@ void main() {
       port.close();
       temp.deleteSync(recursive: true);
     });
-    final store = Storage(temp.path);
+    final store = Storage(temp.path, developerMode: true);
     store.install('build/plugins/ink-win.zip');
     final info = store.importGame(
       store.inspect('build/engine-fixtures/ink-valid.zip'),

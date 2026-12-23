@@ -18,7 +18,7 @@ void main() {
       temp.deleteSync(recursive: true);
     });
     for (final id in ids) {
-      final store = Storage('${temp.path}/$id');
+      final store = Storage('${temp.path}/$id', developerMode: true);
       expect(store.install('build/plugins/$id-win.zip'), id);
       final row = store.catalog().single;
       expect(row[0], 'engines', reason: id);
@@ -54,7 +54,7 @@ void main() {
       port.close();
       temp.deleteSync(recursive: true);
     });
-    final store = Storage(temp.path);
+    final store = Storage(temp.path, developerMode: true);
     String? importSample(String id) => store.importGame(
       store.inspect('$fixtures/$id-valid.zip'),
       port.sendPort,

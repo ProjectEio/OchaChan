@@ -35,7 +35,7 @@ void main() {
           .lookupFunction<Pointer<Uint8> Function(), Pointer<Uint8> Function()>(
             'ocha_scene_rgba',
           );
-      await Engine.initialize(session);
+      await Engine.initialize(session, true);
       final id = idFile.readAsStringSync().trim();
       await Engine.installPath(plugin);
       final folder = Directory('local/hoshizora/render')

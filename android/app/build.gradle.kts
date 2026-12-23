@@ -48,16 +48,17 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    signingConfigs.create("localDevelopment") {
-        storeFile = file("../../build/debug.p12")
-        storePassword = "android"
-        keyAlias = "debug"
-        keyPassword = "android"
+    val signingDir = System.getenv("OCHA_SIGNING_DIR")?.let { file(it) }
+    signingConfigs.create("ochaRelease") {
+        storeFile = signingDir?.resolve("android.p12") ?: file("../../build/debug.p12")
+        storePassword = signingDir?.resolve("android.pass")?.readText()?.trim() ?: "android"
+        keyAlias = if (signingDir != null) "ocha" else "debug"
+        keyPassword = storePassword
     }
     buildTypes.getByName("release") {
         isMinifyEnabled = false
         isShrinkResources = false
-        signingConfig = signingConfigs.getByName("localDevelopment")
+        signingConfig = signingConfigs.getByName("ochaRelease")
     }
     packaging {
         jniLibs {

@@ -1,5 +1,7 @@
 # Ocha 插件 SDK
 
+正式分发使用 `.ocha` 签名包。开发者证书、两种插件类型以及打包和验签命令见[签名规范](signing.md)。
+
 插件只需包含 [ocha.h](include/ocha.h)。分发 SDK 时保留整个 `sdk/include/` 目录。公共接口支持 C11 和 C++20，插件无需链接宿主。
 
 | 文件 | 责任 |

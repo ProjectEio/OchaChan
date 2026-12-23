@@ -8,16 +8,22 @@ try {
     if (!$env:JAVA_HOME -or !$env:ANDROID_HOME) { throw 'Set JAVA_HOME and ANDROID_HOME' }
     $flutter = (Get-Command flutter.bat -ErrorAction Stop).Source
     $sdk = Split-Path -Parent (Split-Path -Parent $flutter)
-    if (!(Test-Path -LiteralPath 'android/local.properties')) {
-        $properties = @(
-            'flutter.sdk=' + $sdk.Replace('\', '/')
-            'sdk.dir=' + $env:ANDROID_HOME.Replace('\', '/')
-            'flutter.buildMode=release'
-            'flutter.versionName=0.3.0'
-            'flutter.versionCode=3'
-        )
-        Set-Content -LiteralPath 'android/local.properties' -Value $properties -Encoding Ascii
+    $version = Select-String -LiteralPath 'pubspec.yaml' -Pattern '^version:\s*([0-9.]+)\+([0-9]+)\s*$'
+    if (!$version) { throw 'Missing version and build code in pubspec.yaml' }
+    $properties = @()
+    if (Test-Path -LiteralPath 'android/local.properties') {
+        $properties += Get-Content 'android/local.properties' | Where-Object {
+            $_ -notmatch '^(flutter\.(sdk|buildMode|versionName|versionCode)|sdk\.dir)\s*='
+        }
     }
+    $properties += @(
+        'flutter.sdk=' + $sdk.Replace('\', '/')
+        'sdk.dir=' + $env:ANDROID_HOME.Replace('\', '/')
+        'flutter.buildMode=release'
+        'flutter.versionName=' + $version.Matches[0].Groups[1].Value
+        'flutter.versionCode=' + $version.Matches[0].Groups[2].Value
+    )
+    Set-Content -LiteralPath 'android/local.properties' -Value $properties -Encoding Ascii
     $flags = @()
     if ($Offline) { $flags += '--offline' }
     & $flutter pub get @flags

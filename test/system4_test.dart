@@ -44,7 +44,7 @@ void main() {
       port.close();
       root.deleteSync(recursive: true);
     });
-    final store = Storage(root.path);
+    final store = Storage(root.path, developerMode: true);
     expect(store.install('build/plugins/system4-win.zip'), 'system4');
     Map<String, String> check(Map<String, List<int>> files) {
       final z = zip.Archive();

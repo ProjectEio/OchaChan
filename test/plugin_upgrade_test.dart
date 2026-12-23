@@ -14,10 +14,10 @@ void main() {
     final library = File('${root.path}/ink.dll')
       ..writeAsBytesSync(archive.findFile('ink.dll')!.content);
     for (final direct in [true, false]) {
-      final store = Storage('${root.path}/$direct');
+      final store = Storage('${root.path}/$direct', developerMode: true);
       expect(store.install(library.path, direct: direct), 'ink');
       if (!direct) library.deleteSync();
-      final row = Storage(store.base).catalog().single;
+      final row = Storage(store.base, developerMode: true).catalog().single;
       expect(row[1], 'ink');
       expect(
         row[5],
@@ -31,7 +31,7 @@ void main() {
     () {
       final root = Directory.systemTemp.createTempSync('ocha-upgrade-');
       addTearDown(() => root.deleteSync(recursive: true));
-      final store = Storage(root.path);
+      final store = Storage(root.path, developerMode: true);
       const plugin = 'build/plugins/system4-win.zip';
       final save = File('${store.game('g-10')}/system4/920.asd')
         ..createSync(recursive: true)

@@ -28,9 +28,16 @@ enum ShelfSort {
   final String label;
 }
 
-const appVersion = '0.3.0';
+const appVersion = '1.0.0';
+const appBuild = 10000;
 
-enum PluginKind { engines, plugins }
+enum PluginKind {
+  engines('引擎插件'),
+  plugins('功能插件');
+
+  const PluginKind(this.label);
+  final String label;
+}
 
 class OchaPlugin {
   const OchaPlugin(

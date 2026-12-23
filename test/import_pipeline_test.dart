@@ -28,7 +28,7 @@ void main() {
   test('ZIP paths match native component and UTF-8 byte limits', () {
     final temp = Directory.systemTemp.createTempSync('ocha-paths-');
     addTearDown(() => temp.deleteSync(recursive: true));
-    final storage = Storage(temp.path);
+    final storage = Storage(temp.path, developerMode: true);
     final file = File('${temp.path}/paths.zip');
     Map<String, dynamic> inspect(String name) {
       final archive = zip.Archive()..addFile(zip.ArchiveFile(name, 1, [1]));
@@ -58,7 +58,7 @@ void main() {
     () async {
       final temp = Directory.systemTemp.createTempSync('ocha-progress-');
       addTearDown(() => temp.deleteSync(recursive: true));
-      final storage = Storage(temp.path);
+      final storage = Storage(temp.path, developerMode: true);
       final archive = zip.Archive()
         ..addFile(zip.ArchiveFile('abc', 3, [1, 2, 3]))
         ..addFile(zip.ArchiveFile('dir/xyz', 2, [4, 5]));
@@ -89,7 +89,7 @@ void main() {
     (tester) async {
       final temp = Directory.systemTemp.createTempSync('ocha-order-');
       addTearDown(() => temp.deleteSync(recursive: true));
-      await Engine.initialize(temp);
+      await Engine.initialize(temp, true);
       final storage = Engine.storage;
       for (final id in ['unity', 'majiro']) {
         storage.install('build/plugins/$id-win.zip');
@@ -118,7 +118,7 @@ void main() {
       });
       await tester.pumpAndSettle();
       expect(find.text('识别顺序  1 / 2'), findsOneWidget);
-      expect(Storage(temp.path).catalog().first[1], 'majiro');
+      expect(Storage(temp.path, developerMode: true).catalog().first[1], 'majiro');
       expect(store.enabled(plugins.last), isTrue);
     },
   );
@@ -130,7 +130,7 @@ void main() {
       port.close();
       temp.deleteSync(recursive: true);
     });
-    final store = Storage(temp.path);
+    final store = Storage(temp.path, developerMode: true);
     for (final id in ['unity', 'majiro']) {
       expect(store.install('build/plugins/$id-win.zip'), id);
     }
@@ -165,7 +165,7 @@ void main() {
     expect(result['title'], 'sample');
     expect(result['entry'], 'book/MAIN.MJO');
     store.moveEngine('majiro', -1);
-    expect(Storage(temp.path).catalog().first[1], 'majiro');
+    expect(Storage(temp.path, developerMode: true).catalog().first[1], 'majiro');
     expect(store.inspect(mixed)['engine_id'], 'majiro');
     info = store.inspect(mixed, engines: ['unity']);
     expect(info['engine_id'], 'unity');

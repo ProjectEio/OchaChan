@@ -45,6 +45,8 @@ public final class MainActivity extends FlutterActivity {
         textures = engine.getRenderer();
         player = new MethodChannel(engine.getDartExecutor().getBinaryMessenger(), "dev.ocha/player");
         player.setMethodCallHandler(this::startPlayer);
+        new MethodChannel(engine.getDartExecutor().getBinaryMessenger(), "dev.ocha/update")
+            .setMethodCallHandler(new AppUpdate(this));
         new MethodChannel(engine.getDartExecutor().getBinaryMessenger(), "dev.ocha/surface")
             .setMethodCallHandler(this::handleSurface);
     }

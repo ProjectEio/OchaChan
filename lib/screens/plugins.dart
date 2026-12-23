@@ -6,6 +6,7 @@ import '../core/store.dart';
 import '../core/theme.dart';
 import '../widgets/components.dart';
 import '../widgets/cover.dart';
+import 'updates.dart';
 
 class PluginsScreen extends StatefulWidget {
   const PluginsScreen({
@@ -102,6 +103,14 @@ class _PluginsScreenState extends State<PluginsScreen> {
                           '搜索插件',
                           _toggleSearch,
                         ),
+                        const SizedBox(width: 8),
+                        RoundAction(Icons.storefront_outlined, '插件商店', () {
+                          Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) => PluginMarket(store: store),
+                            ),
+                          );
+                        }),
                         const SizedBox(width: 8),
                         RoundAction(Icons.add_rounded, '安装插件', _install),
                       ],
@@ -234,7 +243,7 @@ class _PluginsScreenState extends State<PluginsScreen> {
                       const SizedBox(width: 4),
                       Flexible(
                         child: Text(
-                          scope,
+                          '${plugin.kind.label} · $scope',
                           style: noteStyle.copyWith(
                             fontSize: 12,
                             color: active
@@ -290,19 +299,25 @@ class _InstallPluginDialogState extends State<_InstallPluginDialog> {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text('支持直接加载 .so 动态库或插件 ZIP 包。只加载可信来源的插件。'),
-        const SizedBox(height: 14),
-        TextField(
-          controller: _controller,
-          decoration: const InputDecoration(
-            labelText: '指定 SO 路径（可选）',
-            hintText: '/data/local/tmp/unity.so',
-            border: OutlineInputBorder(),
-            isDense: true,
-          ),
-          keyboardType: TextInputType.url,
-          autocorrect: false,
+        Text(
+          Engine.developerMode
+              ? '开发者模式已开启。手动导入的 ZIP 和动态库可执行未签名代码。'
+              : '请选择签名的 .ocha 插件包。安装前将验证开发者证书、吊销状态和文件完整性。',
         ),
+        if (Engine.developerMode) ...[
+          const SizedBox(height: 14),
+          TextField(
+            controller: _controller,
+            decoration: const InputDecoration(
+              labelText: '指定 SO 路径（可选）',
+              hintText: '/data/local/tmp/unity.so',
+              border: OutlineInputBorder(),
+              isDense: true,
+            ),
+            keyboardType: TextInputType.url,
+            autocorrect: false,
+          ),
+        ],
       ],
     ),
     actions: [
@@ -314,13 +329,14 @@ class _InstallPluginDialogState extends State<_InstallPluginDialog> {
         onPressed: () => Navigator.pop(context, 'pick'),
         child: const Text('选择文件'),
       ),
-      FilledButton(
-        onPressed: () {
-          final path = _controller.text.trim();
-          Navigator.pop(context, path.isEmpty ? 'pick' : 'path:$path');
-        },
-        child: const Text('加载路径'),
-      ),
+      if (Engine.developerMode)
+        FilledButton(
+          onPressed: () {
+            final path = _controller.text.trim();
+            Navigator.pop(context, path.isEmpty ? 'pick' : 'path:$path');
+          },
+          child: const Text('加载路径'),
+        ),
     ],
   );
 }
@@ -383,7 +399,10 @@ class _PluginDetailState extends State<_PluginDetail> {
                       style: Theme.of(context).textTheme.titleLarge,
                     ),
                     const SizedBox(height: 2),
-                    Text('SO 插件 · v${plugin.version}', style: noteStyle),
+                    Text(
+                      '${plugin.kind.label} · v${plugin.version}',
+                      style: noteStyle,
+                    ),
                   ],
                 ),
               ),

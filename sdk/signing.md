@@ -1,0 +1,55 @@
+# Ocha Chan 插件签名规范 v1
+
+正式版适用于 Android 14 及以上的 ARM64 设备，插件 ABI 为 8。安装插件意味着允许其原生代码在宿主进程内运行。证书证明发布者身份和授权范围，无法隔离插件的运行权限。
+
+## 申请开发者证书
+
+使用 Python 3.12 及以上版本，在 SDK 解压目录运行以下命令。把密钥目录放在只有本人可以访问、不会同步到 Git 的位置。
+
+```powershell
+python -m pip install "cryptography>=41"
+python tools/signing.py keygen "$HOME/.ocha-developer"
+```
+
+通过 [插件仓库的证书申请入口](https://github.com/ProjectEio/OchanChan-Plugin/issues/new?template=certificate.yml) 提交 `developer.pub`、开发者名称、插件 ID、类别及项目链接。请保留 `developer.key`，切勿上传私钥。维护者审核后提供根密钥签发的 `developer.cert`。证书只能签署获批的 ID 和类别，不能签发其他证书、宿主更新或吊销列表。
+
+| 类别 | ocha.ini | SDK 注册类型 |
+| --- | --- | --- |
+| 引擎插件 | `kind=engine` | `OCHA_ENGINE` |
+| 功能插件 | `kind=plugin` | `OCHA_EXTENSION` |
+
+插件 ZIP 根目录需有 UTF-8 的 `ocha.ini` 和 `<id>.so`，可另含同目录依赖库及 `assets/`。不允许外部 `path`、重复字段、路径跳转和链接。最多 512 项，展开后不超过 32 MiB。以功能插件为例，清单可以写成
+
+```ini
+id=example
+name=Example
+kind=plugin
+version=1.0.0
+abi=8
+entry=example.so
+description=示例功能插件
+```
+
+## 签名与验证
+
+从 [插件仓库](https://github.com/ProjectEio/OchanChan-Plugin) 获取当前的 `channel.json`。使用从官方 SDK 独立取得的 `sdk/root.pub` 校验证书，不接受插件作者自行提供的根公钥。
+
+```powershell
+python tools/signing.py sign --anchor sdk/root.pub --key "$HOME/.ocha-developer/developer.key" --cert developer.cert example.zip example.ocha
+python tools/signing.py verify --anchor sdk/root.pub --channel channel.json example.ocha
+```
+
+本地调试时可在设置中显式开启开发者模式，手动导入 ZIP、动态库或指定路径。关闭后这些未签名项目将被隐藏。商店下载始终验签。
+
+## 文件格式
+
+| 偏移 | 长度 | 内容 |
+| --- | --- | --- |
+| 0 | 8 | 魔术头 `4F 43 48 41 01 0D 0A 1A` |
+| 8 | 4 | 无符号小端头部长度 N，最大 256 KiB |
+| 12 | N | UTF-8 JSON，包含 `certificate` 和 `package` 两个签名对象 |
+| 12 + N | 剩余全部 | 原始 ZIP，最大 40 MiB |
+
+签名对象的 `data` 和 `signature` 分别是原始 UTF-8 JSON 字节和 Ed25519 签名的标准 Base64。签名输入为 ASCII 的 `OchaChan/v1/<role>`、一个零字节和原始数据字节。角色严格区分 `channel`、`certificate`、`package`。根密钥签署前两类，开发者密钥只签署最后一类。时间为 UTC Unix 秒，过期时间不包含端点。
+
+证书绑定序列号、开发者公钥、授权 ID 和类别、起止时间。包签名绑定证书序列号、插件身份、ABI、版本、ZIP 大小和 SHA-256，以及每个解压文件的 SHA-256。撤销时请提交公开证书的序列号和原因。启动时客户端先核验最新签名列表，再复核已安装文件。吊销后插件不再进入加载列表。

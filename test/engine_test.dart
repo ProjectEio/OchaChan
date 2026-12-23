@@ -24,7 +24,7 @@ void main() {
         if (await tempDir!.exists()) await tempDir.delete(recursive: true);
       });
     });
-    await t.runAsync(() => Engine.initialize(tempDir));
+    await t.runAsync(() => Engine.initialize(tempDir, true));
 
     final pluginBin = File('build/plugins/unity.dll').absolute;
     expect(

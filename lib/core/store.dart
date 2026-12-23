@@ -75,6 +75,17 @@ class OchaStore extends ChangeNotifier {
 
   List<OchaPlugin> available;
 
+  Future<void> setDeveloperMode(bool value) async {
+    await _preferences?.setBool('ocha.developer', value);
+    Engine.storage.developerMode = value;
+    await reloadPlugins();
+  }
+
+  Future<void> checkUpdates() async {
+    await Engine.refresh();
+    await reloadPlugins();
+  }
+
   Future<void> reloadPlugins({String? installed}) async {
     available = await Engine.plugins();
     final keep = available.toSet();

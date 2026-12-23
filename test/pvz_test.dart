@@ -52,7 +52,7 @@ void main() {
       port.close();
       root.deleteSync(recursive: true);
     });
-    final store = Storage(root.path);
+    final store = Storage(root.path, developerMode: true);
     expect(store.install('build/plugins/pvz-win.zip'), 'pvz');
     Map<String, String> check(
       Map<String, List<int>> files, {

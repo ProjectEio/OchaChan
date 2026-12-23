@@ -317,7 +317,7 @@ void main() {
         port.close();
         temp.deleteSync(recursive: true);
       });
-      await Engine.initialize(temp);
+      await Engine.initialize(temp, true);
       final storage = Engine.storage;
       storage.install('build/plugins/ink-win.zip');
       final info = storage.importGame(

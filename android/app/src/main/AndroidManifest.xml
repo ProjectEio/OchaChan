@@ -1,5 +1,11 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-  <application android:label="Ocha" android:allowBackup="false" android:icon="@mipmap/ic_launcher" android:theme="@style/NormalTheme">
+  <uses-permission android:name="android.permission.INTERNET"/>
+  <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+  <application android:label="Ocha Chan" android:allowBackup="false" android:icon="@mipmap/ic_launcher" android:theme="@style/NormalTheme">
+    <provider android:name="dev.ocha.UpdateProvider" android:authorities="${applicationId}.updates"
+        android:exported="false" android:grantUriPermissions="true">
+      <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/update_paths"/>
+    </provider>
     <activity android:name="dev.ocha.MainActivity" android:exported="true" android:theme="@style/LaunchTheme" android:hardwareAccelerated="true"
         android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
         android:windowSoftInputMode="adjustResize">

@@ -8,6 +8,7 @@ import 'package:fast_gbk/fast_gbk.dart' show gbk;
 
 import 'document.dart';
 import 'native.dart';
+import 'trust.dart';
 
 typedef Progress = void Function(int bytes, int total, String file);
 
@@ -412,7 +413,51 @@ class Storage {
   }
 
   static const int currentAbi = 8;
-  Storage(this.base);
+  Storage(this.base, {this.developerMode = false});
+  bool developerMode;
+  Channel? channel;
+  final _trusted = <String>{};
+
+  Future<void> audit([Iterable<String>? selected]) async {
+    _trusted.clear();
+    for (final id in selected ?? _ids()) {
+      if (developerMode && !_pluginId.hasMatch(id)) continue;
+      _validId(id);
+      final directory = Directory('$plugins/$id');
+      final receipt = File('${directory.path}/${PackageProof.receipt}');
+      try {
+        if (!receipt.existsSync()) {
+          if (developerMode) _trusted.add(id);
+          continue;
+        }
+        requireTrust(receipt.lengthSync() <= PackageProof.maxHeader, '插件签名过大');
+        final proof = await PackageProof.verify(
+          receipt.readAsBytesSync(),
+          channel,
+        );
+        requireTrust(proof.id == id, '插件目录不符');
+        proof.verifyDirectory(directory);
+        _trusted.add(id);
+      } catch (_) {
+        // A revoked, expired or changed module must not reach dlopen.
+        continue;
+      }
+    }
+  }
+
+  bool _allowed(String id) =>
+      _trusted.contains(id) ||
+      (developerMode &&
+          !File('$plugins/$id/${PackageProof.receipt}').existsSync());
+
+  Future<String> sessionPlugins(List<String> ids) async {
+    await audit(ids);
+    for (final id in ids) {
+      if (!_allowed(id)) throw FormatException('插件签名无效或证书已吊销  $id');
+    }
+    return ids.join(',');
+  }
+
   final String base;
   String get code => '$base/code';
   String get plugins => '$code/plugins';
@@ -424,8 +469,7 @@ class Storage {
   }
 
   Map<String, dynamic> inspect(String path, {List<String>? engines}) {
-    final ids =
-        engines?.map(_validId).toList() ?? _ids().where(_compatible).toList();
+    final ids = (engines?.map(_validId) ?? _ids()).where(_compatible).toList();
     final source = _source(path, ids);
     return _withInput(
       path,
@@ -453,6 +497,7 @@ class Storage {
     final ids = info['engineIds'];
     if (ids is! List<String>) throw const FormatException('缺少有效的引擎列表');
     final selected = ids.map(_validId).toList();
+    requireTrust(selected.every(_compatible), '引擎签名已失效');
     final String path = info['path'];
     final source = _source(path, selected);
     if (source.stamp != info['stamp'])
@@ -504,6 +549,7 @@ class Storage {
   // Keep other ABI versions on disk and in their original order. A host
   // upgrade must not try to load their libraries when opening the catalog.
   bool _compatible(String id) {
+    if (!_allowed(id)) return false;
     final manifest = File('$plugins/$id/ocha.ini');
     if (!manifest.existsSync()) return false;
     return manifest.readAsLinesSync().contains('abi=$currentAbi');
@@ -513,11 +559,10 @@ class Storage {
     final ids = _ids();
     final selected = ids.where(_compatible).toList();
     if (selected.isEmpty) return [];
-    final all = selected.length == ids.length;
     final String data = Native.call(
-      all ? 'catalog' : 'catalog_selected',
+      'catalog_selected',
       code: code,
-      enabled: all ? '' : selected.join(','),
+      enabled: selected.join(','),
     )['data'];
     return const LineSplitter()
         .convert(data)
@@ -576,7 +621,40 @@ class Storage {
     return id;
   }
 
+  Future<String> installFile(String path, {Listing? download}) async {
+    final source = File(path);
+    requireTrust(source.lengthSync() <= 41 << 20, '插件包过大');
+    if (download == null &&
+        developerMode &&
+        !path.toLowerCase().endsWith('.ocha')) {
+      return install(path);
+    }
+    final bytes = source.readAsBytesSync();
+    download?.check(bytes);
+    final (header, payload) = PackageProof.split(bytes);
+    final proof = await PackageProof.verify(header, channel, listing: download);
+    proof.verifyPayload(payload);
+    final work = Directory(plugins)..createSync(recursive: true);
+    final tmp = work.createTempSync('.verify-');
+    try {
+      final zip = File('${tmp.path}/payload.zip')..writeAsBytesSync(payload);
+      return _install(zip.path, proof: proof, replace: download != null);
+    } finally {
+      tmp.deleteSync(recursive: true);
+    }
+  }
+
   String install(String path, {bool direct = false}) {
+    requireTrust(developerMode, '普通模式仅允许安装签名 .ocha 包');
+    return _install(path, direct: direct);
+  }
+
+  String _install(
+    String path, {
+    bool direct = false,
+    PackageProof? proof,
+    bool replace = false,
+  }) {
     final parent = Directory(plugins)..createSync(recursive: true);
     final stage = parent.createTempSync('.plugin-');
     try {
@@ -584,9 +662,15 @@ class Storage {
       final id = binary
           ? _stageBinary(path, stage, direct)
           : _stagePackage(path, stage);
+      if (proof != null) {
+        requireTrust(proof.id == id, '插件标识与签名不一致');
+        proof.verifyDirectory(stage);
+        File('${stage.path}/${PackageProof.receipt}')
+            .writeAsBytesSync(proof.header, flush: true);
+      }
       final ids = _ids();
       final listed = ids.contains(id);
-      if (listed && _compatible(id)) {
+      if (!replace && listed && _compatible(id)) {
         throw const FormatException('插件已安装，请先卸载旧版本');
       }
       final dest = Directory('$plugins/$id');

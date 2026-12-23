@@ -8,29 +8,41 @@ import 'document.dart';
 import 'models.dart';
 import 'native.dart';
 import 'storage.dart';
+import 'trust.dart';
+import 'updates.dart';
 
 abstract final class Engine {
   static late Storage storage;
   static Future<String?> Function(bool plugin) pick = _select;
-  static Future<void> initialize([Directory? directory]) async {
+  static Updates? updates;
+  static bool get developerMode => updates != null && storage.developerMode;
+  static Future<void> initialize([
+    Directory? directory,
+    bool developerMode = false,
+  ]) async {
     storage = Storage(
       (directory ?? await getApplicationSupportDirectory()).absolute.path,
+      developerMode: developerMode,
     );
+    updates = Updates(storage.base);
+  }
+
+  static Future<void> refresh() async {
+    await updates!.refresh();
+    storage.channel = updates!.channel;
   }
 
   static Future<String?> _select(bool plugin) async {
     final result = await openFile(
       acceptedTypeGroups: [
         if (plugin)
-          const XTypeGroup(
+          XTypeGroup(
             label: '插件',
-            extensions: ['so', 'zip'],
-            mimeTypes: [
-              'application/octet-stream',
-              'application/x-sharedlib',
-              'application/zip',
-              'application/x-zip-compressed',
+            extensions: [
+              'ocha',
+              if (developerMode) ...['so', 'zip'],
             ],
+            mimeTypes: const ['*/*'],
           )
         else
           XTypeGroup(
@@ -67,7 +79,11 @@ abstract final class Engine {
   }
 
   static Future<List<OchaPlugin>> plugins() async {
-    final rows = await Isolate.run(storage.catalog);
+    final s = storage;
+    final rows = await Isolate.run(() async {
+      await s.audit();
+      return s.catalog();
+    });
     return [
       for (final f in rows)
         OchaPlugin(
@@ -86,9 +102,25 @@ abstract final class Engine {
     if (path == null) return null;
     final s = storage;
     try {
-      return await Isolate.run(() => s.install(path));
+      return await Isolate.run(() => s.installFile(path));
     } finally {
       await releaseSelection(path);
+    }
+  }
+
+  static Future<String> download(
+    Listing listing,
+    void Function(double) progress,
+  ) async {
+    final file = await updates!.downloadPlugin(listing, progress);
+    try {
+      final s = storage;
+      requireTrust(s.channel?.available.contains(listing) == true, '商店已更新，请刷新');
+      return await Isolate.run(
+        () => s.installFile(file.path, download: listing),
+      );
+    } finally {
+      if (await file.exists()) await file.delete();
     }
   }
 
@@ -109,7 +141,10 @@ abstract final class Engine {
 
   static Future<void> moveEngine(String id, int delta) {
     final s = storage;
-    return Isolate.run(() => s.moveEngine(id, delta));
+    return Isolate.run(() async {
+      await s.audit();
+      s.moveEngine(id, delta);
+    });
   }
 
   static Future<Map<String, dynamic>?> inspect(
@@ -122,7 +157,10 @@ abstract final class Engine {
     if (path == null) return null;
     final s = storage, source = path;
     try {
-      return await Isolate.run(() => s.inspect(source, engines: engines));
+      return await Isolate.run(() async {
+        await s.audit(engines);
+        return s.inspect(source, engines: engines);
+      });
     } catch (_) {
       await releaseSelection(source);
       rethrow;
@@ -149,17 +187,18 @@ abstract final class Engine {
     Storage s,
     Map<String, dynamic> info,
     SendPort port,
-  ) => Isolate.run(() => s.importGame(info, port));
+  ) => Isolate.run(() async {
+    await s.audit();
+    return s.importGame(info, port);
+  });
   static Future<(NativeSession, Map<String, dynamic>)> start(
     String id,
     Iterable<String> enabled,
   ) async {
+    final s = storage, ids = enabled.toList();
+    final verified = await Isolate.run(() => s.sessionPlugins(ids));
     final session = NativeSession();
-    final result = await session.open(
-      storage.code,
-      storage.game(id),
-      enabled.join(','),
-    );
+    final result = await session.open(storage.code, storage.game(id), verified);
     return (session, result);
   }
 }

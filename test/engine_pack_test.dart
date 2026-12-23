@@ -14,7 +14,7 @@ void main() {
       port.close();
       temp.deleteSync(recursive: true);
     });
-    final store = Storage(temp.path);
+    final store = Storage(temp.path, developerMode: true);
     const samples = 'build/engine-fixtures';
     final modules = File('$samples/plugins.txt').readAsLinesSync()..sort();
     expect(modules.toSet().length, greaterThanOrEqualTo(40));

@@ -28,7 +28,7 @@ void main() {
       plugin,
     ]);
     expect(build.exitCode, 0, reason: build.stderr.toString());
-    await Engine.initialize(temp);
+    await Engine.initialize(temp, true);
     game = Engine.storage.game('g-1');
     Directory('$game/data').createSync(recursive: true);
     File('$game/data/a.arc').writeAsStringSync('data');

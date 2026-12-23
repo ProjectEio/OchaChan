@@ -11,13 +11,32 @@ import 'screens/library.dart';
 import 'screens/plugins.dart';
 import 'screens/runtime.dart';
 import 'screens/settings.dart';
+import 'screens/updates.dart';
 import 'widgets/components.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await Engine.initialize();
   await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   final preferences = await SharedPreferences.getInstance();
+  await Engine.initialize(null, preferences.getBool('ocha.developer') ?? false);
+  runApp(
+    const MaterialApp(
+      debugShowCheckedModeBanner: false,
+      home: Scaffold(
+        body: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              CircularProgressIndicator(),
+              SizedBox(height: 20),
+              Text('正在检查更新与插件证书…'),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+  await Engine.refresh();
   List<OchaPlugin> plugins = const [];
   try {
     plugins = await Engine.plugins();
@@ -82,6 +101,21 @@ class OchaShell extends StatefulWidget {
 }
 
 class _OchaShellState extends State<OchaShell> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final updates = Engine.updates;
+      if (updates?.available == true) {
+        showAppUpdate(context);
+      } else if (updates?.error case final String message) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(message)));
+      }
+    });
+  }
+
   int _tab = 0;
   bool _hideDock = false;
 

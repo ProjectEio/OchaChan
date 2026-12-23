@@ -15,7 +15,7 @@ void main() {
       port.close();
       tmp.deleteSync(recursive: true);
     });
-    final storage = Storage(tmp.path);
+    final storage = Storage(tmp.path, developerMode: true);
     storage.install('build/plugins/pico8-win.zip');
     for (final ext in Storage.gameExtensions.skip(1)) {
       final name = '原版游戏.$ext';
@@ -56,7 +56,7 @@ void main() {
       tmp.deleteSync(recursive: true);
     });
     final base = tmp.path;
-    final storage = Storage(base);
+    final storage = Storage(base, developerMode: true);
     const examples = {
       'ink': ('ink', '-> hall\n=== hall ===\nHello\n-> END\n'),
       'rpy': ('renpy', 'label start:\n    "Hello"\n    return\n'),
@@ -87,7 +87,7 @@ void main() {
       port.close();
       tmp.deleteSync(recursive: true);
     });
-    final storage = Storage(tmp.path);
+    final storage = Storage(tmp.path, developerMode: true);
     expect(storage.importExtensions, isNot(contains('py')));
     for (final id in ['pygame', 'construct']) {
       storage.install('build/plugins/$id-win.zip');
