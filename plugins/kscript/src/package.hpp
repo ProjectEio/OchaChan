@@ -24,26 +24,13 @@ inline bool mountKscript(FILE *f, u64 fileSize, MountedPack &out) {
         string name = fixedString(e, 0x18);
         u64 off = le(e + 0x18);
         u64 sz = le(e + 0x1C);
-        if (name.empty() || off > fileSize || sz > fileSize - off)
+        if (name.find_first_not_of(" \t\r\n") == string::npos || off < 0x20ull + indexSize ||
+            off > fileSize || sz > fileSize - off)
             return false;
         entries.push_back({std::move(name), off, sz});
     }
     out.format = "KScript SCRPACK1";
     out.entries = std::move(entries);
     return !out.entries.empty();
-}
-
-// Per morkt/GARbro ArcFormats/KScript/ArcKPC.cs (SCRPACK1 header validator).
-inline bool mountKscriptHeader(FILE *f, u64 fileSize, MountedPack &out) {
-    u8 h[16];
-    if (fileSize < 16 || !readExactAt(f, 0, h, sizeof(h)) || memcmp(h, "SCRPACK1", 8))
-        return false;
-    u32 count = le(h + 8);
-    u32 indexSize = le(h + 0x0c);
-    if (!count || count > 200000 || indexSize < u64(count) * 0x20 || 0x20ull + indexSize > fileSize)
-        return false;
-    out.format = "KScript SCRPACK1";
-    out.entries.push_back({"__index__", 0x20, indexSize});
-    return true;
 }
 } // namespace ocha::pack

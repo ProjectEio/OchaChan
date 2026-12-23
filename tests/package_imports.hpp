@@ -8,14 +8,19 @@ static void testPackageImports(ocha::Engine &host, const fs::path &root) {
             magic.replace(at, 4, native_scenarios::little(value));
         return magic;
     };
-    auto check = [&](string id, string name, string bytes, bool directory = true) {
+    unsigned cases = 0;
+    auto check = [&](string id, string name, string bytes, bool directory = true,
+                     unsigned members = 1) {
+        ++cases;
         auto dir = root / id;
         put(dir / "title.txt", id);
         for (int i = 0; i < 2; ++i) {
             put(dir / "data" / name, bytes);
             put(dir / "index.tsv", to_string(bytes.size()) + "\t" + name + "\n");
             auto result = host.analyze(dir.string(), false);
-            auto expected = i ? "资源包结构不完整" : directory ? "共 1 个条目" : "文件头";
+            string expected = i           ? "资源包结构不完整"
+                              : directory ? "共 " + to_string(members) + " 个条目"
+                                          : "文件头";
             if (result.find("engine_id\t" + id + "\n") == string::npos ||
                 result.find("playable\tno\n") == string::npos ||
                 result.find(expected) == string::npos) {
@@ -36,6 +41,15 @@ static void testPackageImports(ocha::Engine &host, const fs::path &root) {
     check(
         "den", "pack.dat",
         file("DAF1", 51, {{4, 24}, {8, 1}, {16, 50}, {24, 26}, {28, 50}, {32, 1}, {46, 0x610000}}));
+    auto record = file("", 54, {{0, 54}, {8, 1}, {12, 1}});
+    record[52] = 'a';
+    for (bool packed : {false, true}) {
+        auto table = packed ? native_scenarios::storedZlib(record) : record;
+        auto size = unsigned(table.size());
+        auto header = file("DAF2", 48,
+                           {{8, 1}, {16, size}, {20, 54}, {24, packed ? 1u : 0u}, {28, 48 + size}});
+        check("den", "pack.dat", header + table + "X");
+    }
     string list = "FILECMB-DATA-LIST-IN\na.dat\t48\t49\nLIST-END\n";
     list.resize(49, 'x');
     check("djsystem", "pack.dat", list);
@@ -48,17 +62,24 @@ static void testPackageImports(ocha::Engine &host, const fs::path &root) {
     check("ism", "pack.isa", file("ISM ARCHIVED", 49, {{12, 1}, {16, 'a'}, {32, 48}, {36, 1}}));
     check("ism", "pack.isa",
           file("ISM ARCHIVED", 81, {{12, 0x10001}, {16, 'b'}, {68, 80}, {72, 1}}));
-    check("kscript", "pack.kpc", file("SCRPACK1", 64, {{8, 1}, {12, 32}}), false);
+    auto kpc = file("SCRPACK1", 65, {{8, 1}, {12, 32}, {32, 'a'}, {56, 64}, {60, 1}});
+    for (size_t i = 32; i < 64; ++i)
+        kpc[i] ^= 0x45;
+    check("kscript", "pack.kpc", kpc);
     check("lambda", "pack.dat",
           file("CLS_FILELINK", 97, {{16, 1}, {24, 32}, {32, 'x'}, {76, 96}, {80, 1}}));
     check("nekopack", "pack.dat", file("NEKOPACK", 32, {{20, 8}}), false);
-    check("supernekox", "pack.gpc", file("Gpc7", 13, {{4, 1}, {8, 12}}));
+    check("supernekox", "pack.gpc", file("Gpc7", 21, {{4, 1}, {8, 12}, {16, 1}}));
     check("taskforce", "pack.dat",
           file("tskforce", 281, {{8, 1}, {12, 'a'}, {268, 280}, {272, 16}, {276, 1}}));
     check("winters", "pack.ifp",
-          file("IAGS_IFP_01     ", 50, {{16, 1}, {24, 32}, {36, 48}, {40, 1}, {44, 1}}));
+          file("IAGS_IFP_01     ", 49, {{16, 1}, {24, 32}, {32, 0x15}, {36, 48}, {40, 1}}));
+    check("winters", "pack.ifp",
+          file("IAGS_IFP_01     ", 66,
+               {{16, 1}, {24, 48}, {48, 0xb000c}, {52, 64}, {56, 1}, {60, 1}}),
+          true, 2);
     check("xuse", "pack.xarc",
           file("XARC", 50, {{4, 1}, {8, 14}, {14, 0x41544144}, {38, 1}, {42, 1}, {46, 'x'}}));
-    cout << "PASS 17 package plugins, 19 valid structures and 19 truncations, all non-playable"
-         << endl;
+    cout << "PASS 17 package plugins, " << cases << " valid structures and " << cases
+         << " truncations, all non-playable" << endl;
 }

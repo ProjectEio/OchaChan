@@ -84,9 +84,9 @@ def startup(deps, external):
                         todo.append((dep, [*path, dep]))
 
 
-def link(llvm):
+def link(llvm, source=None):
     cc.WORK = WORK
-    objs = ['typed/arm64/0000.o', 'resolved/GameAssembly.arm64.o']
+    objs = ['typed/arm64/0000.o', source or 'resolved/GameAssembly.arm64.o']
     typed, deps, external = graph(llvm, objs[0])
     startup(deps, external)
     original, _, _ = graph(llvm, objs[1])

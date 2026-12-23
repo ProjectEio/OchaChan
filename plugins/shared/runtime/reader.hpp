@@ -17,11 +17,12 @@ enum Command {
     Speed = 124,
     Option = 150
 };
-struct Saves {
+template <class Mark, size_t Slots = 3> struct ReaderSaves {
     u32 format = 2, fingerprint = 0;
-    Bookmark latest{}, quick{}, slots[3]{};
+    Mark latest{}, quick{}, slots[Slots]{};
     u32 volume[3] = {2, 5, 3}, speed = 2;
 };
+using Saves = ReaderSaves<Bookmark>;
 struct Button {
     int command;
     string label;
@@ -30,7 +31,9 @@ struct Button {
     bool hit(float a, float b) const { return a >= x && a < x + w && b >= y && b < y + h; }
 };
 
-template <class VM, class Store = Resources> struct Reader {
+template <class VM, class Store = Resources, class Extension = void,
+          class SaveData = Saves> struct Reader {
+    using Mark = decltype(SaveData::latest);
     const char *saveName;
     explicit Reader(const char *slot) : saveName(slot) {}
     ~Reader() { stop(); }
@@ -42,7 +45,7 @@ template <class VM, class Store = Resources> struct Reader {
     VM player;
     Stage stage;
     Sound sound;
-    Saves saves;
+    SaveData saves;
     Panel panel = Panel::None;
     bool atTitle = true, hidden = false, started = false;
     int automatic = 0, focus = 0, pressed = 0, historyOffset = 0;
@@ -88,11 +91,14 @@ template <class VM, class Store = Resources> struct Reader {
         show(Panel::None);
         sound.play(arc, 0, theme);
         sound.play(arc, 1, {});
-        sound.play(arc, 2, {});
+        for (int bus = 2; bus < int(size(sound.tracks)); ++bus) sound.play(arc, bus, {});
     }
     int onStart(ocha_session h, ocha_event) {
         host = h;
-        runtime::readerInputs(h);
+        if constexpr (requires { Extension::readerInputs(h); })
+            Extension::readerInputs(h);
+        else
+            runtime::readerInputs(h);
         started = true;
         saves = {};
         if (!runtime::loadSaveFile(ocha_save_dir(h), saveName, &saves, sizeof(saves)) ||
@@ -126,9 +132,10 @@ template <class VM, class Store = Resources> struct Reader {
         if (player.scene.stopEffect || !player.scene.effect.empty())
             sound.play(arc, 2, player.scene.effect);
         saves.latest = player.mark;
+        if constexpr (!is_void_v<Extension>) static_cast<Extension *>(this)->onPage();
         persist();
     }
-    void open(const Bookmark &bookmark, bool fresh = false) {
+    void open(const Mark &bookmark, bool fresh = false) {
         if (!bookmark.page) {
             message("暂无存档");
             return;
@@ -161,6 +168,7 @@ template <class VM, class Store = Resources> struct Reader {
             present();
             return;
         }
+        if constexpr (!is_void_v<Extension>) static_cast<Extension *>(this)->onPage();
         message(player.ended ? "剧本已结束" : "遇到暂不支持的剧本指令");
         titleScreen();
     }
@@ -169,7 +177,7 @@ template <class VM, class Store = Resources> struct Reader {
         vector<Button> b;
         if (panel != Panel::None) {
             if (panel == Panel::Save || panel == Panel::Load) {
-                auto slot = [&](int i, const string &label, const Bookmark &m) {
+                auto slot = [&](int i, const string &label, const Mark &m) {
                     b.push_back(
                         {Slot + i,
                          label + (m.page ? "    第 " + to_string(m.page) + " 页" : "    空"), 372,
@@ -233,6 +241,7 @@ template <class VM, class Store = Resources> struct Reader {
                 item(OCHA_ACT_HIDE_UI, "隐藏");
             }
         }
+        if constexpr (!is_void_v<Extension>) static_cast<const Extension *>(this)->extraButtons(b);
         return b;
     }
 
@@ -271,6 +280,9 @@ template <class VM, class Store = Resources> struct Reader {
         if (active && dt > 0 && isfinite(dt)) elapsed += min(dt, 1.f) * 1000;
         bool playing = active && any_of(player.scene.sprites.begin(), player.scene.sprites.end(),
                                         [&](auto &item) { return item.second.playing(u64(elapsed)); });
+        if constexpr (!is_void_v<Extension>) {
+            if (static_cast<Extension *>(this)->customFrame(dt, playing)) return;
+        }
         ocha_request_frames(host, fade < 1 || playing);
         if (panel != Panel::None)
             tell(OCHA_NOTICE_MODAL, "1");
@@ -282,7 +294,11 @@ template <class VM, class Store = Resources> struct Reader {
         // With no surface the renderer ignores solid rectangles and swaps.
         if (stage.ready && !stage.beginFrame())
             return;
-        if (atTitle) {
+        bool custom = false;
+        if constexpr (!is_void_v<Extension>) custom = static_cast<Extension *>(this)->customScreen();
+        if (custom) {
+            // A full-screen overlay owns the entire scene and text layer.
+        } else if (atTitle) {
             stage.drawColorRect(0, 0, 1280, 720, 0xff26213c);
             if (stage.ready)
                 stage.picture(arc, cover);
@@ -293,7 +309,7 @@ template <class VM, class Store = Resources> struct Reader {
             }
         } else if (stage.ready)
             stage.scene(arc, player, previous, fade, u64(elapsed), u64(previousTime));
-        if (panel != Panel::None) {
+        if (!custom && panel != Panel::None) {
             stage.drawColorRect(0, 0, 1280, 720, 0x94070515);
             stage.drawColorRect(138, 76, 1004, 568, 0xf41a192e);
             string header = panel == Panel::Load      ? "读取存档"
@@ -311,12 +327,13 @@ template <class VM, class Store = Resources> struct Reader {
                         label(history[i], 186, y, 21, 908);
                 }
             }
-        } else if (!atTitle && !hidden) {
+        } else if (!custom && !atTitle && !hidden) {
             if (player.choices.empty())
                 dialogue();
             else if (!player.choices.front().label.empty())
                 stage.drawColorRect(0, 0, 1280, 720, 0x7606061a);
         }
+        if constexpr (!is_void_v<Extension>) static_cast<Extension *>(this)->extraDisplay();
         const auto visible = buttons();
         OchaControl controls[OCHA_MAX_CONTROLS];
         unsigned count = 0;
@@ -338,6 +355,10 @@ template <class VM, class Store = Resources> struct Reader {
             bool sel = b.active || pressed == b.command ||
                        (i == focus && (atTitle || panel != Panel::None || b.command >= Option));
             ++i;
+            if constexpr (requires(Extension *ext) { ext->drawButton(b, sel); }) {
+                static_cast<Extension *>(this)->drawButton(b, sel);
+                continue;
+            }
             if (b.label.empty()) {
                 if (sel)
                     stage.drawColorRect(b.x, b.y, b.w, b.h, 0x45c8bdff);
@@ -355,6 +376,8 @@ template <class VM, class Store = Resources> struct Reader {
     }
 
     void action(int command) {
+        if constexpr (!is_void_v<Extension>)
+            if (static_cast<Extension *>(this)->extraAction(command)) return;
         if (command == OCHA_ACT_BACK || command == Close) {
             if (panel != Panel::None || hidden || automatic)
                 show(Panel::None);
@@ -422,7 +445,7 @@ template <class VM, class Store = Resources> struct Reader {
         }
         switch (command) {
         case NewGame:
-            open(Bookmark{1}, true);
+            open(Mark{1}, true);
             break;
         case ToTitle:
             titleScreen();

@@ -226,7 +226,7 @@ def export_import_samples(matrix):
     (target / "playable.tsv").write_text("".join(scenarios), encoding="utf-8")
 
 
-def run_tests(tmp, fixture, majiro_fixture):
+def run_tests(tmp, fixture, majiro_fixture, mages_fixture=None):
     run("clang", "-std=c11", "-Wall", "-Wextra", "-Werror", "-I", ROOT / "sdk/include",
         ROOT / "tests/sdk.c", "-o", tmp / "sdk-test.exe")
     run(tmp / "sdk-test.exe")
@@ -280,6 +280,10 @@ def run_tests(tmp, fixture, majiro_fixture):
     run(compile_test("frame_transport", *engine, tmp / "bridge.obj"), tmp / "pipeline.dll", tmp / "frame-test")
 
     shutil.copy2(vorbis_path, tmp / vorbis_path.name)
+    mages = compile_test("mages", "-I", tmp, "-I", ROOT / "plugins/shared",
+                         "-I", ROOT / "plugins/mages/src", "-I", ROOT / "third_party/vorbis",
+                         ROOT / "plugins/mages/src/images.cpp")
+    run(mages, tmp / "mages-tests", *([mages_fixture] if mages_fixture else []))
     majiro = compile_test("majiro_test", "-I", tmp, "-I", ROOT / "plugins/majiro/include",
                           "-I", ROOT / "third_party/vorbis", *engine)
     args = [test_plugins / "majiro.dll", tmp]
@@ -304,6 +308,7 @@ if __name__ == "__main__":
     parser.add_argument("--test", action="store_true")
     parser.add_argument("--fixture", type=Path, help="Optional local regression dataset for --test")
     parser.add_argument("--majiro-fixture", type=Path, help="Optional SUMIRE ZIP or directory for --test")
+    parser.add_argument("--mages-fixture", type=Path, help="Optional STEINS;GATE USRDIR for --test")
     parser.add_argument("--plugin", nargs="?", const="all", choices=("all", "engines", *ALL_ENGINES))
     parser.add_argument("--distribute-engines", action="store_true")
     args = parser.parse_args()
@@ -325,6 +330,6 @@ if __name__ == "__main__":
                 print(f"Install {ROOT / 'dist/engines' / (args.plugin + '.zip')}")
             raise SystemExit(0)
         if args.test:
-            run_tests(tmp, args.fixture, args.majiro_fixture)
+            run_tests(tmp, args.fixture, args.majiro_fixture, args.mages_fixture)
         else:
             stage_android(tmp)

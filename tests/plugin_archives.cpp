@@ -277,6 +277,7 @@ int main(int argc, char **argv) {
     a.resize(0x30);
     put(a, 0x10, 1);
     put(a, 0x18, 0x20); // count = 0x20 / 0x10 - 1 = 1
+    put16(a, 0x20, 0x15);
     put(a, 0x24, 0x30);
     put(a, 0x28, 1);
     check<mountWintersIfp>(argv[1], a);
@@ -312,19 +313,20 @@ int main(int argc, char **argv) {
     put(a, 0x10 + 0x28, 0x40);
     check<mountMalieLib>(argv[1], a);
 
-    // KScript SCRPACK1 header validator
-    {
-        MountedPack pack;
-        string k = "SCRPACK1";
-        k.resize(0x20 + 0x20);
-        put(k, 8, 1);
-        put(k, 12, 0x20);
-        ofstream(argv[1], ios::binary) << k;
-        assert(mountArchive<mountKscriptHeader>(argv[1], pack));
-        k.resize(16);
-        ofstream(argv[1], ios::binary) << k;
-        assert(!mountArchive<mountKscriptHeader>(argv[1], pack));
-    }
+    // A directory pointing into its own table is not a valid SCRPACK1 package.
+    a = "SCRPACK1";
+    a.resize(64);
+    put(a,8,1);
+    put(a,12,32);
+    a[32]='a';
+    put(a,56,64);
+    put(a,60,1);
+    for(size_t i=32;i<a.size();++i) a[i]^=0x45;
+    check<mountKscript>(argv[1],a);
+    a[56]=char(32^0x45);
+    ofstream(argv[1],ios::binary)<<a<<'X';
+    MountedPack invalidKpc;
+    assert(!mountArchive<mountKscript>(argv[1],invalidKpc));
 
     // Noesis IGA0: 1 entry encoded with 7-bit packed uints ((v<<1)|1)
     {
@@ -464,6 +466,7 @@ int main(int argc, char **argv) {
     put(a, 8, 1);
     a[0x0c] = 'a';
     put(a, 0x0c + 0x100, 0x118);
+    put(a, 0x0c + 0x104, 1);
     put(a, 0x0c + 0x108, 1);
     check<mountTaskforceDat>(argv[1], a);
 
@@ -485,11 +488,12 @@ int main(int argc, char **argv) {
     put(a, 8, 12);
     check<mountShSystemHxp>(argv[1], a);
 
-    // Super NekoX Gpc7: 8 header + 4 offset
+    // Super NekoX Gpc7: one uncompressed slot with a one-byte payload.
     a = "Gpc7";
-    a.resize(12);
+    a.resize(20);
     put(a, 4, 1);
     put(a, 8, 12);
+    put(a, 16, 1);
     check<mountSuperNekoXGpc7>(argv[1], a);
 
     // Godot PCK v2 header validator

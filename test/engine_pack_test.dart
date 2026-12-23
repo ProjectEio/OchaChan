@@ -128,6 +128,28 @@ void main() {
       'Book/script.rpy': utf8.encode('readme'),
     });
     expect(unsupported['engine_id'], '');
+    if (Platform.environment['OCHA_TEST_PROJECTS'] case final String folder) {
+      final cases = File('$folder/cases.tsv').readAsLinesSync();
+      for (final row in cases) {
+        final [name, id] = row.split('\t');
+        final preview = store.inspect('$folder/$name.zip');
+        final report = store.importGame(preview, port.sendPort);
+        final engine = switch (name.split('-').first) {
+          'gm' => 'gamemaker',
+          'cocos' => 'cocos2d',
+          'defold' => 'defold',
+          _ => throw StateError(name),
+        };
+        expect(report['engine_id'], engine, reason: name);
+        expect(report['playable'], id == '-' ? 'no' : 'yes', reason: name);
+        if (id == '-') {
+          expect(report['reason'], isNotEmpty, reason: name);
+        } else {
+          expect(report['runtime'], isNot('Android WebView'), reason: name);
+        }
+      }
+      print('Verified ${cases.length} original project and malformed ZIP imports');
+    }
     if (Platform.environment['OCHA_TEST_BITSY_DIR'] case final String folder) {
       for (final name in [
         'DialogExperimentBitsy',

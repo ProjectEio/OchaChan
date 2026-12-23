@@ -6,7 +6,9 @@ extern "C" {
 #include <libavformat/avformat.h>
 #include <libavcodec/avcodec.h>
 #include <libswscale/swscale.h>
+#ifndef OCHA_BINK2
 #include <libswresample/swresample.h>
+#endif
 }
 
 namespace {
@@ -16,7 +18,11 @@ struct Decoder {
     AVPacket *packet = av_packet_alloc();
     AVFrame *frame = av_frame_alloc();
     SwsContext *colors = nullptr;
+#ifdef OCHA_BINK2
+    int phase = 0;
+#else
     SwrContext *sound = nullptr;
+#endif
     std::vector<uint32_t> pixels;
     std::vector<int16_t> samples;
     int videoId = -1, audioId = -1;
@@ -24,7 +30,9 @@ struct Decoder {
     double nextVideo = 0, nextAudio = 0, duration = 1.0 / 30;
     ~Decoder() {
         sws_freeContext(colors);
+#ifndef OCHA_BINK2
         swr_free(&sound);
+#endif
         av_frame_free(&frame);
         av_packet_free(&packet);
         avcodec_free_context(&video);
@@ -81,6 +89,18 @@ struct Decoder {
         uint8_t *dst[] = {reinterpret_cast<uint8_t *>(pixels.data()), nullptr, nullptr, nullptr};
         int stride[] = {4*w, 0, 0, 0};
         if (sws_scale(colors, frame->data, frame->linesize, 0, h, dst, stride) != h) return -1;
+#ifdef OCHA_BINK2
+        // The scene renderer uses GL_ONE with premultiplied RGBA. Preserve
+        // the underlying CG in transparent areas of the IMV effects.
+        if (frame->format == AV_PIX_FMT_YUVA420P) {
+            for (int i = 0; i < w * h; ++i) {
+                uint32_t c = pixels[i], a = c >> 24;
+                if (a != 255)
+                    pixels[i] = (a << 24) | (((c >> 16 & 255) * a / 255) << 16) |
+                                (((c >> 8 & 255) * a / 255) << 8) | ((c & 255) * a / 255);
+            }
+        }
+#endif
         out.width = w;
         out.height = h;
         out.rgba = pixels.data();
@@ -89,6 +109,28 @@ struct Decoder {
         return 1;
     }
     int pcm(OchaMediaFrame &out) {
+#ifdef OCHA_BINK2
+        // Librempeg's Bink DCT and RDFT decoders emit planar or packed float.
+        const int channels = frame->ch_layout.nb_channels;
+        const bool planar = frame->format == AV_SAMPLE_FMT_FLTP;
+        if ((!planar && frame->format != AV_SAMPLE_FMT_FLT) || channels < 1 || channels > 2 ||
+            frame->sample_rate < 8000 || frame->sample_rate > 192000 ||
+            frame->nb_samples <= 0 || frame->nb_samples > 65536) return -1;
+        samples.clear();
+        for (int i = 0; i < frame->nb_samples; ++i) {
+            phase += 48000;
+            while (phase >= frame->sample_rate) {
+                for (int ch = 0; ch < 2; ++ch) {
+                    int c = ch % channels;
+                    auto *src = reinterpret_cast<const float *>(frame->data[planar ? c : 0]);
+                    float v = src[planar ? i : i * channels + c];
+                    samples.push_back(int16_t(std::clamp(v, -1.f, 1.f) * 32767.f));
+                }
+                phase -= frame->sample_rate;
+            }
+        }
+        int n = int(samples.size() / 2);
+#else
         if (!sound) {
             AVChannelLayout stereo = AV_CHANNEL_LAYOUT_STEREO;
             if (frame->sample_rate < 1000 || frame->sample_rate > 384000 ||
@@ -102,6 +144,7 @@ struct Decoder {
         uint8_t *dst = reinterpret_cast<uint8_t *>(samples.data());
         int n = swr_convert(sound, &dst, cap, const_cast<const uint8_t **>(frame->extended_data),
                             frame->nb_samples);
+#endif
         if (n <= 0) return n;
         out.samples = samples.data();
         out.count = n;

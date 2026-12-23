@@ -42,7 +42,7 @@ struct Player {
             return ocha_index_only(env, "融合版的 Unity 构建版本不匹配");
         ocha_set(env, OCHA_FIELD_VERSION, "4.2");
         ocha_set(env, OCHA_FIELD_FORMAT, "Unity 2022.3.62f1c1 · IL2CPP v31");
-        return ocha_index_only(env, "已识别融合版 4.2。原生方法和 Unity 运行库未完整链接，暂时无法启动");
+        return ocha_index_only(env, "已识别融合版 4.2。FEX 兼容层尚未实现 IL2CPP 初始化和 Windows 依赖，暂时无法启动");
     }
 };
 } // namespace ocha::pvzfusion

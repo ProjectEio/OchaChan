@@ -1,4 +1,4 @@
-// Run only against the locally compiled Hex-Rays methods, without a gameplay fallback.
+// Use the same assertions with either local translation backend.
 #include "kernels.h"
 #include <cassert>
 #include <cstdio>
@@ -22,6 +22,9 @@ long long pfz_0074BAC0(Word, Word);
 bool pfz_00782480(Word, Word);
 bool pfz_007824A0(Word, Word);
 }
+#ifdef PFZ_REMILL
+#include "pvzfusion_remill.hpp"
+#endif
 
 struct alignas(16) Instance {
     unsigned char data[704]{};
@@ -118,8 +121,13 @@ int main() {
     brain.hp = 300;
     pf_bite(&brain, 50);
     assert(brain.hp == 250);
-    std::puts("PASS ARM64 GridManager, Zombie and Brain (6 IDA functions)");
+    std::puts("PASS ARM64 GridManager, Zombie and Brain (6 functions)");
 #ifdef PFZ_TYPED
     typed_methods();
+#endif
+#ifdef PFZ_REMILL
+    PfzCall bad{};
+    assert(pfz_remill_run(0, &bad) == -2);
+    std::puts("PASS Remill static translation, 20 original AMD64 functions");
 #endif
 }

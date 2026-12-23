@@ -150,7 +150,18 @@ static void playLive(ocha::Engine &host, const fs::path &dir) {
 #include "engine_scripts.hpp"
 #include "scenario_vm.hpp"
 #include "srpgstudio.hpp"
+#include "giga.hpp"
 #include "package_imports.hpp"
+#include "djsystem.hpp"
+#include "taskforce.hpp"
+#include "supernekox.hpp"
+#include "winters.hpp"
+#include "flyingshine.hpp"
+#include "nekopack.hpp"
+#include "activesoft.hpp"
+#include "cherry.hpp"
+#include "xuse.hpp"
+#include "ism.hpp"
 
 static void playAI5(ocha::Engine &host, const fs::path &dir) {
     string wait{"\x0b\x0b\xff\0", 4};
@@ -725,6 +736,17 @@ int main(int argc, char **argv) {
     native_scenarios::playTanuki(host, fs::path(argv[2]) / "tanuki-native");
     testPackageImports(host, fs::path(argv[2]) / "package-imports");
     native_scenarios::playSrpg(host, fs::path(argv[2]) / "srpg-native");
+    native_scenarios::playIsm(host, fs::path(argv[2]) / "ism-native");
+    native_scenarios::playXuse(host, fs::path(argv[2]) / "xuse-native");
+    native_scenarios::playCherry(host, fs::path(argv[2]) / "cherry-native");
+    native_scenarios::playGiga(host, fs::path(argv[2]) / "giga-native");
+    native_scenarios::playActiveSoft(host, fs::path(argv[2]) / "activesoft-native");
+    native_scenarios::playNekopack(host, fs::path(argv[2]) / "nekopack-native");
+    native_scenarios::playFlyingShine(host, fs::path(argv[2]) / "flyingshine-native");
+    native_scenarios::playWinters(host, fs::path(argv[2]) / "winters-native");
+    native_scenarios::playSuperNekoX(host, fs::path(argv[2]) / "supernekox-native");
+    native_scenarios::playTaskforce(host, fs::path(argv[2]) / "taskforce-native");
+    native_scenarios::playDjSystem(host, fs::path(argv[2]) / "djsystem-native");
     native_scenarios::report(fs::path(argv[2]));
     playAI5(host, fs::path(argv[2]) / "ai5-native");
     playWolf(host, fs::path(argv[2]) / "wolf-native");

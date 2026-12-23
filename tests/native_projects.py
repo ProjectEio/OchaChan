@@ -5,14 +5,18 @@ or launched from a downloaded repository. SHA-256 pins cover all staged files.
 """
 import argparse
 import hashlib
+import os
 import shutil
+import subprocess
 import tempfile
 import urllib.parse
 import urllib.request
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from public_games import BUILD, check, check_android, prepare
+from packaged_cases import EXPORTS
+from public_games import BASE, BUILD, check, check_android, prepare
 
 REPOS = {
     'britzl/pong': ('efb040048f6fa9232d934ecccbc19295b6fe1f82', 'defold-pong'),
@@ -68,7 +72,8 @@ def stage(root, offline):
     invalid('defold-font', 'defold-pong', 'assets/font/smallest_pixel-7.ttf')
     invalid('defold-limit', 'defold-pong', 'pong/ball.script', b'while true do end')
     invalid('defold-library', 'defold-pong', 'pong/ball.script', b'require("../outside")')
-    invalid('gm-sprite', 'gm-pong', next(book('gm-pong').glob('sprites/spr_bar/*.png')).relative_to(book('gm-pong')))
+    sprite = next(book('gm-pong').glob('sprites/spr_bar/*.png'))
+    invalid('gm-sprite', 'gm-pong', sprite.relative_to(book('gm-pong')))
     invalid('gm-event', 'gm-pong', 'objects/obj_ball/Step_0.gml')
     invalid('gm-syntax', 'gm-pong', 'objects/obj_ball/Step_0.gml', b'if (x < 0) {')
     invalid('gm-recursion', 'gm-pong', 'objects/obj_ball/Create_0.gml', b'function f(){f();} f();')
@@ -77,15 +82,38 @@ def stage(root, offline):
     invalid('cocos-path', 'cocos-snake', 'src/main.lua', b'require("../outside")')
     invalid('cocos-limit', 'cocos-snake', 'src/main.lua', b'while true do end')
     invalid('cocos-memory', 'cocos-snake', 'src/main.lua', b'local a = ("x"):rep(64*1024*1024)')
+    # A recognized but incomplete project must not run an adjacent export instead.
+    for original, damaged in [('defold-pong', 'defold-font'), ('gm-pong', 'gm-event'),
+                              ('cocos-snake', 'cocos-missing')]:
+        markers, asset = EXPORTS[PROJECTS[original]]
+        target = book(damaged)
+        (target / 'index.html').write_text(
+            f'<!doctype html><!--{markers}--><script src="./boot.js?v=1"></script>', encoding='utf8')
+        (target / 'boot.js').write_text("document.title='loaded';", encoding='utf8')
+        if asset:
+            (target / asset).write_bytes(b'\0')
     prepare(root, rows)
     # Exercise only the requested modules independently of other optional downloads.
     (root / 'plugins.txt').write_text('\n'.join(sorted(set(PROJECTS.values()))),
                                       encoding='utf8', newline='\n')
 
 
+def check_imports(root):
+    for case in (root / 'cases.tsv').read_text(encoding='utf8').splitlines():
+        name = case.split('\t')[0]
+        folder = root / name / 'data'
+        with zipfile.ZipFile(root / f'{name}.zip', 'w', zipfile.ZIP_DEFLATED) as archive:
+            for path in sorted(folder.rglob('*')):
+                if path.is_file():
+                    archive.write(path, path.relative_to(folder).as_posix())
+    cmd = [shutil.which('flutter') or 'flutter', 'test', '--no-pub', '--reporter', 'expanded', 'test/engine_pack_test.dart']
+    subprocess.run(cmd, cwd=BASE, check=True, env={**os.environ, 'OCHA_TEST_PROJECTS': str(root)})
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--serial')
+    parser.add_argument('--flutter', action='store_true')
     parser.add_argument('--offline', action='store_true')
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(dir=BUILD, prefix='native-projects-') as work:
@@ -95,3 +123,5 @@ if __name__ == '__main__':
             check_android(folder, args.serial)
         else:
             check(folder)
+        if args.flutter:
+            check_imports(folder)

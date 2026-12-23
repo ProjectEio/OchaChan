@@ -10,7 +10,8 @@ extern "C" {
 namespace ocha::codec {
 
 inline bool inflateZlib(const uint8_t *src, size_t srcLen, std::vector<uint8_t> &out,
-                        size_t expectedSize = 0, size_t maxBytes = (32u << 20)) {
+                        size_t expectedSize = 0, size_t maxBytes = (32u << 20),
+                        bool verifyStream = false) {
     out.clear();
     if (!src || srcLen < 6)
         return false;
@@ -37,6 +38,21 @@ inline bool inflateZlib(const uint8_t *src, size_t srcLen, std::vector<uint8_t> 
         return false;
     }
     out.resize(rawLen);
+    if (verifyStream) {
+        // A container with a counted RFC 1950 member must consume exactly its
+        // declared extent and carry the Adler-32 of the uncompressed bytes.
+        uint32_t a = 1, b = 0;
+        for (auto byte : out) {
+            a = (a + byte) % 65521;
+            b = (b + a) % 65521;
+        }
+        const auto *tail = src + srcLen - 4;
+        if (inLen != srcLen - 6 || tail[0] != b >> 8 || tail[1] != (b & 255) ||
+            tail[2] != a >> 8 || tail[3] != (a & 255)) {
+            out.clear();
+            return false;
+        }
+    }
     return true;
 }
 

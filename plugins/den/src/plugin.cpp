@@ -8,5 +8,5 @@ constexpr ModuleSpec spec{"den",
                               ocha_create_detector(".dat", ocha_signature("DAF2"), ocha_preview()),
                           }};
 
-using ocha::pack::mountDenDaf1;
-OCHA_MODULE("den", OCHA_ENGINE, ocha_register_package<mountDenDaf1>)
+using ocha::pack::mountDen;
+OCHA_MODULE("den", OCHA_ENGINE, ocha_register_package<mountDen>)

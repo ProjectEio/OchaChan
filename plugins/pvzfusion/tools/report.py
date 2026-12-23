@@ -2,6 +2,7 @@
 
 import csv
 import json
+import sys
 from collections import Counter
 from pathlib import Path
 
@@ -21,6 +22,20 @@ def progress(out, results):
     exported = len((BASE / 'native-symbols.txt').read_text().splitlines())
     print('## 当前进度\n', file=out)
     print('**尚不能启动游戏。** 插件只识别原包。以下验证库不包含 Unity Player。\n', file=out)
+    if '--accelerate' in sys.argv:
+        stats = json.loads((BASE / 'accelerated/verified.json').read_text())
+        directory = stats['directory']
+        print(
+            f"**当前严格链接还缺 {stats['remaining']:,} 个符号。** 其中原清单剩余 {stats['remaining_original']:,} 个，后续引用另有 {stats['downstream']:,} 个。"
+            f"共新增 {stats['recovered']:,} 个函数定义，已核对 IDA 原文和 ELF 符号。"
+            f"详见[逐项诊断](../accelerated/outstanding.tsv)和[最后一次链接日志](../accelerated/{directory}/link.log)。\n",
+            file=out,
+        )
+        print('| 批次 | 开始时缺少 | 新增定义 | 新增引用 | 结束时缺少 |', file=out)
+        print('|---:|---:|---:|---:|---:|', file=out)
+        for row in stats['stages']:
+            print('| ' + ' | '.join(f'{value:,}' for value in row) + ' |', file=out)
+        print('\n## 并行重导前的基准\n', file=out)
     print(
         f"从原 DLL 绑定了 {mapped['bound']:,} 个[数据符号](../mapped/data.tsv)，其中 {mapped['data']['metadata_token']:,} 个是仍需运行时解析的元数据标记。"
         f"全量编译中已有目标代码的部分仍缺 {mapped['missing']:,} 个[链接符号](../mapped/missing-symbols.txt)。\n",

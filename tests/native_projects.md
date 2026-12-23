@@ -23,10 +23,11 @@
 
 ```powershell
 python -B tests/native_projects.py
+python -B tests/native_projects.py --offline --flutter
 python -B tests/native_projects.py --offline --serial <Android设备序列号>
 python -B tests/plugin_isolation.py defold gamemaker cocos2d
 ```
 
-第一次运行按 [版本清单](native_projects.py) 从 GitHub 获取工程输入，用 [SHA-256 清单](native_projects.tsv) 逐文件验证。缓存仅写在 `build/engine-research/native26`。两端都可以用 `--offline` 复测。拒绝用例修改临时副本，检查资源缺失、语法截断、无效字节码、越界引用、递归和执行预算等情况。插件 ZIP 不含测试游戏。
+第一次运行按 [版本清单](native_projects.py) 从 GitHub 获取工程输入，用 [SHA-256 清单](native_projects.tsv) 逐文件验证。缓存仅写在 `build/engine-research/native26`。两端都可以用 `--offline` 复测。拒绝用例修改临时副本，检查资源缺失、语法截断、无效字节码、越界引用、递归和执行预算等情况。其中三个残缺工程还带有有效的网页入口，用于检查导入顺序和禁止回退。Flutter 回归需要已生成的完整 Windows 插件包和导入样例。插件 ZIP 不含测试游戏。
 
 插件分别静态编译 [Lua 5.4.8](https://www.lua.org/ftp/) 和 [stb_image](https://github.com/nothings/stb/tree/21866938dc8288aec83f31bb02e655a0d3847cd7)。各插件自行实现资源语义、脚本绑定和事件循环。Lua 只打开基础、字符串、数学、表和 UTF-8 库。游戏脚本只能通过限定的工程接口访问资源。不同版本的 Lua 或引擎特有的原生扩展可能无法运行。

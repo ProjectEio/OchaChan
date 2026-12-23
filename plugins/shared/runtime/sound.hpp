@@ -126,7 +126,7 @@ struct Track {
 struct Sound {
     Vorbis lib;
     mutex lock;
-    unique_ptr<Track> tracks[3];
+    unique_ptr<Track> tracks[6];
     float volume[3] = {0.36f, 1.0f, 0.65f};
     string currentMusic;
     bool playing = false;
@@ -155,8 +155,8 @@ struct Sound {
         lock_guard<mutex> guard(lock);
         if (!playing)
             return;
-        for (int i = 0; i < 3; ++i)
-            if (tracks[i] && !tracks[i]->mix(out, length, volume[i]))
+        for (int i = 0; i < int(size(tracks)); ++i)
+            if (tracks[i] && !tracks[i]->mix(out, length, volume[min(i, 2)]))
                 tracks[i].reset();
         for (int i = 0; i < 2 * length; ++i)
             out[i] = clamp(out[i], -1.f, 1.f);
@@ -203,13 +203,14 @@ struct Sound {
         lib = {};
         playing = false;
     }
-    void play(const Resources &arc, int bus, const string &name) {
+    void play(const Resources &arc, int bus, const string &name, bool repeat = false) {
+        if (bus < 0 || bus >= int(size(tracks))) return;
         if (bus == 0 && currentMusic == name)
             return;
         unique_ptr<Track> track;
         if (!name.empty()) {
             track = make_unique<Track>(lib);
-            if (!track->open(arc, name, bus == 0))
+            if (!track->open(arc, name, bus == 0 || repeat))
                 track.reset();
         }
         if (bus == 0)

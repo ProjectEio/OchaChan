@@ -1,4 +1,4 @@
-"""Check the PC package and exercise original IDA functions on a connected ARM64 device."""
+"""Check the PC package and exercise translated functions on a connected ARM64 device."""
 
 import argparse
 import json
@@ -107,6 +107,29 @@ def run_device(test, library=None):
         run(adb, 'shell', 'rmdir', remote)
 
 
+def verify_remill(mode):
+    path = WORK / 'remill' / mode
+    lib = path / 'libpvzfusion_remill.so'
+    binary = path / 'device-test'
+    run(
+        LLVM / 'clang++.exe',
+        '--target=aarch64-linux-android34',
+        '-std=c++20',
+        '-O2',
+        '-nostdlib++',
+        '-DPFZ_TYPED',
+        '-DPFZ_REMILL',
+        '-I',
+        PLUGIN / 'include',
+        'tests/pvzfusion_native.cpp',
+        lib,
+        '-Wl,--no-undefined,-rpath,$ORIGIN',
+        '-o',
+        binary,
+    )
+    run_device(binary, lib)
+
+
 def verify_mix():
     sys.path.insert(0, str(PLUGIN / 'tools'))
     from data_link import BASE, Image
@@ -158,6 +181,9 @@ def verify_mix():
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
+    parser.add_argument(
+        '--remill', choices=('smoke', 'all'), help='Verify AMD64 to ARM64 translation without IDA'
+    )
     parser.add_argument('--device', action='store_true')
     parser.add_argument(
         '--mix',
@@ -168,7 +194,7 @@ if __name__ == '__main__':
         '--compiled-only', action='store_true', help='Skip package parsing after all.py has validated the ZIP'
     )
     options = parser.parse_args()
-    if options.compiled_only and not (options.device or options.mix):
+    if options.compiled_only and not (options.device or options.mix or options.remill):
         parser.error('--compiled-only requires a native test')
     if not options.compiled_only:
         verify_input()
@@ -176,3 +202,5 @@ if __name__ == '__main__':
         verify_device()
     if options.mix:
         verify_mix()
+    if options.remill:
+        verify_remill(options.remill)

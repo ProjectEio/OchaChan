@@ -22,6 +22,13 @@ def build_one(key):
         if builder := android_builder(key):
             script = Path("tools") / (builder + ".py")
             shutil.copyfile(ROOT / script, work / script)
+            for filename in recipe(key).get("builder_files", []):
+                file = Path(filename)
+                if file.is_absolute() or ".." in file.parts:
+                    raise ValueError(f"Invalid tool source {filename}")
+                target = work / "tools" / file
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(ROOT / "tools" / file, target)
             for pattern in recipe(key).get("cache", []):
                 for archive in (ROOT / "build" / key).glob(pattern):
                     target = work / archive.relative_to(ROOT)

@@ -1,5 +1,5 @@
 #pragma once
-#include "archive_index.hpp"
+#include "lzss.hpp"
 
 namespace ocha::pack {
 // Per morkt/GARbro ArcFormats/Cherry/ArcCherry.cs (CHERRY PACK 2.0/3.0 uncompressed).
@@ -29,10 +29,41 @@ inline bool mountCherryPak(FILE *f, u64 fileSize, MountedPack &out) {
         const u8 *e = table.data() + size_t(i) * 0x18;
         u64 off = baseOff + le(e + 0x10);
         u64 sz = le(e + 0x14);
-        if (off + sz > fileSize)
+        if (!*e || off + sz > fileSize)
             return false;
         out.entries.push_back({fixedString(e, 0x10), off, sz});
     }
     return true;
 }
 } // namespace ocha::pack
+
+namespace cherry {
+// GsPack v5, unencrypted directory. Stored lengths include alignment padding.
+inline bool mountDataPack5(FILE *f, u64 fileSize, MountedPack &out) {
+    u8 h[72];
+    if (!readExactAt(f, 0, h, sizeof h) || memcmp(h, "DataPack5\0", 10) || le16(h + 50) != 5 ||
+        le(h + 56))
+        return false;
+    auto packed = le(h + 52), n = le(h + 60), base = le(h + 64), index = le(h + 68);
+    if (!n || n > 200000 || packed > 32u << 20 || index < sizeof h ||
+        u64(index) + (packed ? packed : n * 104) > base || base > fileSize)
+        return false;
+    vector<u8> table(n * 104);
+    if (packed) {
+        vector<u8> src(packed);
+        if (!readExactAt(f, index, src.data(), src.size()) || !expand(src, table))
+            return false;
+    } else if (!readExactAt(f, index, table.data(), table.size()))
+        return false;
+    out.format = "GsWin DataPack5";
+    for (u32 i = 0; i < n; ++i) {
+        auto e = table.data() + 104 * i;
+        auto offset = u64(base) + le(e + 64);
+        auto size = le(e + 68);
+        if (offset + size > fileSize)
+            return false;
+        out.entries.push_back({fixedString(e, 64), offset, size});
+    }
+    return true;
+}
+} // namespace cherry
