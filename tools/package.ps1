@@ -1,6 +1,7 @@
 [CmdletBinding()]
-param([switch]$Offline, [switch]$HostOnly)
+param([switch]$Offline, [switch]$HostOnly, [switch]$Preview)
 $ErrorActionPreference = 'Stop'
+if ($Preview -and $env:OCHA_SIGNING_DIR) { throw 'Preview builds use a development signature. Unset OCHA_SIGNING_DIR.' }
 $root = Split-Path -Parent $PSScriptRoot
 Push-Location -LiteralPath $root
 try {
@@ -30,6 +31,10 @@ try {
     if ($LASTEXITCODE) { throw 'Flutter dependencies failed' }
     python -B tools/build.py
     if ($LASTEXITCODE) { throw 'Native build failed' }
+    if ($Preview) {
+        $define = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('OCHA_PREVIEW=true'))
+        $flags += @('-PochaPreview=true', "-Pdart-defines=$define")
+    }
     Push-Location -LiteralPath android
     try {
         & .\gradlew.bat @flags :app:assembleRelease '-Ptarget-platform=android-arm64' '-Ptarget=lib/main.dart' '-Pshrink=false' --console=plain
@@ -38,12 +43,13 @@ try {
     $apk = 'build/app/outputs/flutter-apk/app-release.apk'
     & "$env:JAVA_HOME/bin/java.exe" -jar "$env:ANDROID_HOME/build-tools/35.0.0/lib/apksigner.jar" verify --verbose $apk
     if ($LASTEXITCODE) { throw 'APK verification failed' }
-    New-Item -ItemType Directory -Path dist -Force | Out-Null
-    Copy-Item -LiteralPath $apk -Destination 'dist/Ocha.apk'
-    if ($HostOnly) {
-        python -B tools/check_pack.py --host-only
+    $output = if ($Preview) { 'dist/preview/Ocha-preview.apk' } else { 'dist/Ocha.apk' }
+    New-Item -ItemType Directory -Path (Split-Path -Parent $output) -Force | Out-Null
+    Copy-Item -LiteralPath $apk -Destination $output
+    if ($HostOnly -or $Preview) {
+        python -B tools/check_pack.py --host-only --apk $output
         if ($LASTEXITCODE) { throw 'ARM64 host verification failed' }
-        Get-Item -LiteralPath 'dist/Ocha.apk' | Select-Object FullName, Length
+        Get-Item -LiteralPath $output | Select-Object FullName, Length
         return
     }
 

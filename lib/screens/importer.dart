@@ -2,10 +2,13 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../core/cover_files.dart';
 import '../core/engine.dart';
 import '../core/models.dart';
 import '../core/store.dart';
 import '../core/theme.dart';
+import '../widgets/cover.dart';
+import '../widgets/notice.dart';
 
 class ImporterSheet extends StatefulWidget {
   const ImporterSheet({super.key, required this.store});
@@ -24,6 +27,7 @@ class _ImporterSheetState extends State<ImporterSheet> {
   bool _manual = false;
   double? _progress;
   String? _progressLabel;
+  String? _cover;
 
   void _report(int bytes, int totalBytes, String file) {
     if (!mounted) return;
@@ -44,6 +48,7 @@ class _ImporterSheetState extends State<ImporterSheet> {
     if (bytes >= 1024 * 1024) {
       return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
     }
+    if (bytes < 1024) return '${bytes.round()} B';
     return '${(bytes / 1024).toStringAsFixed(0)} KB';
   }
 
@@ -55,6 +60,8 @@ class _ImporterSheetState extends State<ImporterSheet> {
   }
 
   void _clear() {
+    unawaited(CoverFiles.discard(_cover));
+    _cover = null;
     unawaited(Engine.releaseSelection(_native?['path'] as String?));
     _native = null;
     _progress = null;
@@ -62,27 +69,21 @@ class _ImporterSheetState extends State<ImporterSheet> {
     _error = null;
   }
 
-  Future<void> _inspect({bool browse = false}) async {
+  Future<void> _run(String action, Future<void> Function() task) async {
     if (_loading) return;
     FocusScope.of(context).unfocus();
     setState(() {
-      _clear();
       _loading = true;
+      _error = null;
+      _progress = null;
+      _progressLabel = null;
     });
     try {
-      final store = widget.store;
-      _native = await Engine.inspect(
-        browse ? null : _path.text.trim(),
-        engines: [
-          for (final p in store.available)
-            if (p.kind == PluginKind.engines &&
-                store.enabled(p) &&
-                store.includesNew(p))
-              p.name,
-        ],
-      );
-    } catch (e) {
-      _error = '$e';
+      await task();
+    } catch (error) {
+      _error = error is StateError
+          ? error.message
+          : operationError(error, action);
     } finally {
       if (mounted) {
         setState(() => _loading = false);
@@ -92,53 +93,55 @@ class _ImporterSheetState extends State<ImporterSheet> {
     }
   }
 
-  Future<void> _confirm() async {
-    if (_loading || _native == null) return;
-    setState(() {
-      _loading = true;
-      _progress = 0;
-      _error = null;
-    });
-    try {
-      final g = await Engine.importGame(_native!, _report);
-      if (!mounted) return;
-      final profile = ContainerProfile()
-        ..ratio = ViewRatio.wide
-        ..direction = ScreenDirection.landscape;
-      Navigator.pop(
-        context,
-        OchaContainer(
-          id: g['id']!,
-          name: g['title']!,
-          entry: g['entry']!,
-          metadata: {
-            'recognition': {
-              for (final key in [
-                'engine_id',
-                'engine',
-                'runtime',
-                'format',
-                'playable',
-                'metadata',
-                'reason',
-              ])
-                if (g[key]?.isNotEmpty ?? false) key: g[key],
-            },
-          },
-          bootTheme: BootSceneTheme.matchaWave,
-          accentColor: widget.store.accent.primary,
-          profile: profile,
-        ),
-      );
-    } catch (e) {
-      _error = '$e';
-    } finally {
-      if (mounted) {
-        setState(() => _loading = false);
-      } else {
-        _clear();
-      }
+  Future<void> _inspect({bool browse = false}) => _run('读取游戏', () async {
+    _clear();
+    final store = widget.store;
+    _native = await Engine.inspect(
+      browse ? null : _path.text.trim(),
+      engines: [
+        for (final p in store.available)
+          if (p.kind == PluginKind.engines &&
+              store.enabled(p) &&
+              store.includesNew(p))
+            p.name,
+      ],
+    );
+  });
+
+  Future<void> _chooseCover() => _run('读取封面', () async {
+    final path = await CoverFiles.pick();
+    if (path == null) return;
+    unawaited(CoverFiles.discard(_cover));
+    _cover = path;
+  });
+
+  Future<void> _confirm() => _run('导入游戏', () async {
+    final game = await Engine.importGame(_native!, _report);
+    if (!mounted || ModalRoute.of(context)?.isCurrent != true) {
+      await Engine.discard(game['id']!);
+      return;
     }
+    Navigator.pop(
+      context,
+      OchaContainer.imported(
+        game,
+        accent: widget.store.accent.primary,
+        cover: _cover,
+      ),
+    );
+    _cover = null;
+  });
+
+  String _recognition(Map<String, dynamic> manifest) {
+    if (manifest['engine'] case final String name)
+      return '初步识别为 $name，导入后验证入口。';
+    if ((manifest['engineIds'] as List).isEmpty) return '尚未启用引擎，可在插件页开启。';
+    return '导入后自动识别引擎';
+  }
+
+  String get _coverLabel {
+    if (_cover != null) return '手动选择';
+    return widget.store.coverEndpoint == null ? '使用游戏封面或默认封面' : '无游戏封面时使用随机插画';
   }
 
   @override
@@ -209,13 +212,36 @@ class _ImporterSheetState extends State<ImporterSheet> {
             Text(metaSummary, style: noteStyle),
           ],
           const SizedBox(height: 4),
-          Text(
-            manifest['engine'] != null
-                ? '初步识别为 ${manifest['engine']}，导入后验证入口。'
-                : (manifest['engineIds'] as List).isEmpty
-                ? '新容器没有启用的引擎，导入后可在插件页启用。'
-                : '暂未匹配文件头，导入后将按引擎顺序检查。',
-            style: noteStyle,
+          Text(_recognition(manifest), style: noteStyle),
+          const SizedBox(height: 12),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: _cover == null
+                ? const Icon(Icons.add_photo_alternate_outlined)
+                : SizedBox(
+                    width: 42,
+                    child: ContainerCover(
+                      BootSceneTheme.matchaWave,
+                      id: 'import',
+                      radius: 6,
+                      coverPath: _cover,
+                    ),
+                  ),
+            title: Text(_cover == null ? '选择封面' : '更换封面', style: titleStyle),
+            subtitle: Text(_coverLabel, style: noteStyle),
+            trailing: _cover == null
+                ? const Icon(Icons.chevron_right_rounded)
+                : IconButton(
+                    tooltip: '恢复自动封面',
+                    onPressed: _loading
+                        ? null
+                        : () {
+                            unawaited(CoverFiles.discard(_cover));
+                            setState(() => _cover = null);
+                          },
+                    icon: const Icon(Icons.close_rounded),
+                  ),
+            onTap: _loading ? null : _chooseCover,
           ),
           if (_loading) ...[
             const SizedBox(height: 12),

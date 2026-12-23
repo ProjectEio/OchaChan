@@ -7,17 +7,25 @@ import '../core/store.dart';
 import '../core/theme.dart';
 import '../widgets/components.dart';
 import '../widgets/notice.dart';
+import '../widgets/plugin_page.dart';
 
-class PluginMarket extends StatefulWidget {
-  const PluginMarket({super.key, required this.store});
+class WorkshopScreen extends StatefulWidget {
+  const WorkshopScreen({
+    super.key,
+    required this.store,
+    required this.active,
+    required this.onHideDock,
+  });
+
   final OchaStore store;
+  final bool active;
+  final ValueChanged<bool> onHideDock;
 
   @override
-  State<PluginMarket> createState() => _PluginMarketState();
+  State<WorkshopScreen> createState() => _WorkshopScreenState();
 }
 
-class _PluginMarketState extends State<PluginMarket> {
-  final _search = TextEditingController();
+class _WorkshopScreenState extends State<WorkshopScreen> {
   PluginKind _kind = PluginKind.engines;
   bool _refreshing = false;
   String? _error;
@@ -28,25 +36,35 @@ class _PluginMarketState extends State<PluginMarket> {
   @override
   void initState() {
     super.initState();
-    _refresh(checkPolicy: Engine.updates?.channel?.current != true);
+    if (widget.active) _load();
   }
 
   @override
-  void dispose() {
-    _search.dispose();
-    super.dispose();
+  void didUpdateWidget(WorkshopScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.active && !oldWidget.active) _load();
+  }
+
+  void _load() {
+    final service = Engine.updates;
+    if (_busy || service == null || service.plugins.isNotEmpty) return;
+    _refresh(checkPolicy: service.channel?.current != true);
   }
 
   Future<void> _refresh({bool checkPolicy = true}) async {
+    final service = Engine.updates;
+    if (_busy || service == null) return;
     setState(() {
       _refreshing = true;
       _error = null;
     });
     try {
       if (checkPolicy) await widget.store.checkUpdates();
-      await Engine.updates?.refreshStore();
+      await service.refreshStore();
     } catch (e) {
-      _error = operationError(e, '刷新商店');
+      _error = service.channel == null && service.error != null
+          ? service.error
+          : operationError(e, '刷新工坊');
     } finally {
       if (mounted) setState(() => _refreshing = false);
     }
@@ -63,9 +81,11 @@ class _PluginMarketState extends State<PluginMarket> {
         final percent = (value * 100).floor();
         if (mounted && percent != _percent) setState(() => _percent = percent);
       });
+      if (!mounted) return;
       await widget.store.reloadPlugins(installed: update ? null : id);
-      if (mounted)
+      if (mounted) {
         showNotice(context, '${listing.name} 已${update ? '更新' : '安装'}');
+      }
     } catch (e) {
       if (mounted) showNotice(context, operationError(e, '安装插件'));
     } finally {
@@ -74,10 +94,22 @@ class _PluginMarketState extends State<PluginMarket> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => PluginPage(
+    title: '工坊',
+    hint: '搜索名称、引擎或格式',
+    action: RoundAction(
+      Icons.refresh_rounded,
+      '刷新工坊与证书',
+      _busy ? null : _refresh,
+    ),
+    onHideDock: widget.onHideDock,
+    body: _catalog,
+  );
+
+  Widget _catalog(String? search, EdgeInsets padding) {
+    final query = search ?? '';
     final service = Engine.updates;
     final entries = service?.plugins ?? const <StorePlugin>[];
-    final query = _search.text.trim();
     final results = searchPlugins(
       entries.where((p) => p.kind == _kind.id),
       query,
@@ -86,73 +118,43 @@ class _PluginMarketState extends State<PluginMarket> {
     final installed = {
       for (final p in widget.store.available) p.name: p.version,
     };
-
-    return PopScope(
-      canPop: _downloading == null,
-      child: Scaffold(
-        appBar: AppBar(
-          title: const Text('插件商店'),
-          actions: [
-            IconButton(
-              onPressed: _busy ? null : _refresh,
-              tooltip: '刷新商店与证书',
-              icon: const Icon(Icons.refresh_rounded),
-            ),
-          ],
-        ),
-        body: SafeArea(
-          child: Align(
-            alignment: Alignment.topCenter,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 680),
-              child: ListView.builder(
-                keyboardDismissBehavior:
-                    ScrollViewKeyboardDismissBehavior.onDrag,
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-                itemCount: 1 + (results.isEmpty ? 1 : results.length),
-                itemBuilder: (_, index) {
-                  if (index == 0)
-                    return _filters(entries, _error ?? service?.error);
-                  if (results.isEmpty) {
-                    if (_refreshing || _error != null)
-                      return const SizedBox.shrink();
-                    final message = query.isEmpty
-                        ? '暂无${_kind.label}'
-                        : '未找到匹配的插件';
-                    return Padding(
-                      padding: const EdgeInsets.only(top: 60),
-                      child: Center(child: Text(message, style: noteStyle)),
-                    );
-                  }
-                  final item = results[index - 1];
-                  final version = installed[item.id];
-                  return _ListingCard(
-                    item: item,
-                    installed: version,
-                    percent: _downloading == item.id ? _percent : null,
-                    install:
-                        _busy || version != null && !item.newerThan(version)
-                        ? null
-                        : () => _install(item, version != null),
-                  );
-                },
+    final error = _error ?? service?.error;
+    final empty = results.isEmpty && !_refreshing && error == null;
+    return ListView.builder(
+      key: const PageStorageKey('workshop'),
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      padding: padding,
+      itemCount: 1 + results.length + (empty ? 1 : 0),
+      itemBuilder: (_, index) {
+        if (index == 0) return _filters(entries, error);
+        if (empty) {
+          return Padding(
+            padding: const EdgeInsets.only(top: 64),
+            child: Center(
+              child: Text(
+                query.isEmpty ? '暂无${_kind.label}' : '未找到匹配的插件',
+                style: noteStyle,
               ),
             ),
-          ),
-        ),
-      ),
+          );
+        }
+        final item = results[index - 1];
+        final version = installed[item.id];
+        return _ListingCard(
+          item: item,
+          installed: version,
+          percent: _downloading == item.id ? _percent : null,
+          install: _busy || version != null && !item.newerThan(version)
+              ? null
+              : () => _install(item, version != null),
+        );
+      },
     );
   }
 
   Widget _filters(List<StorePlugin> items, String? error) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      SearchBox(
-        hint: '搜索名称、引擎或格式',
-        controller: _search,
-        onChanged: (_) => setState(() {}),
-      ),
-      const SizedBox(height: 12),
       Wrap(
         spacing: 8,
         children: [
@@ -168,9 +170,14 @@ class _PluginMarketState extends State<PluginMarket> {
             ),
         ],
       ),
-      const SizedBox(height: 8),
-      if (error != null) Text(error, style: noteStyle),
-      if (_refreshing) const LinearProgressIndicator(),
+      if (_refreshing) ...[
+        const SizedBox(height: 12),
+        const LinearProgressIndicator(),
+      ] else if (error != null) ...[
+        const SizedBox(height: 12),
+        Text(error, style: noteStyle),
+        TextButton(onPressed: _busy ? null : _refresh, child: const Text('重试')),
+      ],
     ],
   );
 }

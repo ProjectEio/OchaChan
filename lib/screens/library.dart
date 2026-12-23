@@ -1,12 +1,16 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../core/cover_files.dart';
+import '../core/engine.dart';
 import '../core/models.dart';
 import '../core/store.dart';
 import '../core/theme.dart';
 import '../widgets/components.dart';
 import '../widgets/cover.dart';
 import '../widgets/groups.dart';
+import '../widgets/notice.dart';
 import 'container_settings.dart';
 import 'importer.dart';
 
@@ -120,28 +124,35 @@ class _LibraryScreenState extends State<LibraryScreen> {
       context,
       ImporterSheet(store: store),
     );
-    if (result == null || !mounted) return;
+    if (result == null) return;
+    if (!mounted) {
+      await CoverFiles.discard(result.chosenCover?.path);
+      await Engine.discard(result.id);
+      return;
+    }
     store.addContainer(result);
+    unawaited(store.fillCover(result));
     _toTop();
-    final r = result.metadata['recognition'] as Map?;
-    final status = r?['engine_id'] == null
-        ? '未识别引擎'
-        : r?['playable'] == 'yes'
-        ? '${r?['engine']} · 入口已验证'
-        : '${r?['engine']} · 仅索引';
-    _notice('已导入 ${result.name} · $status');
+    final info = result.metadata['recognition'] as Map;
+    final engine = info['engine'];
+    final status = switch (info) {
+      {'engine_id': _, 'playable': 'yes'} => '入口已验证',
+      {'engine_id': _} => '仅索引',
+      _ => '未识别引擎',
+    };
+    _notice(
+      [
+        '已导入 ${result.name}',
+        if (info.containsKey('engine_id') &&
+            engine != null &&
+            engine != result.name)
+          engine,
+        status,
+      ].join(' · '),
+    );
   }
 
-  void _notice(String message) {
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          margin: const EdgeInsets.fromLTRB(20, 0, 20, 92),
-          content: Text(message, maxLines: 2, overflow: TextOverflow.ellipsis),
-        ),
-      );
-  }
+  void _notice(String message) => showNotice(context, message);
 
   Future<void> _groups({bool move = false}) async {
     final group = await chooseGroup(context, store, moving: move);

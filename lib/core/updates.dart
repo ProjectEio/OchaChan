@@ -36,6 +36,7 @@ class Updates {
   Future<void>? _loading;
   Future<void>? _checking;
   bool get available {
+    if (isPreview) return false;
     final latest = channel;
     return latest != null && latest.current && latest.build > appBuild;
   }
@@ -117,13 +118,13 @@ class Updates {
     final verified = await client.readIndex(index, policy);
     requireTrust(
       policy.current && policy.fingerprint == channel?.fingerprint,
-      '证书状态已变化，请刷新商店',
+      '证书状态已变化，请刷新工坊',
     );
     _plugins = verified;
   }
 
   void requireListed(StorePlugin plugin) {
-    requireTrust(plugins.contains(plugin), '商店已更新，请刷新');
+    requireTrust(plugins.contains(plugin), '工坊索引已更新，请刷新');
   }
 
   Future<File> downloadPlugin(

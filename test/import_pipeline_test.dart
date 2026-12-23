@@ -85,7 +85,7 @@ void main() {
   );
 
   testWidgets(
-    'Moving an engine updates its detail sheet and persists the order',
+    'Changing recognition priority in plugin settings persists the engine order',
     (tester) async {
       final temp = Directory.systemTemp.createTempSync('ocha-order-');
       addTearDown(() => temp.deleteSync(recursive: true));
@@ -100,12 +100,20 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
-            body: PluginsScreen(store: store, onHideDock: (_) {}),
+            body: PluginsScreen(
+              store: store,
+              onHideDock: (_) {},
+              onWorkshop: () {},
+            ),
           ),
         ),
       );
+      expect(find.text('Majiro'), findsNothing);
+      await tester.tap(find.text('引擎插件'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Majiro'));
       await tester.pumpAndSettle();
+      expect(find.text('插件设置'), findsOneWidget);
       expect(find.text('识别顺序  2 / 2'), findsOneWidget);
       final up = tester.widget<IconButton>(
         find.byWidgetPredicate((w) => w is IconButton && w.tooltip == '上移'),
@@ -118,7 +126,10 @@ void main() {
       });
       await tester.pumpAndSettle();
       expect(find.text('识别顺序  1 / 2'), findsOneWidget);
-      expect(Storage(temp.path, developerMode: true).catalog().first[1], 'majiro');
+      expect(
+        Storage(temp.path, developerMode: true).catalog().first[1],
+        'majiro',
+      );
       expect(store.enabled(plugins.last), isTrue);
     },
   );
@@ -165,7 +176,10 @@ void main() {
     expect(result['title'], 'sample');
     expect(result['entry'], 'book/MAIN.MJO');
     store.moveEngine('majiro', -1);
-    expect(Storage(temp.path, developerMode: true).catalog().first[1], 'majiro');
+    expect(
+      Storage(temp.path, developerMode: true).catalog().first[1],
+      'majiro',
+    );
     expect(store.inspect(mixed)['engine_id'], 'majiro');
     info = store.inspect(mixed, engines: ['unity']);
     expect(info['engine_id'], 'unity');

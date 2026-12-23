@@ -26,7 +26,7 @@ Future<(PackageProof, Uint8List)> verifyPlugin(
     requireTrust(
       proof.info['serial'] == expected['serial'] &&
           proof.info['sha256'] == expected['sha256'],
-      '下载的插件与商店签名不符',
+      '下载的插件与工坊签名不符',
     );
   }
   proof.verifyPayload(payload);

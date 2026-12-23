@@ -8,7 +8,7 @@ class RoundAction extends StatelessWidget {
   const RoundAction(this.icon, this.label, this.onTap, {super.key});
   final IconData icon;
   final String label;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
   @override
   Widget build(BuildContext context) => IconButton.filled(
     tooltip: label,
@@ -219,7 +219,7 @@ class OchaDock extends StatelessWidget {
   static const tabs = [
     ('容器', Icons.dashboard_rounded),
     ('插件', Icons.extension_rounded),
-    ('模块', Icons.memory_rounded),
+    ('工坊', Icons.storefront_rounded),
     ('设置', Icons.settings_rounded),
   ];
 

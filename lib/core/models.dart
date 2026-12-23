@@ -28,9 +28,11 @@ enum ShelfSort {
   final String label;
 }
 
-const appName = 'Ocha Chan';
+const isPreview = bool.fromEnvironment('OCHA_PREVIEW');
+const appName = isPreview ? 'Ocha 预览' : 'Ocha Chan';
 const appVersion = '1.0.1';
 const appBuild = 10001;
+const displayVersion = isPreview ? '$appVersion-preview' : appVersion;
 
 enum PluginKind {
   engines('engine', '引擎插件'),
@@ -96,6 +98,20 @@ enum TouchPreset {
   final IconData icon;
 }
 
+enum CoverOrigin {
+  manual('手动选择'),
+  game('游戏封面'),
+  online('随机插画'),
+  illustration('默认封面');
+
+  const CoverOrigin(this.label);
+  final String label;
+}
+
+typedef CoverArt = ({String? path, CoverOrigin origin});
+const CoverArt defaultCover = (path: null, origin: CoverOrigin.illustration);
+CoverArt manualCover(String path) => (path: path, origin: CoverOrigin.manual);
+
 class OchaContainer {
   OchaContainer({
     required this.id,
@@ -104,12 +120,44 @@ class OchaContainer {
     required this.bootTheme,
     required this.accentColor,
     this.group,
-    this.coverPath,
+    this.chosenCover,
+    this.automaticCover,
     this.favorite = false,
     this.lastOpened = 0,
     this.metadata = const {},
     ContainerProfile? profile,
   }) : profile = profile ?? ContainerProfile();
+
+  factory OchaContainer.imported(
+    Map<String, String> game, {
+    required Color accent,
+    String? cover,
+  }) => OchaContainer(
+    id: game['id']!,
+    name: game['title']!,
+    entry: game['entry']!,
+    bootTheme: BootSceneTheme.matchaWave,
+    accentColor: accent,
+    chosenCover: cover == null ? null : manualCover(cover),
+    profile: ContainerProfile()
+      ..ratio = ViewRatio.wide
+      ..direction = ScreenDirection.landscape,
+    metadata: {
+      'recognition': {
+        for (final key in const [
+          'engine_id',
+          'engine',
+          'runtime',
+          'format',
+          'playable',
+          'metadata',
+          'cover',
+          'reason',
+        ])
+          if (game[key]?.isNotEmpty == true) key: game[key],
+      },
+    },
+  );
 
   final String id;
   String name;
@@ -117,7 +165,12 @@ class OchaContainer {
   final BootSceneTheme bootTheme;
   final Color accentColor;
   String? group;
-  String? coverPath;
+  // An explicit choice, including the built-in illustration, wins over cache.
+  CoverArt? chosenCover;
+  CoverArt? automaticCover;
+  bool get needsCover => chosenCover == null && automaticCover == null;
+  CoverArt get cover => chosenCover ?? automaticCover ?? defaultCover;
+  String? get coverPath => cover.path;
   bool favorite;
   int lastOpened;
   ContainerProfile profile;
@@ -132,7 +185,12 @@ class OchaContainer {
     'scene': bootTheme.id,
     'color': accentColor.toARGB32(),
     'group': group,
-    'coverPath': coverPath,
+    'coverPath': chosenCover?.path,
+    if (chosenCover == defaultCover) 'useDefaultCover': true,
+    if (automaticCover case final cover?) ...{
+      'automaticCover': cover.path,
+      'coverOrigin': cover.origin.name,
+    },
     'favorite': favorite,
     'lastOpened': lastOpened,
     'profile': profile.toJson(),
@@ -144,7 +202,24 @@ class OchaContainer {
     return OchaContainer(
       id: id,
       name: name,
-      coverPath: map['coverPath'],
+      chosenCover: switch (map) {
+        {'coverPath': final String path} when path.isNotEmpty => manualCover(
+          path,
+        ),
+        {'useDefaultCover': true} => defaultCover,
+        _ => null,
+      },
+      automaticCover: switch (map) {
+        {'automaticCover': final String path, 'coverOrigin': 'game'} => (
+          path: path,
+          origin: CoverOrigin.game,
+        ),
+        {'automaticCover': final String path, 'coverOrigin': 'online'} => (
+          path: path,
+          origin: CoverOrigin.online,
+        ),
+        _ => null,
+      },
       entry: map['entry'],
       bootTheme: BootSceneTheme.fromId(map['scene']),
       accentColor: Color(map['color']),

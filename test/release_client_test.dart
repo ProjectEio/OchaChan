@@ -5,27 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:ocha_engine/core/release_client.dart';
 import 'package:ocha_engine/core/trust.dart';
 
-// Route public URLs to a loopback server without bypassing the production
-// client's redirect checks or changing any machine-wide network settings.
-class _Loopback implements HttpClient {
-  _Loopback(this.client, this.port);
-  final HttpClient client;
-  final int port;
-
-  @override
-  Future<HttpClientRequest> getUrl(Uri url) =>
-      client.getUrl(Uri.http('127.0.0.1:$port', '/${url.host}${url.path}'));
-
-  @override
-  set connectionTimeout(Duration? duration) =>
-      client.connectionTimeout = duration;
-
-  @override
-  void close({bool force = false}) => client.close(force: force);
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
+import 'support/loopback.dart';
 
 void main() {
   const client = ReleaseClient();
@@ -60,7 +40,7 @@ void main() {
     });
     return HttpOverrides.runZoned(
       () => client.download(url, asset, target, (_) {}),
-      createHttpClient: (_) => _Loopback(clients.removeLast(), server.port),
+      createHttpClient: (_) => Loopback(clients.removeLast(), server.port),
     );
   }
 

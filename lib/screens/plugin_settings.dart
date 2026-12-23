@@ -1,0 +1,232 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../core/engine.dart';
+import '../core/models.dart';
+import '../core/store.dart';
+import '../core/theme.dart';
+import '../widgets/components.dart';
+import '../widgets/cover.dart';
+import '../widgets/notice.dart';
+import '../widgets/settings_list.dart';
+
+class PluginSettingsScreen extends StatefulWidget {
+  const PluginSettingsScreen({
+    super.key,
+    required this.store,
+    required this.plugin,
+  });
+  final OchaStore store;
+  final OchaPlugin plugin;
+
+  @override
+  State<PluginSettingsScreen> createState() => _PluginSettingsScreenState();
+}
+
+class _PluginSettingsScreenState extends State<PluginSettingsScreen> {
+  OchaStore get store => widget.store;
+  OchaPlugin get plugin => widget.plugin;
+  bool _moving = false;
+
+  Future<void> _move(int delta) async {
+    if (_moving) return;
+    setState(() => _moving = true);
+    final target = store;
+    try {
+      await Engine.moveEngine(plugin.name, delta);
+      await target.reloadPlugins();
+    } catch (error) {
+      if (mounted) showNotice(context, operationError(error, '调整插件顺序'));
+    } finally {
+      if (mounted) setState(() => _moving = false);
+    }
+  }
+
+  Future<void> _uninstall() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('卸载 ${plugin.label}？'),
+        content: const Text('容器和存档会保留。重新使用时需要再次安装插件。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text(
+              '卸载',
+              style: TextStyle(color: OchaPalette.danger),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true) return;
+    try {
+      await store.removePlugin(plugin);
+      if (mounted) Navigator.pop(context);
+    } catch (error) {
+      if (mounted) showNotice(context, operationError(error, '卸载插件'));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => SettingsPage(
+    title: '插件设置',
+    child: ListenableBuilder(
+      listenable: store,
+      builder: (context, _) => _settings(context),
+    ),
+  );
+
+  Widget _settings(BuildContext context) {
+    final all = store.appliesToAll(plugin);
+    final items = store.allContainers;
+    final engines = store.available
+        .where((p) => p.kind == PluginKind.engines)
+        .toList();
+    final index = engines.indexOf(plugin);
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+      children: [
+        SurfaceCard(
+          radius: 24,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  CircleAvatar(
+                    backgroundColor: alphaOf(plugin.color, .12),
+                    foregroundColor: plugin.color,
+                    child: Icon(
+                      plugin.kind == PluginKind.engines
+                          ? Icons.memory_rounded
+                          : Icons.extension_outlined,
+                    ),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          plugin.label,
+                          style: Theme.of(context).textTheme.titleLarge,
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '${plugin.kind.label} · v${plugin.version}',
+                          style: noteStyle,
+                        ),
+                      ],
+                    ),
+                  ),
+                  Switch(
+                    value: store.enabled(plugin),
+                    onChanged: (v) {
+                      store.selectionHaptic();
+                      store.setPlugin(plugin, v);
+                    },
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              Text(plugin.description, style: noteStyle.copyWith(fontSize: 14)),
+              if (index >= 0 && engines.length > 1) ...[
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '识别顺序  ${index + 1} / ${engines.length}',
+                        style: titleStyle,
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: '上移',
+                      icon: const Icon(Icons.arrow_upward_rounded),
+                      onPressed: _moving || index == 0 ? null : () => _move(-1),
+                    ),
+                    IconButton(
+                      tooltip: '下移',
+                      icon: const Icon(Icons.arrow_downward_rounded),
+                      onPressed: _moving || index == engines.length - 1
+                          ? null
+                          : () => _move(1),
+                    ),
+                  ],
+                ),
+                const Text('多个引擎匹配时，优先尝试排在前面的引擎。', style: noteStyle),
+              ],
+              const SizedBox(height: 8),
+              if (Engine.developerMode)
+                Text(
+                  plugin.path,
+                  style: noteStyle.copyWith(fontSize: 12),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        SurfaceCard(
+          radius: 24,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('作用范围', style: sectionStyle),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('全部容器', style: titleStyle),
+                subtitle: Text(
+                  store.includesNew(plugin) ? '包含新添加的容器' : '仅限已选容器',
+                  style: noteStyle,
+                ),
+                value: all,
+                onChanged: (value) => store.applyToAll(plugin, value),
+              ),
+              if (items.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 16),
+                  child: Text('暂无容器', style: noteStyle),
+                )
+              else
+                for (final item in items)
+                  CheckboxListTile(
+                    contentPadding: EdgeInsets.zero,
+                    secondary: SizedBox(
+                      width: 30,
+                      child: ContainerCover(
+                        item.bootTheme,
+                        id: item.id,
+                        coverPath: item.coverPath,
+                        radius: 5,
+                      ),
+                    ),
+                    title: Text(
+                      item.name,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: titleStyle,
+                    ),
+                    value: store.includes(plugin, item.id),
+                    onChanged: (v) => store.include(plugin, item.id, v == true),
+                  ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        TextButton(
+          onPressed: _moving ? null : _uninstall,
+          child: const Text(
+            '卸载插件',
+            style: TextStyle(color: OchaPalette.danger),
+          ),
+        ),
+      ],
+    );
+  }
+}

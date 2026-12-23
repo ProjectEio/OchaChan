@@ -5,9 +5,11 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ocha_engine/core/models.dart' show appBuild;
 import 'package:ocha_engine/core/plugin_index.dart';
 import 'package:ocha_engine/core/storage.dart';
 import 'package:ocha_engine/core/trust.dart';
+import 'package:ocha_engine/core/updates.dart';
 
 void main() {
   final algorithm = Ed25519();
@@ -36,13 +38,17 @@ void main() {
     return {'data': base64Encode(data), 'signature': base64Encode(sig.bytes)};
   }
 
-  Future<Channel> channel(int issued, {bool revoked = false}) async {
+  Future<Channel> channel(
+    int issued, {
+    bool revoked = false,
+    int build = 10000,
+  }) async {
     final data = await sign('channel', {
       'tag': 'v1.0.0',
       'app': {
         'id': 'dev.ocha',
         'version': '1.0.0',
-        'build': 10000,
+        'build': build,
         'size': payload.length,
         'sha256': digest,
       },
@@ -81,6 +87,23 @@ void main() {
     }, developer);
     return utf8.encode(jsonEncode({'certificate': cert, 'package': package}));
   }
+
+  test(
+    'Signed production updates only target the production application',
+    () async {
+      final updates = Updates('fixture');
+      updates.channel = await channel(now, build: appBuild);
+      expect(updates.available, isFalse);
+      updates.channel = await channel(now, build: appBuild + 1, revoked: true);
+      expect(updates.channel!.revoked, contains(serial));
+      if (const bool.fromEnvironment('OCHA_PREVIEW')) {
+        expect(updates.available, isFalse);
+        await expectLater(updates.installUpdate((_) {}), throwsFormatException);
+      } else {
+        expect(updates.available, isTrue);
+      }
+    },
+  );
 
   test(
     'Ed25519 chain, developer scope, expiration, revocation and rollback',

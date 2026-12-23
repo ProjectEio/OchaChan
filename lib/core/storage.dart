@@ -13,6 +13,7 @@ import 'plugin_manifest.dart';
 import 'trust.dart';
 
 part 'archive_input.dart';
+part 'game_cover.dart';
 
 typedef Progress = void Function(int bytes, int total, String file);
 
@@ -168,6 +169,25 @@ class Storage {
     return '$base/library/$id';
   }
 
+  Future<File?> gameCover(String id, String path) async {
+    if (!_validPath(path) || !_GameCover._image(path.toLowerCase()))
+      return null;
+    final file = File('${game(id)}/data/$path');
+    if (!await file.exists()) return null;
+    // Reject links introduced after extraction, including a replaced data directory.
+    final root = await Directory(base).resolveSymbolicLinks();
+    final expected = [
+      root,
+      'library',
+      id,
+      'data',
+      ...path.split('/'),
+    ].join(Platform.pathSeparator);
+    return await file.resolveSymbolicLinks() == expected
+        ? File(expected)
+        : null;
+  }
+
   Map<String, dynamic> inspect(String path, {List<String>? engines}) {
     final ids = (engines?.map(pluginId) ?? _ids()).where(_compatible).toList();
     final source = _source(path, ids);
@@ -221,6 +241,12 @@ class Storage {
         for (final row in const LineSplitter().convert(raw)) {
           final i = row.indexOf('\t');
           if (i > 0) summary[row.substring(0, i)] = row.substring(i + 1);
+        }
+        final cover = _GameCover('${stage.path}/data', z).find(summary);
+        if (cover == null) {
+          summary.remove('cover');
+        } else {
+          summary['cover'] = cover;
         }
         File('${stage.path}/summary.tsv').writeAsStringSync(raw);
         final id =

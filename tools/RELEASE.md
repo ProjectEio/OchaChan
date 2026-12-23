@@ -14,6 +14,10 @@ dart run tools/check_release.dart dist/stable
 
 在发布前同步插件索引仓，保持其 `channel.json` 中的吊销记录和 1.0.0 客户端使用的插件列表。更新 `pubspec.yaml` 与 `lib/core/models.dart` 中的版本和构建号。打包命令检查 APK 的正式签名、包名和版本。将 `dist/stable/app/` 内的 APK、SDK、校验摘要上传到宿主的 `v<版本>` Release。核对远端附件后，将 `dist/stable/channel.json` 提交到索引仓主分支。
 
+## 本机预览
+
+在未设置 `OCHA_SIGNING_DIR` 的终端运行 `./tools/package.ps1 -Preview`，生成 `dist/preview/Ocha-preview.apk`。它使用开发签名和独立包名 `dev.ocha.preview`，可与正式版并排安装。预览版仍会检查证书和插件更新，只能用同一开发签名的预览包覆盖安装。此命令不会改写 `dist/Ocha.apk`。
+
 ## 插件发布
 
 [官方插件仓](https://github.com/ProjectEio/OchaChan-Builtin-Plugins) 独立编译、签名、发布并提交上架 PR。第三方可通过[标准表单](https://github.com/ProjectEio/OchanChan-Plugin/issues/new?template=plugin.yml)或 PR 提交版本和下载直链。索引仓验签后发布[最新目录](https://github.com/ProjectEio/OchanChan-Plugin/releases/latest)，客户端自动为 GitHub 上的清单、APK、插件包选择下载线路。

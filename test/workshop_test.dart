@@ -1,0 +1,215 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:ocha_engine/core/cover_api.dart';
+import 'package:ocha_engine/core/engine.dart';
+import 'package:ocha_engine/core/models.dart';
+import 'package:ocha_engine/core/storage.dart';
+import 'package:ocha_engine/core/store.dart';
+import 'package:ocha_engine/core/theme.dart';
+import 'package:ocha_engine/core/updates.dart';
+import 'package:ocha_engine/main.dart';
+import 'package:ocha_engine/widgets/components.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+const ink = OchaPlugin(
+  'ink',
+  'Ink',
+  '交互故事',
+  '1.1.0',
+  PluginKind.engines,
+  path: '',
+);
+const tool = OchaPlugin(
+  'reader',
+  '阅读辅助',
+  '调整字号',
+  '2.0.0',
+  PluginKind.plugins,
+  path: '',
+);
+const installed = [ink, tool];
+
+class _Updates extends Updates {
+  _Updates() : super('fixture');
+  int requests = 0;
+
+  @override
+  Future<void> refreshStore() async {
+    requests++;
+    if (requests == 1) throw const FormatException('索引加载失败');
+  }
+}
+
+class _Store extends OchaStore {
+  int checks = 0;
+  @override
+  Future<void> checkUpdates() async {
+    checks++;
+  }
+}
+
+Finder tab(String name) =>
+    find.descendant(of: find.byType(OchaDock), matching: find.text(name));
+
+extension on WidgetTester {
+  Future<void> open(Widget home) async {
+    view.physicalSize = const Size(320, 660);
+    view.devicePixelRatio = 1;
+    platformDispatcher.textScaleFactorTestValue = 1.25;
+    addTearDown(view.resetPhysicalSize);
+    addTearDown(view.resetDevicePixelRatio);
+    addTearDown(platformDispatcher.clearTextScaleFactorTestValue);
+    await pumpWidget(home);
+    await pumpAndSettle();
+  }
+
+  Future<void> tapAndSettle(Finder target) async {
+    await tap(target);
+    await pumpAndSettle();
+  }
+
+  Future<void> previous() async {
+    await binding.handlePopRoute();
+    await pumpAndSettle();
+  }
+}
+
+void main() {
+  setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  testWidgets(
+    'Installed groups start closed. Search reveals matches without changing expansion',
+    (t) async {
+      final prefs = await SharedPreferences.getInstance();
+      await t.open(OchaApp(preferences: prefs, plugins: installed));
+      final dock = find.descendant(
+        of: find.byType(OchaDock),
+        matching: find.byType(Text),
+      );
+      expect(t.widgetList<Text>(dock).map((e) => e.data), [
+        '容器',
+        '插件',
+        '工坊',
+        '设置',
+      ]);
+      await t.tapAndSettle(tab('插件'));
+      expect(find.text('引擎插件'), findsOneWidget);
+      expect(find.text('功能插件'), findsOneWidget);
+      expect(find.text(ink.label), findsNothing);
+      expect(find.text(tool.label), findsNothing);
+      await t.tapAndSettle(find.text('功能插件'));
+      expect(find.text(tool.label), findsOneWidget);
+
+      await t.tapAndSettle(find.byTooltip('搜索插件'));
+      expect(find.byType(OchaDock), findsNothing);
+      await t.enterText(find.byType(TextField), 'INk');
+      await t.pumpAndSettle();
+      expect(find.text(ink.label), findsOneWidget);
+      expect(find.text(tool.label), findsNothing);
+      await t.tapAndSettle(find.text(ink.label));
+      expect(find.text('插件设置'), findsOneWidget);
+      await t.tapAndSettle(find.byType(Switch).first);
+      await t.tapAndSettle(find.text('全部容器'));
+      final saved = OchaStore(prefs, installed);
+      expect(saved.enabled(ink), isFalse);
+      expect(saved.appliesToAll(ink), isFalse);
+      expect(saved.enabled(tool), isTrue);
+      saved.dispose();
+      await t.ensureVisible(find.text('卸载插件'));
+      await t.pumpAndSettle();
+      await t.tapAndSettle(find.text('卸载插件'));
+      await t.tapAndSettle(find.text('取消'));
+      await t.previous();
+      expect(find.text(ink.label), findsOneWidget);
+      await t.previous();
+      expect(tab('插件'), findsOneWidget);
+      expect(find.text(ink.label), findsNothing);
+      expect(find.text(tool.label), findsOneWidget);
+      await t.previous();
+      expect(find.text('暂无容器'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'Empty library goes to the workshop only with a visible dock. Failed refresh retries',
+    (t) async {
+      final updates = _Updates();
+      Engine.storage = Storage(updates.base);
+      Engine.updates = updates;
+      addTearDown(() => Engine.updates = null);
+      final store = _Store();
+      addTearDown(store.dispose);
+      await t.open(
+        MaterialApp(
+          theme: buildOchaTheme(store.accent),
+          home: OchaShell(store: store),
+        ),
+      );
+      await t.tapAndSettle(tab('插件'));
+      await t.tapAndSettle(find.byTooltip('搜索插件'));
+      expect(find.text('前往工坊'), findsNothing);
+      await t.previous();
+      expect(updates.requests, 0);
+      await t.tapAndSettle(find.text('前往工坊'));
+      expect(tab('容器'), findsOneWidget);
+      expect(find.text('索引加载失败'), findsOneWidget);
+      expect(updates.requests, 1);
+      await t.tapAndSettle(find.text('重试'));
+      expect(updates.requests, 2);
+      expect(store.checks, 2);
+      await t.tapAndSettle(find.text('功能插件  0'));
+      expect(find.text('暂无功能插件'), findsOneWidget);
+      await t.tapAndSettle(find.byTooltip('搜索工坊'));
+      await t.enterText(find.byType(TextField), 'ink');
+      await t.pumpAndSettle();
+      expect(find.text('未找到匹配的插件'), findsOneWidget);
+      await t.tapAndSettle(find.text('取消'));
+      await t.tapAndSettle(tab('设置'));
+      expect(find.text('游戏封面'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'Settings persist appearance, haptics and a validated custom or local image source',
+    (t) async {
+      final prefs = await SharedPreferences.getInstance();
+      await t.open(OchaApp(preferences: prefs));
+      await t.tapAndSettle(tab('设置'));
+      await t.tapAndSettle(find.text('主题色'));
+      await t.tapAndSettle(find.text('抹茶'));
+      await t.tapAndSettle(find.text('游戏封面'));
+      expect(find.text('随机插画来源'), findsOneWidget);
+      final custom = find.text('自定义接口');
+      await t.ensureVisible(custom);
+      await t.pumpAndSettle();
+      await t.tapAndSettle(custom);
+      await t.enterText(find.byType(TextField), 'http://example.org/pic');
+      await t.tapAndSettle(find.text('保存'));
+      expect(find.text('请填写有效的 HTTPS 图片地址'), findsOneWidget);
+      const url = 'https://example.org/pic?w=512';
+      await t.enterText(find.byType(TextField), url);
+      await t.tapAndSettle(find.text('保存'));
+      expect(find.text('example.org'), findsOneWidget);
+      final saved = OchaStore(prefs);
+      expect(saved.coverApi, CoverApi.custom);
+      expect(saved.coverEndpoint.toString(), url);
+      saved.dispose();
+
+      final offline = find.text('仅使用本地图片');
+      await t.ensureVisible(offline);
+      await t.pumpAndSettle();
+      await t.tapAndSettle(offline);
+      await t.previous();
+      expect(offline, findsOneWidget);
+      await t.drag(find.text('容器方案'), const Offset(0, -230));
+      await t.pumpAndSettle();
+      await t.tapAndSettle(find.text('触感反馈'));
+      final restored = OchaStore(prefs);
+      expect(restored.accent, OchaAccentPreset.matcha);
+      expect(restored.haptics, isFalse);
+      expect(restored.coverEndpoint, isNull);
+      expect(restored.customCoverUrl, url);
+      restored.dispose();
+    },
+  );
+}

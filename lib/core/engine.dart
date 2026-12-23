@@ -32,11 +32,9 @@ abstract final class Engine {
     storage.channel = updates!.channel;
   }
 
-  static Future<String?> _select(bool plugin) async {
-    final result = await openFile(
-      acceptedTypeGroups: [
-        if (plugin)
-          XTypeGroup(
+  static Future<String?> _select(bool plugin) => pickFile(
+    plugin
+        ? XTypeGroup(
             label: '插件',
             extensions: [
               'ocha',
@@ -44,14 +42,15 @@ abstract final class Engine {
             ],
             mimeTypes: const ['*/*'],
           )
-        else
-          XTypeGroup(
+        : XTypeGroup(
             label: '游戏',
             extensions: storage.importExtensions,
             mimeTypes: const ['*/*'],
           ),
-      ],
-    );
+  );
+
+  static Future<String?> pickFile(XTypeGroup types) async {
+    final result = await openFile(acceptedTypeGroups: [types]);
     final path = result?.path;
     if (Platform.isAndroid &&
         path != null &&

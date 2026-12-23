@@ -6,13 +6,14 @@ import 'core/engine.dart';
 import 'core/models.dart';
 import 'core/store.dart';
 import 'core/theme.dart';
-import 'screens/catalog.dart';
 import 'screens/library.dart';
 import 'screens/plugins.dart';
 import 'screens/runtime.dart';
 import 'screens/settings.dart';
 import 'screens/updates.dart';
+import 'screens/workshop.dart';
 import 'widgets/components.dart';
+import 'widgets/notice.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -110,8 +111,7 @@ class _OchaShellState extends State<OchaShell> {
       if (updates?.available == true) {
         showAppUpdate(context);
       } else if (updates?.error case final String message) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(message)));
+        showNotice(context, message);
       }
     });
   }
@@ -163,8 +163,16 @@ class _OchaShellState extends State<OchaShell> {
         active: _tab == 0,
         onHideDock: _setDockHidden,
       ),
-      PluginsScreen(store: store, onHideDock: _setDockHidden),
-      CatalogScreen(store: store, onOpen: _open, onHideDock: _setDockHidden),
+      PluginsScreen(
+        store: store,
+        onHideDock: _setDockHidden,
+        onWorkshop: () => _switch(2),
+      ),
+      WorkshopScreen(
+        store: store,
+        active: _tab == 2,
+        onHideDock: _setDockHidden,
+      ),
       SettingsScreen(store: store),
     ];
     return AnnotatedRegion<SystemUiOverlayStyle>(

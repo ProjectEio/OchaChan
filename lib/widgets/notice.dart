@@ -5,9 +5,18 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 void showNotice(BuildContext context, String message) {
+  final dock =
+      ModalRoute.of(context)?.isFirst == true &&
+      MediaQuery.viewInsetsOf(context).bottom == 0;
   ScaffoldMessenger.of(context)
     ..hideCurrentSnackBar()
-    ..showSnackBar(SnackBar(content: Text(message)));
+    ..showSnackBar(
+      SnackBar(
+        behavior: SnackBarBehavior.floating,
+        margin: EdgeInsets.fromLTRB(20, 0, 20, dock ? 92 : 16),
+        content: Text(message, maxLines: 3, overflow: TextOverflow.ellipsis),
+      ),
+    );
 }
 
 String operationError(Object error, String action) => switch (error) {

@@ -69,6 +69,9 @@ void main() {
 
     await t.tap(tab('插件'));
     await t.pumpAndSettle();
+    expect(find.text(loadedPlugins.first.label), findsNothing);
+    await t.tap(find.text('引擎插件'));
+    await t.pumpAndSettle();
     expect(find.text(loadedPlugins.first.label), findsOneWidget);
 
     // Open plugin dialog and verify direct SO path field exists.

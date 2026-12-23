@@ -4,8 +4,8 @@ import '../core/engine.dart';
 import '../core/models.dart';
 import '../core/store.dart';
 import '../core/theme.dart';
-import '../widgets/components.dart';
 import '../widgets/notice.dart';
+import '../widgets/settings_list.dart';
 
 Future<void> showAppUpdate(BuildContext context) => showDialog<void>(
   context: context,
@@ -108,7 +108,8 @@ class _UpdateSettingsState extends State<UpdateSettings> {
       if (updates.available) {
         await showAppUpdate(context);
       } else {
-        showNotice(context, updates.error ?? '已是最新版本，证书状态已更新');
+        const message = isPreview ? '插件证书状态已更新' : '已是最新版本，证书状态已更新';
+        showNotice(context, updates.error ?? message);
       }
     } catch (e) {
       if (mounted) showNotice(context, operationError(e, '检查更新'));
@@ -123,7 +124,9 @@ class _UpdateSettingsState extends State<UpdateSettings> {
         context: context,
         builder: (ctx) => AlertDialog(
           title: const Text('开启开发者模式？'),
-          content: const Text('本地 ZIP 和动态库将跳过验签，并可访问应用数据。请只加载可信文件。商店下载仍需验签。'),
+          content: const Text(
+            '本地 ZIP 和动态库将跳过验签，并可访问应用数据。请只加载可信文件。从工坊下载的插件始终需要验签。',
+          ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx, false),
@@ -152,43 +155,37 @@ class _UpdateSettingsState extends State<UpdateSettings> {
   Widget build(BuildContext context) {
     final service = Engine.updates;
     final channel = service?.channel;
-    return SurfaceCard(
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-      child: Column(
-        children: [
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: const Icon(Icons.system_update_rounded),
-            title: const Text('检查更新', style: titleStyle),
-            subtitle: Text(
-              service?.error ??
-                  (channel == null
-                      ? '检查应用版本和插件证书'
-                      : 'v$appVersion · 已验证吊销列表（${channel.revoked.length} 项）'),
-              style: noteStyle,
-            ),
-            trailing: busy
-                ? const SizedBox.square(
-                    dimension: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.chevron_right_rounded),
-            onTap: busy || service == null ? null : _check,
-          ),
-          const Divider(height: 1),
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            secondary: const Icon(Icons.code_rounded),
-            title: const Text('开发者模式', style: titleStyle),
-            subtitle: Text(
-              Engine.developerMode ? '允许手动加载未签名的本地插件' : '仅允许安装已签名的插件',
-              style: noteStyle,
-            ),
-            value: Engine.developerMode,
-            onChanged: busy || service == null ? null : _toggle,
-          ),
-        ],
+    return SettingsGroup('更新与安全', [
+      ListTile(
+        contentPadding: EdgeInsets.zero,
+        leading: const Icon(Icons.system_update_rounded),
+        title: const Text(isPreview ? '检查插件证书' : '检查更新', style: titleStyle),
+        subtitle: Text(
+          service?.error ??
+              (channel == null
+                  ? '联网获取最新吊销列表'
+                  : 'v$displayVersion · 已验证吊销列表（${channel.revoked.length} 项）'),
+          style: noteStyle,
+        ),
+        trailing: busy
+            ? const SizedBox.square(
+                dimension: 18,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            : const Icon(Icons.chevron_right_rounded),
+        onTap: busy || service == null ? null : _check,
       ),
-    );
+      SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        secondary: const Icon(Icons.code_rounded),
+        title: const Text('开发者模式', style: titleStyle),
+        subtitle: Text(
+          Engine.developerMode ? '允许手动加载未签名的本地插件' : '仅允许安装已签名的插件',
+          style: noteStyle,
+        ),
+        value: Engine.developerMode,
+        onChanged: busy || service == null ? null : _toggle,
+      ),
+    ]);
   }
 }

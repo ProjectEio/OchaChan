@@ -5,13 +5,18 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'cover_api.dart';
 import 'cover_files.dart';
 import 'engine.dart';
 import 'models.dart';
 import 'theme.dart';
 
 class OchaStore extends ChangeNotifier {
-  OchaStore([this._preferences, this.available = const []]) {
+  OchaStore([
+    this._preferences,
+    this.available = const [],
+    this._loadCover = CoverFiles.automatic,
+  ]) {
     final saved = _preferences?.getString(_key);
     if (saved == null) {
       _plugins = {for (final p in available) p.name};
@@ -36,6 +41,8 @@ class OchaStore extends ChangeNotifier {
     if (tabs.contains(state['scope'])) _scope = state['scope'];
     _sort = ShelfSort.values.named(state['sort']) ?? _sort;
     _listMode = state['list'] == true;
+    coverApi = CoverApi.values.named(state['coverApi']) ?? coverApi;
+    if (state['customCoverUrl'] case final String url) customCoverUrl = url;
     _fromFolders = state['fromFolders'] == true;
     if (state['haptics'] case final bool enabled) haptics = enabled;
     _restorePlugins(state);
@@ -127,6 +134,27 @@ class OchaStore extends ChangeNotifier {
   TouchPreset touchPreset = TouchPreset.gamepad;
   double touchOpacity = .72;
   bool haptics = true;
+  CoverApi coverApi = CoverApi.portrait;
+  String customCoverUrl = '';
+  Uri? get coverEndpoint => coverApi.endpoint(customCoverUrl);
+  final Future<CoverArt?> Function(OchaContainer, Uri?) _loadCover;
+  final _pendingCovers = <OchaContainer>{};
+
+  @override
+  void dispose() {
+    _pendingCovers.clear();
+    super.dispose();
+  }
+
+  void setCoverApi(CoverApi api, {String? url}) {
+    if (api == CoverApi.custom) {
+      final endpoint = parseCoverUrl((url ?? customCoverUrl).trim());
+      if (endpoint == null) throw const FormatException('请填写有效的 HTTPS 图片地址');
+      customCoverUrl = endpoint.toString();
+    }
+    coverApi = api;
+    _save();
+  }
 
   List<OchaContainer> get allContainers => List.unmodifiable(_containers);
   List<String> get groups => List.unmodifiable(_groups);
@@ -186,12 +214,12 @@ class OchaStore extends ChangeNotifier {
         validateGroup(group) == null) {
       _groups.add(group);
     }
-    final previousCover = current.coverPath;
+    final previousCover = current.chosenCover;
     current
       ..name = name
       ..group = _groups.contains(draft.group) ? draft.group : null
       ..favorite = draft.favorite
-      ..coverPath = draft.coverPath
+      ..chosenCover = draft.chosenCover
       ..profile = ContainerProfile.fromJson(draft.profile.toJson());
     for (final plugin in available) {
       final selected = scope.contains(plugin);
@@ -199,8 +227,9 @@ class OchaStore extends ChangeNotifier {
       _setScopeMember(plugin, current.id, selected);
     }
     _save();
-    if (previousCover != current.coverPath) {
-      unawaited(CoverFiles.discard(previousCover));
+    if (previousCover != current.chosenCover) {
+      unawaited(CoverFiles.discard(previousCover?.path));
+      if (current.needsCover) unawaited(fillCover(current));
     }
   }
 
@@ -258,6 +287,8 @@ class OchaStore extends ChangeNotifier {
         },
         'sort': _sort.name,
         'list': _listMode,
+        'coverApi': coverApi.name,
+        'customCoverUrl': customCoverUrl,
         'accent': accent.name,
         'haptics': haptics,
         'preset': touchPreset.name,
@@ -324,7 +355,14 @@ class OchaStore extends ChangeNotifier {
     if (old != null) {
       item.group = old.group;
       item.favorite = old.favorite;
-      item.coverPath = old.coverPath;
+      item.chosenCover ??= old.chosenCover;
+      item.automaticCover ??= old.automaticCover;
+      if (item.chosenCover != old.chosenCover) {
+        unawaited(CoverFiles.discard(old.chosenCover?.path));
+      }
+      if (item.automaticCover?.path != old.automaticCover?.path) {
+        unawaited(CoverFiles.discard(old.automaticCover?.path));
+      }
       item.profile = old.profile;
       item.lastOpened = old.lastOpened;
       _containers.remove(old);
@@ -400,7 +438,8 @@ class OchaStore extends ChangeNotifier {
     _containers.removeWhere((item) {
       if (!ids.contains(item.id)) return false;
       unawaited(Engine.discard(item.id));
-      unawaited(CoverFiles.discard(item.coverPath));
+      unawaited(CoverFiles.discard(item.chosenCover?.path));
+      unawaited(CoverFiles.discard(item.automaticCover?.path));
       return true;
     });
     for (final scope in _pluginScopes.values) {
@@ -409,10 +448,35 @@ class OchaStore extends ChangeNotifier {
     _save();
   }
 
-  void changeCover(OchaContainer item, String? path) {
-    final previous = item.coverPath;
+  Future<void> fillCover(OchaContainer item) async {
+    if (!item.needsCover ||
+        !_containers.contains(item) ||
+        !_pendingCovers.add(item))
+      return;
+    final endpoint = coverEndpoint;
+    try {
+      final cover = await _loadCover(item, endpoint);
+      if (cover == null) return;
+      final stale =
+          cover.origin == CoverOrigin.online && endpoint != coverEndpoint;
+      if (stale ||
+          !_pendingCovers.contains(item) ||
+          !item.needsCover ||
+          !_containers.contains(item)) {
+        await CoverFiles.discard(cover.path);
+        return;
+      }
+      item.automaticCover = cover;
+      _save();
+    } finally {
+      _pendingCovers.remove(item);
+    }
+  }
+
+  void changeCover(OchaContainer item, String path) {
+    final previous = item.chosenCover?.path;
     if (previous == path) return;
-    item.coverPath = path;
+    item.chosenCover = manualCover(path);
     _save();
     unawaited(CoverFiles.discard(previous));
   }

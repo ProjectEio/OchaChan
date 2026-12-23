@@ -2,6 +2,10 @@ plugins {
     id("com.android.application")
     id("dev.flutter.flutter-gradle-plugin")
 }
+val preview = providers.gradleProperty("ochaPreview").isPresent
+val signingDir = System.getenv("OCHA_SIGNING_DIR")?.let { file(it) }
+require(!preview || signingDir == null) { "Preview builds use a development signature" }
+
 val playerSources = file("../../plugins").listFiles().orEmpty()
     .map { it.resolve("android") }.filter { it.isDirectory }.sortedBy { it.path }
 // Only the repository's build-time plugins supply Android code and runtime assets.
@@ -26,11 +30,13 @@ android {
     compileSdk = flutter.compileSdkVersion
     ndkVersion = "28.2.13676358"
     defaultConfig {
-        applicationId = "dev.ocha"
+        applicationId = if (preview) "dev.ocha.preview" else "dev.ocha"
+        manifestPlaceholders["ochaLabel"] = if (preview) "Ocha 预览" else "Ocha Chan"
         minSdk = 34
         targetSdk = 35
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        if (preview) versionNameSuffix = "-preview"
         ndk { abiFilters.clear(); abiFilters.add("arm64-v8a") }
     }
     sourceSets["main"].apply {
@@ -48,7 +54,6 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    val signingDir = System.getenv("OCHA_SIGNING_DIR")?.let { file(it) }
     signingConfigs.create("ochaRelease") {
         storeFile = signingDir?.resolve("android.p12") ?: file("../../build/debug.p12")
         storePassword = signingDir?.resolve("android.pass")?.readText()?.trim() ?: "android"

@@ -5,6 +5,9 @@ import '../core/models.dart';
 import '../core/store.dart';
 import '../core/theme.dart';
 import '../widgets/components.dart';
+import '../widgets/settings_list.dart';
+import 'cover_settings.dart';
+import 'profile_plans.dart';
 import 'runtime.dart';
 import 'updates.dart';
 
@@ -16,131 +19,115 @@ class SettingsScreen extends StatelessWidget {
   Widget build(BuildContext context) => OchaPage(
     title: '设置',
     children: [
-      SurfaceCard(
-        child: Column(
-          children: [
-            const SectionTitle(Icons.palette_outlined, '设计'),
-            const SizedBox(height: 18),
-            const Align(
-              alignment: Alignment.centerLeft,
-              child: Text('主题色', style: noteStyle),
-            ),
-            const SizedBox(height: 18),
-            Row(
-              children: [
-                for (final preset in OchaAccentPreset.values)
-                  Expanded(
-                    child: Pressable(
-                      selected: store.accent == preset,
-                      onTap: () {
-                        store.selectionHaptic();
-                        store.setAccent(preset);
-                      },
-                      child: Column(
-                        children: [
-                          AnimatedContainer(
-                            duration: shortMotion,
-                            width: 38,
-                            height: 38,
-                            padding: const EdgeInsets.all(3),
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              border: Border.all(
-                                color: store.accent == preset
-                                    ? preset.primary
-                                    : Colors.transparent,
-                                width: 2,
-                              ),
-                            ),
-                            child: DecoratedBox(
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: preset.primary,
-                              ),
-                              child: store.accent == preset
-                                  ? const Icon(
-                                      Icons.check_rounded,
-                                      size: 18,
-                                      color: Colors.white,
-                                    )
-                                  : null,
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-                          Text(preset.label, style: noteStyle),
-                        ],
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            const Divider(height: 1),
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: const Icon(Icons.sports_esports_outlined),
-              title: const Text('按键布局', style: titleStyle),
-              subtitle: Text(store.touchPreset.label, style: noteStyle),
-              trailing: const Icon(Icons.chevron_right_rounded),
-              onTap: () {
-                final preview = OchaContainer(
-                  id: '_layout_preview',
-                  name: '布局预览',
-                  entry: '',
-                  bootTheme: BootSceneTheme.matchaWave,
-                  accentColor: store.accent.primary,
-                  profile: ContainerProfile()..inputMode = InputMode.preset,
-                );
-                Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => ListenableBuilder(
-                      listenable: store,
-                      builder: (_, _) => RuntimeStageScreen(
-                        container: preview,
-                        store: store,
-                        design: true,
-                      ),
-                    ),
-                  ),
-                );
-              },
-            ),
-          ],
+      SettingsGroup('外观与容器', [
+        SettingsLink(
+          Icons.palette_rounded,
+          '主题色',
+          () => _appearance(context),
+          color: store.accent.primary,
+          summary: store.accent.label,
         ),
-      ),
-      SurfaceCard(
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
-        child: SwitchListTile(
+        SettingsLink(
+          Icons.photo_outlined,
+          '游戏封面',
+          () => Navigator.push<void>(
+            context,
+            MaterialPageRoute(
+              builder: (_) => CoverSettingsScreen(store: store),
+            ),
+          ),
+          summary: store.coverApi.label,
+        ),
+        SettingsLink(
+          Icons.tune_rounded,
+          '容器方案',
+          () => chooseContainerPlan(context, store),
+        ),
+      ]),
+      SettingsGroup('操作', [
+        SettingsLink(
+          Icons.sports_esports_outlined,
+          '按键布局',
+          () => _layout(context),
+          summary: store.touchPreset.label,
+        ),
+        SwitchListTile(
           contentPadding: EdgeInsets.zero,
-          secondary: const Icon(Icons.vibration_rounded, size: 22),
+          secondary: const Icon(Icons.vibration_rounded),
           title: const Text('触感反馈', style: titleStyle),
           value: store.haptics,
-          onChanged: (v) {
-            store.setHaptics(v);
+          onChanged: (value) {
+            store.setHaptics(value);
             store.selectionHaptic();
           },
         ),
-      ),
+      ]),
       UpdateSettings(store: store),
-      SurfaceCard(
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 9),
-        child: ListTile(
-          contentPadding: EdgeInsets.zero,
-          leading: const Icon(Icons.info_outline_rounded, size: 22),
-          title: const Text('关于', style: titleStyle),
-          trailing: const Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text('v$appVersion', style: noteStyle),
-              SizedBox(width: 6),
-              Icon(Icons.chevron_right_rounded),
-            ],
-          ),
-          onTap: () => showOchaSheet<void>(context, const _AboutSheet()),
+      SettingsGroup('应用信息', [
+        SettingsLink(
+          Icons.info_outline_rounded,
+          '关于',
+          () => showOchaSheet<void>(context, const _AboutSheet()),
+          summary: '$appName · v$displayVersion',
         ),
-      ),
+      ]),
     ],
   );
+
+  Future<void> _appearance(BuildContext context) async {
+    final preset = await showOchaSheet<OchaAccentPreset>(
+      context,
+      Builder(
+        builder: (ctx) => Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('主题色', style: Theme.of(ctx).textTheme.titleLarge),
+            const SizedBox(height: 12),
+            for (final color in OchaAccentPreset.values)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: CircleAvatar(
+                  backgroundColor: color.primary,
+                  radius: 15,
+                ),
+                title: Text(color.label, style: titleStyle),
+                selected: color == store.accent,
+                trailing: color == store.accent
+                    ? const Icon(Icons.check_rounded)
+                    : null,
+                onTap: () => Navigator.pop(ctx, color),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (preset == null || !context.mounted || preset == store.accent) return;
+    store.selectionHaptic();
+    store.setAccent(preset);
+  }
+
+  void _layout(BuildContext context) {
+    final preview = OchaContainer(
+      id: '_layout_preview',
+      name: '布局预览',
+      entry: '',
+      bootTheme: BootSceneTheme.matchaWave,
+      accentColor: store.accent.primary,
+      profile: ContainerProfile()..inputMode = InputMode.preset,
+    );
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => ListenableBuilder(
+          listenable: store,
+          builder: (_, _) => RuntimeStageScreen(
+            container: preview,
+            store: store,
+            design: true,
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _AboutSheet extends StatelessWidget {
@@ -168,14 +155,14 @@ class _AboutSheet extends StatelessWidget {
         trailing: const Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text('v$appVersion', style: noteStyle),
+            Text('v$displayVersion', style: noteStyle),
             SizedBox(width: 10),
             Icon(Icons.copy_rounded, size: 18),
           ],
         ),
         onTap: () async {
           await Clipboard.setData(
-            const ClipboardData(text: '$appName $appVersion'),
+            const ClipboardData(text: '$appName $displayVersion'),
           );
           if (!context.mounted) return;
           Navigator.pop(context);
@@ -194,7 +181,7 @@ class _AboutSheet extends StatelessWidget {
         onTap: () => showLicensePage(
           context: context,
           applicationName: appName,
-          applicationVersion: appVersion,
+          applicationVersion: displayVersion,
           applicationIcon: _icon(48),
         ),
       ),

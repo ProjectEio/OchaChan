@@ -829,7 +829,7 @@ void Engine::bindSession() {
         if (field == OCHA_FIELD_STAGE)
             return OCHA_API_ERROR;
         const char *key = ocha_field_name(field);
-        if (!key || !value)
+        if (!key || !value || (field == OCHA_FIELD_COVER && *value && !ocha_valid_path(value)))
             return OCHA_API_ERROR;
         static_cast<Engine *>(p)->fields[key] = clean(value);
         return 0;
@@ -1041,8 +1041,12 @@ bool Engine::tryEntry(Module *m, const detection::Match &match, const Fields &in
         if (m->hasEvents) runner = m;
         return true;
     }
-    // Web verification may populate native fields. Publish only the page.
-    if (rule.page == OCHA_HTML_PARSE) setEntry();
+    // Keep the chosen artwork, but do not publish a native launch entry for a web page.
+    if (rule.page == OCHA_HTML_PARSE) {
+        auto cover = fields.extract("cover");
+        setEntry();
+        if (!cover.empty()) fields.insert(std::move(cover));
+    }
     fields["runtime"] = "Android WebView";
     fields["metadata"] = "local-web/1";
     webRunner_ = true;

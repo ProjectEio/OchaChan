@@ -83,6 +83,8 @@ OCHA_MODULE("example", OCHA_ENGINE, initialize)
 
 宿主依插件顺序调用命中项的 `parse`。用 `ocha_get(session, OCHA_FIELD_ENTRY)` 读取匹配入口。准备好可执行内容和事件回调后返回 `OCHA_READY`。插件确认格式后，资源损坏、依赖缺失或功能未实现必须通过 `ocha_index_only(session, reason)` 给出不可运行的原因。宿主保留该引擎和入口，停止整个匹配流程。只有确认不属于本插件时才返回 `OCHA_DECLINED`。负值会终止导入。用 `ocha_on_prepare` 注册首次导入回调，只有选中的引擎会收到它。
 
+引擎识别出游戏封面时，可在 `parse` 或 `prepare` 调用 `ocha_set(session, OCHA_FIELD_COVER, "art/title.png")`。路径以容器 `data/` 为根，包含游戏包内原有的子目录。宿主只读取已导入的 PNG、JPEG 或 WebP 文件，手选图片优先。此字段不改变 ABI 8 已有字段的编号。旧宿主可能返回 `OCHA_API_ERROR`，请让游戏继续加载。
+
 回调可以用 `ocha_list_files(session, ".gb")` 获取导入时建立的文件索引列表，再用 `ocha_next_path(&list, path, sizeof(path))` 逐条读取。路径保留原始大小写和顺序。列表只在导入回调期间借用。`ocha_data_dir` 和 `ocha_save_dir` 分别提供游戏和存档目录。
 
 - 用 `ocha_set_entry` 设置相对入口、运行时、格式和元数据。跨回调使用 `ocha_get` 返回的字符串前需自行复制。

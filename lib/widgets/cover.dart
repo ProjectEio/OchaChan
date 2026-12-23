@@ -69,7 +69,7 @@ class FolderCover extends StatelessWidget {
   );
 }
 
-/// A locally rendered cover, stable across launches and shared by the shelf and market.
+/// Show the saved image or a stable illustration for this container.
 class ContainerCover extends StatelessWidget {
   const ContainerCover(
     this.scene, {
@@ -86,6 +86,9 @@ class ContainerCover extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final corners = BorderRadius.circular(radius);
+    final illustration = CustomPaint(
+      painter: _Illustration(scene, id.hashCode),
+    );
 
     return AspectRatio(
       aspectRatio: 3 / 4,
@@ -109,16 +112,11 @@ class ContainerCover extends StatelessWidget {
           borderRadius: corners,
           child: RepaintBoundary(
             child: coverPath == null
-                ? CustomPaint(painter: _Illustration(scene, id.hashCode))
+                ? illustration
                 : Image.file(
                     File(coverPath!),
                     fit: BoxFit.cover,
-                    errorBuilder: (_, _, _) => const Center(
-                      child: Icon(
-                        Icons.broken_image_outlined,
-                        semanticLabel: '封面加载失败',
-                      ),
-                    ),
+                    errorBuilder: (_, _, _) => illustration,
                   ),
           ),
         ),
