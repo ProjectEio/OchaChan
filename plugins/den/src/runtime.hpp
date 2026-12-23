@@ -117,8 +117,6 @@ struct Runtime : Base {
             sound.tracks[i].swap(track);
         }
     }
-    void extraDisplay() {}
-    void extraButtons(vector<Button> &) const {}
     size_t reveal() const {
         const auto &text = player.text;
         if (shown || !player.speed || automatic == 2)

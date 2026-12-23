@@ -1,9 +1,9 @@
 """Prepare a private Android test host. Never stage Unity in a distributable plugin."""
 
 import argparse
-import sys
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 

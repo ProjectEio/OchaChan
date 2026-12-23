@@ -277,21 +277,11 @@ struct Machine {
         return false;
     }
     bool restore(const Game &arc, const string &, const Bookmark &saved) {
-        if (!saved.page || saved.page > 50000 || saved.count > saved.answers.size())
+        if (!saved.valid(50000))
             return false;
         game = &arc;
         pc = le(game->script.data() + 8);
-        while (mark.page < saved.page) {
-            int pick = -1;
-            if (!choices.empty()) {
-                if (mark.count >= saved.count)
-                    return false;
-                pick = saved.answers[mark.count];
-            }
-            if (!step(pick))
-                return false;
-        }
-        return mark.count == saved.count;
+        return saved.replayChoices(*this);
     }
     // Reject the whole game if a reachable option would run an unsupported
     // command. Branch states share only immutable input bytes.
@@ -360,9 +350,7 @@ struct Runtime : Reader<Machine, Game> {
         if (!check.restore(arc, entry, Bookmark{1}) || !check.validate(nodes, ops))
             return ocha_index_only(env,
                                    check.error.empty() ? "未到达文本或选项" : check.error.c_str());
-        title = ocha_get(env, OCHA_FIELD_TITLE);
-        ocha_set(env, OCHA_FIELD_RUNTIME, "Softpal Sv20");
-        return OCHA_READY;
+        return ready(env, "Softpal Sv20");
     }
 };
 } // namespace softpal

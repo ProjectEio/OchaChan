@@ -12,24 +12,22 @@ import 'trust.dart';
 import 'updates.dart';
 
 abstract final class Engine {
-  static late Storage storage;
   static Future<String?> Function(bool plugin) pick = _select;
   static Updates? updates;
-  static bool get developerMode => updates != null && storage.developerMode;
-  static Future<void> initialize([
-    Directory? directory,
-    bool developerMode = false,
-  ]) async {
-    storage = Storage(
-      (directory ?? await getApplicationSupportDirectory()).absolute.path,
-      developerMode: developerMode,
-    );
-    updates = Updates(storage.base);
+  static bool developerMode = false;
+
+  static Storage get storage {
+    final service = updates!;
+    return Storage(service.base, developerMode: developerMode, channel: service.channel);
   }
 
-  static Future<void> refresh() async {
-    await updates!.refresh();
-    storage.channel = updates!.channel;
+  static Future<void> initialize([
+    Directory? directory,
+    bool developer = false,
+  ]) async {
+    final home = directory ?? await getApplicationSupportDirectory();
+    updates = Updates(home.absolute.path);
+    developerMode = developer;
   }
 
   static Future<String?> _select(bool plugin) async {
@@ -80,10 +78,7 @@ abstract final class Engine {
 
   static Future<List<OchaPlugin>> plugins() async {
     final s = storage;
-    final rows = await Isolate.run(() async {
-      await s.audit();
-      return s.catalog();
-    });
+    final rows = await Isolate.run(s.catalog);
     return [
       for (final f in rows)
         OchaPlugin(
@@ -141,13 +136,10 @@ abstract final class Engine {
 
   static Future<void> moveEngine(String id, int delta) {
     final s = storage;
-    return Isolate.run(() async {
-      await s.audit();
-      s.moveEngine(id, delta);
-    });
+    return Isolate.run(() => s.moveEngine(id, delta));
   }
 
-  static Future<Map<String, dynamic>?> inspect(
+  static Future<GamePreview?> inspect(
     String? path, {
     List<String>? engines,
   }) async {
@@ -157,10 +149,7 @@ abstract final class Engine {
     if (path == null) return null;
     final s = storage, source = path;
     try {
-      return await Isolate.run(() async {
-        await s.audit(engines);
-        return s.inspect(source, engines: engines);
-      });
+      return await Isolate.run(() => s.inspect(source, engines: engines));
     } catch (_) {
       await releaseSelection(source);
       rethrow;
@@ -168,7 +157,7 @@ abstract final class Engine {
   }
 
   static Future<Map<String, String>> importGame(
-    Map<String, dynamic> info,
+    GamePreview info,
     Progress progress,
   ) async {
     final messages = ReceivePort();
@@ -185,12 +174,10 @@ abstract final class Engine {
 
   static Future<Map<String, String>> _extract(
     Storage s,
-    Map<String, dynamic> info,
+    GamePreview info,
     SendPort port,
-  ) => Isolate.run(() async {
-    await s.audit();
-    return s.importGame(info, port);
-  });
+  ) => Isolate.run(() => s.importGame(info, port));
+
   static Future<(NativeSession, Map<String, dynamic>)> start(
     String id,
     Iterable<String> enabled,
@@ -198,7 +185,7 @@ abstract final class Engine {
     final s = storage, ids = enabled.toList();
     final verified = await Isolate.run(() => s.sessionPlugins(ids));
     final session = NativeSession();
-    final result = await session.open(storage.code, storage.game(id), verified);
+    final result = await session.open(s.code, s.game(id), verified);
     return (session, result);
   }
 }

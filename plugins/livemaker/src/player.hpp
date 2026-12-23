@@ -133,12 +133,9 @@ struct Machine {
     }
     bool restore(const Resources &files, const string &entry, const Bookmark &saved) {
         arc = &files;
-        if (!saved.page || saved.page > 50000 || saved.count || !enter(entry, 0, false))
+        if (!saved.valid(50000, 0) || !enter(entry, 0, false))
             return false;
-        while (mark.page < saved.page)
-            if (!step())
-                return false;
-        return true;
+        return saved.replayLinear(*this);
     }
 };
 struct Runtime : Reader<Machine> {
@@ -179,9 +176,7 @@ struct Runtime : Reader<Machine> {
                 (arc.fingerprint ^ ocha::runtime::fnv1a(bytes.data(), u32(bytes.size()))) *
                 16777619u;
         }
-        title = ocha_get(env, OCHA_FIELD_TITLE);
-        ocha_set(env, OCHA_FIELD_RUNTIME, "LiveMaker LSB");
-        return OCHA_READY;
+        return ready(env, "LiveMaker LSB");
     }
 };
 } // namespace livemaker

@@ -76,6 +76,7 @@ struct Player {
     u32 lensTicks = 0;
     array<Actor, 4> actors{};
     array<Plane, 8> planes{};
+    u32 depthBlur=0,depthCut=1;
     Scene scene;
     StoryMark mark;
     deque<HistoryLine> backlog;
@@ -92,8 +93,9 @@ struct Player {
     struct Handset {
         bool raised = false, blocked = true, enabled = false, scripted = false;
         bool incoming = false, closeup = false;
-        u32 screen = 99, placement = 39;
+        u32 screen = 99, placement = 39, model=0;
         u32 menu=0, mailbox=0, entry=0, person=Phone::none;
+        u32 draft=Phone::none;
     } handset;
     // Captured at SC3 wait instructions, before intervening phone macros
     // change the visible screen or consume the unread indicator.
@@ -155,6 +157,8 @@ struct Player {
         actors = {};
         planes = {};
         filters = {};
+        depthBlur=0;
+        depthCut=1;
         priority = {9,7,5,3};
         handset = {};
         scene = {};
@@ -284,17 +288,22 @@ struct Player {
             } else {
                 target.file="bg/"+to_string(plane.id);
                 if (!book->find(target.file)) continue;
+                const auto [nativeW,nativeH]=book->plateSize(plane.id);
+                target.width=nativeW*(width/1920.f);
+                target.height=nativeH*(height/1080.f);
+                if (depthBlur && plane.priority<depthCut)
+                    target.file="depth/"+to_string(depthBlur)+"/"+to_string(plane.id);
                 if (plane.mode==2 || plane.scale!=1000) {
                     float scale=plane.scale*.001f;
-                    target.width=width*scale;
-                    target.height=height*scale;
+                    target.width*=scale;
+                    target.height*=scale;
                     // Camera centers can extend beyond the image. A higher
                     // priority mask may intentionally conceal the edges.
                     target.x=width*.5f-plane.x*scale;
                     target.y=height*.5f-plane.y*scale;
                 } else if (plane.mode==1) {
-                    target.width=width*float(width)/plane.sourceW;
-                    target.height=height*float(height)/plane.sourceH;
+                    target.width*=float(width)/plane.sourceW;
+                    target.height*=float(height)/plane.sourceH;
                     target.x=-plane.offsetX*float(width)/plane.sourceW;
                     target.y=-plane.offsetY*float(height)/plane.sourceH;
                 } else {
@@ -395,6 +404,7 @@ struct Player {
             if (a == 6812) handset.mailbox=b;
             if (a == 6815 || a==6821) handset.entry=b;
             if (a == 6851) handset.closeup = b!=0;
+            if (a == 6856 && b<=4) handset.model = b;
             if (a == 6842) handset.placement = b;
             break;
         case Op::Background:
@@ -404,6 +414,10 @@ struct Player {
         case Op::CopyBackground:
             if (i >= 0 && b < planes.size())
                 planes[i] = {planes[b].id, true};
+            break;
+        case Op::Defocus:
+            if(a==6302) depthBlur=min(b,16u);
+            if(a==6303) depthCut=min(b,100u);
             break;
         case Op::ColorField:
             colorField(a,b);
@@ -637,6 +651,19 @@ struct Player {
             handset.screen = id == 14 ? 0 : id == 12 ? 11 : id == 109 ? 22 :
                              id == 9 || id == 212 ? 10 : 39;
             handset.incoming = false;
+        } else if (id == 110) {
+            // MACROSYS2 110..115 waits up to 120 ticks between authored
+            // fragments. Only the final draft is committed at SEND (210).
+            if (phone.current < book->mail.size() && phone.draft < phone.current &&
+                phone.current - phone.draft <= 64) {
+                while (phone.draft < phone.current) {
+                    apply({Op::Wait,120,0});
+                    handset.draft=++phone.draft;
+                }
+            }
+        } else if (id==213) {
+            handset.screen=9;
+            handset.incoming=false;
         } else if (id==62) {
             handset.screen=3;
         } else if (id==65 || id==66) {
@@ -655,6 +682,10 @@ struct Player {
         } else if (id == 55 || id == 56 || id == 210) {
             u32 letter = id == 210 ? phone.draft : phone.current;
             if (letter < book->mail.size()) {
+                if (id==210) {
+                    handset.screen=24;
+                    apply({Op::Wait,60,0});
+                }
                 phone.receive(letter);
                 if (!book->mail[letter].incoming())
                     phone.read(letter);
@@ -866,11 +897,11 @@ struct Player {
                     phone.contact = b;
                 }
                 if (a == 1422)
-                    phone.current = b;
+                    phone.current = b==UINT32_MAX ? min(phone.draft+1,Phone::none) : b;
                 if (a == 1423)
                     phone.caller = b;
                 if (a == 6817)
-                    phone.draft = b;
+                    handset.draft = phone.draft = b<book->mail.size()?b:Phone::none;
                 break;
             case Op::MailFlag:
                 phone.set(a, b & 7, !(b & 8));

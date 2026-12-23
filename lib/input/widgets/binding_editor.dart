@@ -96,7 +96,7 @@ class _ChordFieldState extends State<_ChordField> {
     final values = _tokens(widget.controller.text)
         .where((s) => s.isNotEmpty)
         .toList();
-    if (!values.remove(code) && values.length < 8) values.add(code);
+    if (!values.remove(code) && values.length < InputSpec.maxChord) values.add(code);
     widget.controller.text = values.join(' + ');
   }
 
@@ -148,7 +148,7 @@ class _ChordFieldState extends State<_ChordField> {
                                   ? Theme.of(context).colorScheme.primary
                                   : OchaPalette.inset,
                             ),
-                            onPressed: !keys.contains(code) && keys.length >= 8
+                            onPressed: !keys.contains(code) && keys.length >= InputSpec.maxChord
                                 ? null
                                 : () => _toggle(code),
                             child: FittedBox(
@@ -242,7 +242,7 @@ Future<ButtonEdit?> editPluginButton(
             ButtonIdentity(panel.buttonIds[action]!),
             TextFormField(
               initialValue: name,
-              maxLength: 24,
+              maxLength: InputSpec.maxLabel,
               decoration: InputDecoration(
                 labelText: '显示名称',
                 hintText: original,
@@ -339,7 +339,7 @@ Future<OverlayKey?> _editPad(
                 ButtonIdentity(key.buttonId),
               TextFormField(
                 initialValue: label,
-                maxLength: 24,
+                maxLength: InputSpec.maxLabel,
                 decoration: const InputDecoration(labelText: '管理列表名称'),
                 validator: (v) =>
                     v == null || v.trim().isEmpty ? '请输入名称' : null,
@@ -513,7 +513,7 @@ Future<OverlayKey?> editOverlayKey(
                 ButtonIdentity(initial.buttonId),
               TextFormField(
                 initialValue: label,
-                maxLength: 24,
+                maxLength: InputSpec.maxLabel,
                 decoration: const InputDecoration(
                   labelText: '显示名称',
                   hintText: '如「保存」',
@@ -830,7 +830,7 @@ Future<List<String>?> _pickKeys(
   final selected = initial
       .where(InputSpec.validTarget)
       .toSet()
-      .take(8)
+      .take(InputSpec.maxChord)
       .toList();
   final source = mode == _Picker.source;
   final strip = mode == _Picker.strip;
@@ -914,7 +914,7 @@ Future<List<String>?> _pickKeys(
     StatefulBuilder(
       builder: (ctx, update) {
         void toggle(String key) => update(() {
-          if (!selected.remove(key) && selected.length < 8) selected.add(key);
+          if (!selected.remove(key) && selected.length < InputSpec.maxChord) selected.add(key);
         });
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -952,7 +952,7 @@ Future<List<String>?> _pickKeys(
               Text(
                 selected.isEmpty
                     ? '依次点选，最多 8 个键'
-                    : '长按拖动排序 · ${selected.length} / 8',
+                    : '长按拖动排序 · ${selected.length} / ${InputSpec.maxChord}',
                 style: noteStyle,
               ),
               const SizedBox(height: 8),
@@ -1057,7 +1057,7 @@ Future<List<String>?> _pickKeys(
                         selected: selected.contains(key),
                         showCheckmark: false,
                         onSelected:
-                            selected.length == 8 && !selected.contains(key)
+                            selected.length == InputSpec.maxChord && !selected.contains(key)
                             ? null
                             : (_) => source
                                   ? Navigator.pop(ctx, [key])
@@ -1066,7 +1066,7 @@ Future<List<String>?> _pickKeys(
                     ActionChip(
                       avatar: const Icon(Icons.keyboard_alt_outlined),
                       label: const Text('识别按键'),
-                      onPressed: selected.length >= 8
+                      onPressed: selected.length >= InputSpec.maxChord
                           ? null
                           : () async {
                               final key = await readInputKey(ctx);

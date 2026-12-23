@@ -7,10 +7,7 @@ namespace xuse {
 struct Runtime : Reader<Player, Script> {
     Runtime() : Reader("xuse") {}
     int onParse(ocha_session env) {
-        stop();
-        entry = ocha_get(env, OCHA_FIELD_ENTRY);
-        path = ocha_data_dir(env);
-        if (!ocha_valid_path(entry.c_str()))
+        if (!beginParse(env, entry))
             return OCHA_API_ERROR;
         auto full = path + "/" + entry;
         auto name = lower(entry);
@@ -62,9 +59,7 @@ struct Runtime : Reader<Player, Script> {
         if (!(smk ? arc.cd3(raw) : arc.cd(raw, entry)))
             return ocha_index_only(env, "Xuse 场景校验、指令、文本或跳转不受支持");
         arc.fingerprint = ocha::runtime::fnv1a(raw.data(), u32(raw.size()));
-        title = ocha_get(env, OCHA_FIELD_TITLE);
-        ocha_set(env, OCHA_FIELD_RUNTIME, smk ? "Xuse SMK CD3" : "Xuse CD");
-        return OCHA_READY;
+        return ready(env, smk ? "Xuse SMK CD3" : "Xuse CD");
     }
 };
 } // namespace xuse

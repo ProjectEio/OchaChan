@@ -391,7 +391,7 @@ struct Machine {
         return false;
     }
     bool restore(const Hcb &file, const string &, const Bookmark &saved) {
-        if (!saved.page || saved.count || saved.page > 50000)
+        if (!saved.valid(50000, 0))
             return false;
         hcb = &file;
         pc = file.start;
@@ -399,10 +399,7 @@ struct Machine {
         height = file.height;
         globals.resize(file.globals);
         frames.push_back({});
-        while (mark.page < saved.page)
-            if (!step())
-                return false;
-        return true;
+        return saved.replayLinear(*this);
     }
 };
 struct Runtime : Reader<Machine, Hcb> {

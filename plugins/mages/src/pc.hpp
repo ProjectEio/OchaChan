@@ -29,8 +29,11 @@ struct Settings {
     Settings() { voice.fill(100); }
     // Byte retained from v2. Incoming mail and calls use separate sounds
     // and each has its own four-position vibration control.
-    unsigned smsTone() const { return min(unsigned(reserved & 15), 10u); }
-    void smsTone(unsigned n) { reserved = u8((reserved & 0xf0) | min(n, 10u)); }
+    // Tone 0 is Beginning of fight. OFF is its own row and must not
+    // shift any of the eleven saved tone IDs in older collections.
+    static constexpr unsigned silentTone = 11;
+    unsigned smsTone() const { return min(unsigned(reserved & 15), silentTone); }
+    void smsTone(unsigned n) { reserved = u8((reserved & 0xf0) | min(n, silentTone)); }
     unsigned vibration(bool sms) const { return (reserved >> (sms ? 6 : 4)) & 3; }
     void vibration(bool sms, unsigned n) {
         int shift = sms ? 6 : 4;
@@ -143,19 +146,22 @@ struct Pc {
         LogRow = 640,
         DeviceRow = 850,
         SelectMail = 870,
-        Digit = 888
+        Digit = 888,
+        MailFragment = 1000
     };
     enum Sub { Main, Load, Extra };
     Sub sub = Main;
     bool splash = true, system = false, quick = false, force = false, revealed = false;
-    enum PhonePage { Off, Standby, Home, Contacts, SettingsPage, Vibrate, ContactDetails };
+    enum PhonePage { Off, Standby, Home, Contacts, SettingsPage, Vibrate, ContactDetails, MailPage };
+    enum PhonePopup { NoPopup, PickWallpaper, PickTone, OpenAttachment, DialContact };
+    PhonePopup phonePopup = NoPopup;
     PhonePage phone = Off;
     bool resumeSkip = false;
     int resolutionApplied = -1;
     float pageTurn = 0;
     int address = 0, mobileFirst = 0, mobileFocus = 0, phoneChoice = 0, mailOffset = 0;
     bool sms = false, mobileRaised = false;
-    float toastTime = 0, vibrationTime = 0;
+    float toastTime = 0, vibrationTime = 0, previewSeconds = 0, videoReturn = 0;
     int mobileToast = -1, ringtoneBus = -1;
     int help = -1, config = 0, overwrite = -1;
     float clock = 0, slide = 0, letterTime = 0, opening = 0;
@@ -242,6 +248,8 @@ struct Pc {
         mobileRaised = sms = false;
         mobileToast = -1;
         toastTime = vibrationTime = 0;
+        videoReturn = 0;
+        phonePopup = NoPopup;
         phoneChoice = mobileFocus = mobileFirst = mailOffset = 0;
         resumeMenu = -1;
         saveTick = tipSeconds = 0;

@@ -130,8 +130,6 @@ struct Runtime : ReaderBase {
         }
         return true;
     }
-    void extraDisplay() {}
-    void extraButtons(vector<Button> &) const {}
     bool extraAction(int cmd) {
         if (cmd == OCHA_ACT_QLOAD || cmd == Resume || cmd == NewGame ||
             (panel == Panel::Load && cmd >= Slot && cmd <= Slot + 4))

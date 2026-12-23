@@ -96,6 +96,31 @@ int main(int argc, char **argv) {
     qualified.visit("nested/Game.ARC");
     assert(qualified.matches[0].rule == &paths[1]);
     assert(qualified.opens == 1 && qualified.headReads == 0 && qualified.tailReads == 0);
+
+    const std::vector<Detector> prefix{
+        Detector(ocha_create_detector(".bin", "front", ocha_signature("ABCD"), ocha_min_size(4))),
+    };
+    const std::vector<Detector> suffix{
+        Detector(ocha_create_detector(".bin", "back", ocha_tail(4), ocha_signature("CDEF"), ocha_min_size(4))),
+    };
+    Plan split;
+    split.add(0, prefix);
+    split.add(1, suffix);
+    write("overlap.bin", "ABCDEF");
+    Scan overlap(split, dir, 2);
+    overlap.visit("overlap.bin");
+    assert(overlap.matches[0].rule && overlap.matches[1].rule);
+    assert(overlap.opens == 1 && overlap.headReads == 1 && overlap.tailReads == 1);
+
+    write("small.bin", "CDEF");
+    Scan small(split, dir, 2);
+    small.visit("small.bin");
+    assert(!small.matches[0].rule && small.matches[1].rule);
+    assert(small.opens == 1 && small.headReads == 1 && small.tailReads == 0);
+    write("short.bin", "DEF");
+    Scan tooShort(split, dir, 2);
+    tooShort.visit("short.bin");
+    assert(!tooShort.matches[0].rule && !tooShort.matches[1].rule);
     std::cout << "PASS 100 modules, 10000 unrelated paths, one shared header and tail, "
                  "companion order, compound suffixes and priority\n";
 }

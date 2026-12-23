@@ -272,22 +272,11 @@ struct Machine {
         return false;
     }
     bool restore(const Story &files, const string &entry, const Bookmark &saved) {
-        if (!saved.page || saved.count > saved.answers.size() || saved.page > 50000 ||
-            !files.scripts.count(entry))
+        if (!saved.valid(50000) || !files.scripts.count(entry))
             return false;
         arc = &files;
         at = {entry, 0};
-        while (mark.page < saved.page) {
-            int pick = -1;
-            if (!choices.empty()) {
-                if (mark.count == saved.count)
-                    return false;
-                pick = saved.answers[mark.count];
-            }
-            if (!step(pick))
-                return false;
-        }
-        return mark.count == saved.count;
+        return saved.replayChoices(*this);
     }
     bool validate(unsigned &budget) {
         while (!ended && budget) {
@@ -350,9 +339,7 @@ struct Runtime : Reader<Machine, Story> {
         unsigned limit = 500000;
         if (!check.restore(arc, entry, Bookmark{1}) || !check.validate(limit))
             return ocha_index_only(env, "QLIE 未到达输入、跳转错误或路线没有结束");
-        title = ocha_get(env, OCHA_FIELD_TITLE);
-        ocha_set(env, OCHA_FIELD_RUNTIME, "QLIE AVG");
-        return OCHA_READY;
+        return ready(env, "QLIE AVG");
     }
 };
 } // namespace qlie

@@ -14,12 +14,6 @@ typedef _Call = Pointer<Utf8> Function(
   Pointer<Utf8>,
   Pointer<Utf8>,
 );
-typedef _Invoke = Pointer<Utf8> Function(
-  Pointer<Utf8>,
-  Pointer<Utf8>,
-  Pointer<Utf8>,
-  Pointer<Utf8>,
-);
 typedef _Sink = Void Function(
   Int64,
   Int32,
@@ -110,7 +104,7 @@ abstract final class Native {
   static final _lib = DynamicLibrary.open(
     Platform.isWindows ? File('build/ocha.dll').absolute.path : 'libocha.so',
   );
-  static final _call = _lib.lookupFunction<_Call, _Invoke>('ocha_call');
+  static final _call = _lib.lookupFunction<_Call, _Call>('ocha_call');
   static final _free = _lib
       .lookupFunction<
         Void Function(Pointer<Void>),
@@ -155,8 +149,9 @@ class NativeSession {
   Completer<Map<String, dynamic>>? _pending;
   Future<void> Function(Map<String, dynamic>)? _present;
   void Function(String)? _error;
-  int _id = 0, _events = 0, _postMask = 0;
-  bool _needsClock = false, _closing = false;
+  int _id = 0;
+  int get id => _id;
+  late final int _events;
   List _texts = const [];
   Map? _panel;
 
@@ -212,19 +207,15 @@ class NativeSession {
       final frame = _decode(flags, data, length);
       switch (delivery) {
         case _Delivery.opened:
-          _events = events;
-          _needsClock = flags & 0x101 != 0;
-          pending!.complete({
-            'id': id,
-            'width': 1280,
-            'height': 720,
-            'events': events,
-            'texts': const [],
-            'notifications': const [],
-            ...frame,
-          });
+          // Back can be bound to input. Pause and resume also drive the native clock.
+          if (events & NativeEvent.input.bit != 0) events |= NativeEvent.back.bit;
+          if (events & (NativeEvent.frame.bit | NativeEvent.timer.bit) != 0) {
+            events |= NativeEvent.pause.bit | NativeEvent.resume.bit;
+          }
+          _events = events & ~NativeEvent.stop.bit;
+          pending!.complete(frame);
         case _Delivery.update:
-          if (_present case final present? when !_closing) {
+          if (_present case final present? when _id != 0) {
             unawaited(
               present(frame)
                   .catchError((Object e) => _error?.call(e.toString())),
@@ -251,7 +242,6 @@ class NativeSession {
   }
 
   void _dispose() {
-    _closing = true;
     _id = 0;
     _sink.close();
     for (final p in _keys.values) {
@@ -270,14 +260,8 @@ class NativeSession {
   ) {
     _present = present;
     _error = error;
-    // Back may be bound as input. Pause and resume also own the native clock.
-    _postMask = _events & ~NativeEvent.stop.bit;
-    if (handles(NativeEvent.input)) _postMask |= NativeEvent.back.bit;
     if (handles(NativeEvent.frame) || handles(NativeEvent.timer)) {
-      _postMask |= NativeEvent.pause.bit | NativeEvent.resume.bit;
-      if (_needsClock) {
-        _submit(const SessionEvent(NativeEvent._startClock), _Request.post);
-      }
+      _submit(const SessionEvent(NativeEvent._startClock), _Request.post);
     }
   }
 
@@ -308,16 +292,16 @@ class NativeSession {
       0;
 
   void post(SessionEvent event) {
-    if (_closing || _postMask & event.type.bit == 0) return;
+    if (_id == 0 || _present == null || !handles(event.type)) return;
     if (!_submit(event, _Request.post)) _error?.call('会话已关闭');
   }
 
   Future<Map<String, dynamic>> send(SessionEvent event) {
-    if (_closing || _id == 0 || _pending != null)
+    if (_id == 0 || _pending != null)
       throw StateError('游戏会话已结束或请求尚未完成');
     final mode = _present == null ? _Request.request : _Request.drivenRequest;
     if (!_submit(event, mode)) throw StateError('会话已关闭');
-    _closing = event.type == NativeEvent.stop;
+    if (event.type == NativeEvent.stop) _id = 0;
     final pending = _pending = Completer<Map<String, dynamic>>();
     return pending.future;
   }

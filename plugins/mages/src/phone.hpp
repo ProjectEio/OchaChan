@@ -16,7 +16,7 @@ struct Tip {
 };
 struct Attachment {
     u32 kind = 0;
-    vector<u32> images, tones, articles;
+    vector<u32> images, tones, articles, wallpaper;
     bool video() const { return kind == 0 || kind == 4; }
     size_t count() const { return video() ? 1 : images.size() + tones.size() + articles.size(); }
 };
@@ -36,6 +36,10 @@ struct Directory {
     vector<Tip> tips;
     array<string, 12> tipHeaders;
     vector<vector<string>> threads;
+    // Each control changes the ink at a byte offset within one _ATCH row.
+    // Preserve separate controls even if a link borders a colored word.
+    struct Ink { u32 offset, index; };
+    vector<vector<vector<Ink>>> threadInk;
     map<u32, vector<pair<u32, u32>>> forumTips;
     map<u32, vector<u32>> deliveries;
     map<u32, Timeline> timelines;
@@ -43,7 +47,7 @@ struct Directory {
     map<u32, array<u32, 5>> seeds;
 
     static bool field(const Sc3 &src, u32 index, string &out, vector<string> *keys = nullptr,
-                      vector<u32> *positions = nullptr) {
+                      vector<u32> *positions = nullptr, vector<Ink> *colors = nullptr) {
         if (index >= (src.heap - src.strings) / 4)
             return false;
         auto at = src.strings + 4 * index;
@@ -64,8 +68,10 @@ struct Directory {
             } else if (!c) {
                 out += char(0);
             } else if (c == 9) {
+                if (colors) colors->push_back({u32(out.size()),32});
                 start = out.size();
             } else if (c == 11 && start != string::npos) {
+                if (colors) colors->push_back({u32(out.size()),0});
                 if (keys && start < out.size()) {
                     keys->push_back(out.substr(start));
                     if (positions) positions->push_back(u32(start));
@@ -75,6 +81,7 @@ struct Directory {
                 if (pos + 3 > end || src.bytes[pos] < 128 || src.bytes[pos] >= 160 ||
                     src.bytes[pos + 1] || src.bytes[pos + 2])
                     return false;
+                if (colors) colors->push_back({u32(out.size()),u32(src.bytes[pos]-128)});
                 pos += 3;
             } else
                 return false;
@@ -119,9 +126,12 @@ struct Directory {
                     item.tones.push_back(index);
                 else if (item.kind == 3 && index >= 10 && index <= 22)
                     item.articles.push_back(index);
-                else if ((item.kind == 1 || item.kind == 5) && index < 16)
+                else if ((item.kind == 1 || item.kind == 5) && index < 16) {
+                    u32 setting=le16(&src.bytes[j+2]);
+                    if (setting!=999 && setting>=19) return false;
                     item.images.push_back(index);
-                else
+                    item.wallpaper.push_back(setting);
+                } else
                     return false;
             }
         }
@@ -198,6 +208,7 @@ struct Directory {
             return false;
         for (; p + 2 <= end; p += 2) {
             auto &lines = threads.emplace_back();
+            auto &ink = threadInk.emplace_back();
             u32 id = le16(&src.bytes[p]), start = src.label(id), finish = src.label(id + 1);
             if (!finish)
                 finish = src.strings;
@@ -207,7 +218,7 @@ struct Directory {
                 u32 index = le16(&src.bytes[pos]);
                 if (index == 65535)
                     break;
-                if (!field(src, index, lines.emplace_back()))
+                if (!field(src, index, lines.emplace_back(),nullptr,nullptr,&ink.emplace_back()))
                     return false;
             }
         }

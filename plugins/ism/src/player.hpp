@@ -7,10 +7,7 @@ namespace ism {
 struct Runtime : Reader<Player, Program> {
     Runtime() : Reader("ism") {}
     int onParse(ocha_session env) {
-        stop();
-        path = ocha_data_dir(env);
-        entry = ocha_get(env, OCHA_FIELD_ENTRY);
-        if (!ocha_valid_path(entry.c_str()))
+        if (!beginParse(env, entry))
             return OCHA_API_ERROR;
         auto prefix = entry.substr(0, entry.rfind('/') + 1);
         Entry script{};
@@ -52,9 +49,7 @@ struct Runtime : Reader<Player, Program> {
             return ocha_index_only(env, "ISM 脚本格式、指令或跳转目标不支持");
         if (!Player::validate(arc))
             return ocha_index_only(env, "ISM 执行栈异常、超限或缺少完整显示与退出指令");
-        title = ocha_get(env, OCHA_FIELD_TITLE);
-        ocha_set(env, OCHA_FIELD_RUNTIME, "ISM SCRIPT");
-        return OCHA_READY;
+        return ready(env, "ISM SCRIPT");
     }
 };
 } // namespace ism

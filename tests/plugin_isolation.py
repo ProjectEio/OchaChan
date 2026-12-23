@@ -10,7 +10,7 @@ from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools.android_env import ROOT, SDK
-from tools.engine_pack import android_builder, recipe, verify_entries
+from tools.engine_pack import platform_builder, recipe, verify_entries
 
 
 def build_one(key):
@@ -19,7 +19,7 @@ def build_one(key):
         (work / "tools").mkdir()
         for name in ("android_env.py", "build.py", "engine_pack.py", "charsets.py"):
             shutil.copyfile(ROOT / "tools" / name, work / "tools" / name)
-        if builder := android_builder(key):
+        if builder := platform_builder(key, android=True):
             script = Path("tools") / (builder + ".py")
             shutil.copyfile(ROOT / script, work / script)
             for filename in recipe(key).get("builder_files", []):

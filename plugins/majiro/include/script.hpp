@@ -1,19 +1,20 @@
 #pragma once
-#include "archive.hpp"
-#include "../../shared/runtime/scene_state.hpp"
+#include "audio_state.hpp"
+#include "sprites.hpp"
+#include "string_ops.hpp"
 #include <bit>
 #include <cmath>
+#include <span>
 
 namespace ocha::majiro {
 
 // MajiroObj format (MajiroTools, Format: Mjo script). X1 and V1 have the
 // same instruction layout. X1 serializes words with the fixed CRC32 table.
-struct Script {
+struct Program {
     Bytes data;
     unordered_map<u32, u32> functions;
     size_t pos = 0;
-    bool valid = true;
-    bool load(const Archive &arc, const string &name, u32 function = 0) {
+    bool load(const Archive &arc, const string &name) {
         data = arc.read(name, 8u << 20);
         if (data.size() < 32 || scriptKind(data.data()).empty())
             return false;
@@ -30,12 +31,6 @@ struct Script {
             auto row = data.data() + 28 + 8 * i;
             if (le(row + 4) < n)
                 functions[le(row)] = le(row + 4);
-        }
-        if (function) {
-            auto it = functions.find(function);
-            if (it == functions.end())
-                return false;
-            pos = it->second;
         }
         if (pos >= n)
             return false;
@@ -57,6 +52,41 @@ struct Script {
                 data[i] ^= u8(table[(i / 4) & 255] >> (8 * (i % 4)));
         }
         return true;
+    }
+};
+
+struct Script {
+    shared_ptr<const Program> program;
+    span<const u8> data;
+    size_t pos = 0;
+    bool valid = true;
+    bool load(const Archive &arc, const string &name, u32 function = 0) {
+        if (auto it = arc.programs.find(name); it != arc.programs.end())
+            program = it->second;
+        else {
+            auto item = make_shared<Program>();
+            if (!item->load(arc, name))
+                return false;
+            // Bound the idle library cache. A live frame retains its code even
+            // when eviction occurs in a nested call.
+            size_t cost = item->data.capacity() + item->functions.size() * 40;
+            if (arc.codeBytes + cost > (24u << 20) || arc.programs.size() >= 192) {
+                arc.programs.clear();
+                arc.codeBytes = 0;
+            }
+            arc.codeBytes += cost;
+            arc.programs.emplace(name, item);
+            program = std::move(item);
+        }
+        pos = program->pos;
+        if (function) {
+            auto it = program->functions.find(function);
+            if (it == program->functions.end())
+                return false;
+            pos = it->second;
+        }
+        data = program->data;
+        return valid = pos < data.size();
     }
     bool skip(size_t n) {
         if (n > data.size() - pos)
@@ -109,14 +139,49 @@ struct Frame {
     }
 };
 
+struct MovieCommand {
+    string name;
+    int x = 0, y = 0, w = 0, h = 0;
+    int volume = 1000;
+    bool playing = false, waiting = false;
+    int options = 0, waitMode = 0;
+};
+
 struct Player {
     const Archive *arc = nullptr;
     vector<Frame> frames;
     unordered_map<u32, Value> globals;
     Elements elements;
     string text;
-    Scene scene;
+    Picture scene;
     vector<Choice> choices, regions;
+    enum class Menu { None, Load, Save, Config, Confirm, Exit };
+    Menu request = Menu::None;
+    string highlight, pushed, prompt, transfer;
+    MovieCommand movie;
+    AudioState audio;
+    Sprites sprites;
+    int waitMs=0,waitElapsed=0;
+    unsigned clock=0;
+    int effectSpeed=1000, consoleMode=0;
+    bool inputWait=false, saveEnabled=true, saveMenu=true;
+    bool waiting() const { return movie.waiting || waitMs > 0 || inputWait; }
+    void animate(int ms) {
+        if (ms <= 0)
+            return;
+        if (waitMs > 0) {
+            ms = min(ms, waitMs - waitElapsed);
+            waitElapsed += ms;
+        }
+        clock+=unsigned(ms);
+        sprites.update(scene, ms);
+    }
+    bool restored = false;
+    bool graphicMenu() const {
+        return !choices.empty() && all_of(choices.begin(), choices.end(), [](const Choice &c) {
+            return c.label.empty() && c.w > 0 && c.h > 0;
+        });
+    }
     Bookmark mark;
     bool ended = false, failed = false;
     int width = 1024, height = 576;
@@ -177,12 +242,24 @@ struct Player {
                 key = std::move(stem);
         }
         Value ret;
+        if (strings(id,args,ret,failed) ||
+            sprites.pages.run(id,args,*arc,scene,width,height,ret,failed) ||
+            audio.run(id, args, *arc, scene, ret, failed) ||
+            sprites.run(id, args, key, *arc, scene, ret, waitMs, failed)) {
+            if (result && !failed)
+                frames.back().stack.emplace_back(std::move(ret));
+            return;
+        }
         switch (id) {
         case 0xcd00d280: // $call
         case 0x470c416e: // scenario wrapper
         case 0x718ef651: // $exec
-            if (id == 0x718ef651)
+            if (id == 0x718ef651) {
+                transfer = resourceName(key);
+                if (!transfer.ends_with(".mjo"))
+                    transfer += ".mjo";
                 frames.pop_back();
+            }
             if (!enter(key, 0, result))
                 failed = true;
             return;
@@ -193,12 +270,76 @@ struct Player {
         case 0x4b22cc66: // select_ex
             select(args, 0);
             return;
-        case 0x819b32e5: // picture selector implemented in the script library
-            if (!enter("yazlib", id, true))
+        case 0x7c149d2c: // is_cgmode
+        case 0xa62aa5eb: // is_fast_mode
+        case 0x38721a26: // is_ultra_fast_mode
+        case 0x6e6c641a: // is_testplay
+            ret=0;
+            break;
+        case 0x924ee3eb:case 0x54ef8174: { // rgb, rgba
+            if(args.size()!=(id==0x924ee3eb?3:4)){failed=true;return;}
+            u32 rgb=0;
+            for(size_t j=0;j<args.size();++j)rgb|=u32(args[j].i&255)<<(8*j);
+            ret=int(rgb);break;
+        }
+        case 0x7c3b36c5:saveEnabled=false;break;
+        case 0x1bb47604:saveEnabled=true;break;
+        case 0x44b5c4ed:saveMenu=false;break;
+        case 0x4d849aa6:saveMenu=true;break;
+        case 0x6584f13e:ret=int(clock);break;
+        case 0x0c93fcb4:
+            if(args.size()!=1)failed=true;
+            else effectSpeed=clamp(args[0].i,0,10000);
+            break;
+        case 0x111bd910:ret=effectSpeed;break;
+        case 0x35395c9f: // console_mode
+            if(args.size()!=1)failed=true;
+            else consoleMode=args[0].i;
+            break;
+        case 0x1558c5f5: // console_renewal
+            if(args.size()!=1)failed=true;
+            else scene.face.clear();
+            break;
+        case 0x3538fa19:case 0x0a4e49ab: // pause, pause_nodisp
+            inputWait=true;break;
+        case 0x6cfad540:case 0x660b4b88:case 0x0b9edc20: // trans_wait, back, top
+            waitMs=scene.fadeMs;
+            break;
+        case 0xa78a883c: // $load_menu@LOADSAVE
+            request = Menu::Load;
+            break;
+        case 0x9c5795d9: // $save_menu@LOADSAVE
+            request = Menu::Save;
+            break;
+        case 0xc609adb6: // $config_menu@CONFIG
+            request = Menu::Config;
+            break;
+        case 0xefa43bbd: // $askyesno@MSG_BOX
+            if (!result || args.empty() || args.front().s.empty()) {
                 failed = true;
+                return;
+            }
+            request = Menu::Confirm;
+            prompt = args.front().s;
+            choices = {{"是", 1}, {"否", 0}};
             return;
+        case 0x3704c919: // $exit
+            request = Menu::Exit;
+            frames.clear();
+            return;
+        case 0x1fbc7927: // $buttonmenu_file_set@BUTONMENU
+        case 0xf2a3008d: // $buttonmenu_file_push_set@BUTONMENU
+            if (args.size() != 1 || !arc->hasImage(key)) {
+                failed = true;
+                return;
+            }
+            (id == 0x1fbc7927 ? highlight : pushed) = key;
+            ret = 1;
+            break;
         case 0xffc5bc91: // register a hit rectangle in original client coordinates
-            if (args.size() == 5 && regions.size() < 32) {
+            if (args.size() == 5 && regions.size() < 32 && args[3].i > 0 && args[4].i > 0 &&
+                args[1].i >= -32768 && args[1].i <= 32768 && args[2].i >= -32768 &&
+                args[2].i <= 32768 && args[3].i <= 32768 && args[4].i <= 32768) {
                 float sx = 1280.f / width, sy = 720.f / height;
                 regions.push_back({{},
                                    args[0].i,
@@ -206,7 +347,8 @@ struct Player {
                                    args[2].i * sy,
                                    args[3].i * sx,
                                    args[4].i * sy});
-            }
+            } else
+                failed = true;
             break;
         case 0x8b171887:
             if (regions.empty()) {
@@ -215,24 +357,85 @@ struct Player {
             }
             choices.swap(regions);
             return;
-        case 0xc2c3c4f4:
-            if (arc->hasImage(key))
-                scene.overlay = key;
+        case 0xe3605cfa: // $movie_volume
+            if (args.size() != 1)
+                failed = true;
+            else
+                movie.volume = clamp(args.front().i, 0, 1000);
+            break;
+        case 0xa79731a2: { // $movie_play(name, flags, left, top, width, height)
+            auto file = arc->find(key);
+            if ((args.size() != 6 && args.size() != 2 && args.size() != 1) ||
+                !Archive::movieFormat(key) || !file || file->archiveVersion || file->offset ||
+                movie.playing) {
+                failed = true;
+                return;
+            }
+            movie.name = key;
+            movie.options = args.size() > 1 ? args[1].i : 0;
+            movie.x = args.size() == 6 ? args[2].i : 0;
+            movie.y = args.size() == 6 ? args[3].i : 0;
+            movie.w = args.size() == 6 ? args[4].i : width;
+            movie.h = args.size() == 6 ? args[5].i : height;
+            if (movie.w <= 0 || movie.h <= 0 || movie.w > 16384 || movie.h > 16384 ||
+                movie.x < -16384 || movie.x > 16384 || movie.y < -16384 || movie.y > 16384) {
+                failed = true;
+                return;
+            }
+            movie.playing = true;
             ret = 1;
+            break;
+        }
+        case 0xf63cb36c: // $movie_wait
+            if (args.size() > 1 || !movie.playing) {
+                failed = true;
+                return;
+            }
+            movie.waitMode = args.empty() ? 0 : args[0].i;
+            movie.waiting = true;
+            break;
+        case 0x221c2cc2: // $movie_stop
+            movie.name.clear();
+            movie.playing = movie.waiting = false;
+            break;
+        case 0xd3c06820: // $pic_is_exist
+            ret = int(!key.empty() && arc->hasImage(key));
+            break;
+        case 0xcf35f0e3: // $wait
+        case 0x13059346: // $wait_skip
+            if (args.size() != 1 || args[0].i < -2 || args[0].i > 600000) {
+                failed = true;
+                return;
+            }
+            // Playback is already on the movie clock from movie_play. A
+            // following movie_wait waits for the remainder of that clip.
+            if (!movie.playing)
+                waitMs = args[0].i<0?16:args[0].i;
+            break;
+        case 0x7e8dee67: // $trans@PIC, explicit duration
+        case 0x9db1da35: // $trans_only@PIC
+            if (args.size() == 1 && args[0].i >= 0)
+                scene.fadeMs = clamp(args[0].i, 0, 60000);
+            break;
+        case 0x3c34bf9c: // $disp_top@PIC
+            if (args.empty() || args.size() > 2 || (!key.empty() && !arc->hasImage(key))) {
+                failed = true;
+                return;
+            }
+            scene.overlay = key;
+            if (args.size() == 2 && args[1].i > 0)
+                scene.fadeMs = clamp(args[1].i, 0, 60000);
             break;
         case 0xa4eb1e4c:
         case 0x4f82dc0f:
         case 0x23f92b6b:
             if (arc->hasImage(key)) {
-                scene.setBackground(key);
+                sprites.background(scene, key);
                 scene.fadeMs = args.size() > 1 ? clamp(args[1].i, 0, 3000) : 0;
             }
             break;
         case 0xdf76bd93:
         case 0xd7e98951:
-            if (key.size() > 1 && key.back() == '2' && !arc->hasImage(key) &&
-                arc->hasImage(key.substr(0, key.size() - 1)))
-                key.pop_back();
             scene.actor = key;
             break;
         case 0x780a8d47:
@@ -249,61 +452,11 @@ struct Player {
             scene.face.clear();
             scene.overlay.clear();
             break;
-        case 0x32d0236c: // voice, voice_raw and common script wrappers
-        case 0x90d5298a:
-        case 0x6f5ce23c:
-        case 0x49e22db6:
-        case 0x812afdf0:
-            scene.voice = key;
-            break;
-        case 0x05d6ed69:
-            scene.voice.clear();
-            break;
-        case 0x4980f82c: // music, extmusic and replacement commands
-        case 0x0dc634c4:
-        case 0xabb7fcfb:
-        case 0x844d2028:
-        case 0xd334ba75:
-            scene.music = key;
-            break;
-        case 0x0c070535:
-        case 0x15eedeaa:
-            scene.music.clear();
-            break;
-        case 0x884949e0: // sound4, user_sound and extsound families
-        case 0x19fe0c4f:
-        case 0x12a4575a:
-        case 0xde0e57c4:
-        case 0xd4cb5edd:
-        case 0xb268f04f:
-        case 0xde1e2ed0:
-        case 0x4311cfa6:
-        case 0x26dc6566:
-        case 0xf62e3ca7:
-        case 0x708b0256:
-        case 0xed84e320:
-            scene.effect = key;
-            break;
-        case 0x83a53ffa: // sound_stop .. sound4_stop
-        case 0x546f69c3:
-        case 0x838de99b:
-        case 0xc9b362d0:
-            scene.effect.clear();
-            scene.stopEffect = true;
-            break;
-        case 0x45ad5f4d: // sound_is_exist
-        case 0x649cfc79: // voice_is_exist
-            ret = int(arc->find(key + ".ogg") || arc->find(key + ".wav"));
-            break;
         case 0x109ca5db: // atoi
             ret = int(strtol(key.c_str(), nullptr, 10));
             break;
         case 0x6f769889: // itoa$
             ret = to_string(args.empty() ? 0 : args[0].i);
-            break;
-        case 0x5c823701: // strcmp
-            if (args.size() >= 2)
-                ret = args[0].s.compare(args[1].s);
             break;
         case 0x959b0a16: // abs
             if (!args.empty())
@@ -321,14 +474,14 @@ struct Player {
             text += args.empty() ? string() : args.front().s;
             break;
         default:
-            if (script && id && frames.back().code.functions.count(id)) {
-                if (!enter(frames.back().file, id, result))
-                    failed = true;
-                else
-                    frames.back().args = std::move(args);
+            if (script) {
+                auto &scope=frames.back();
+                auto owner=scope.code.program->functions.contains(id)?&scope.file:arc->owner(id);
+                if (!owner || !id || !enter(*owner,id,result)) failed=true;
+                else frames.back().args=std::move(args);
                 return;
             }
-            break; // Effects and UI helpers outside the supported subset.
+            break; // System services outside the supported subset.
         }
         if (result)
             frames.back().stack.emplace_back(ret);
@@ -472,6 +625,10 @@ struct Player {
             bool local = (flags & 0xe0) == 0x60;
             bool arrayOp = op == 0x837 || (op >= 0x270 && op <= 0x320);
             Value *target;
+            if (op==0x802 && local && offset==-1 && id==0xa704bdbd) { // __SYS__NumParams@
+                f.stack.emplace_back(int(f.args.size()));
+                return false;
+            }
             if (arrayOp) {
                 u32 dims = (flags >> 11) & 3;
                 if (!dims || f.stack.size() < dims + (op != 0x837)) {
@@ -574,7 +731,7 @@ struct Player {
             for (u32 i = 0; i < argc; ++i)
                 args.push_back(f.pop());
             call(id, args, op == 0x80f || op == 0x834, op <= 0x810);
-            return !choices.empty();
+            return !choices.empty() || waiting();
         }
         case 0x829:
         case 0x836:
@@ -665,8 +822,22 @@ struct Player {
             frames.back().stack.emplace_back(choices[answer].result);
             choices.clear();
         }
-        text.clear();
-        scene.voice.clear();
+        const bool continuing = waiting();
+        if (!continuing) {
+            request = Menu::None;
+            prompt.clear();
+            transfer.clear();
+            highlight.clear();
+            pushed.clear();
+            text.clear();
+            scene.voice.clear();
+        }
+        animate(waitMs - waitElapsed);
+        waitMs = waitElapsed = 0;
+        movie.waiting = false;
+        inputWait=false;
+        restored = false;
+        audio.begin(continuing);
         scene.effect.clear();
         scene.stopEffect = false;
         scene.fadeMs = 0;
@@ -680,7 +851,10 @@ struct Player {
                 return false;
             }
             if (tick()) {
-                ++mark.page;
+                sprites.update(scene);
+                // Waits don't add a page or an answer to an existing save.
+                if (!waiting())
+                    ++mark.page;
                 return !failed;
             }
         }
@@ -694,13 +868,16 @@ struct Player {
         if (!saved.page || saved.page > 100000 || saved.count > saved.answers.size() ||
             !start(files, entry))
             return false;
+        unsigned cues=0;
         while (mark.page < saved.page) {
+            if(++cues>300000)return false;
             if (!choices.empty() && mark.count >= saved.count)
                 return false;
             if (!step(choices.empty() ? -1 : saved.answers[mark.count]))
                 return false;
         }
-        return mark.count == saved.count;
+        restored = mark.count == saved.count;
+        return restored;
     }
 };
 } // namespace ocha::majiro

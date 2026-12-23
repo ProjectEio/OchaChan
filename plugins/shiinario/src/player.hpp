@@ -278,15 +278,12 @@ struct Machine {
         return false;
     }
     bool restore(const Book &src, const string &, const Bookmark &saved) {
-        if (!saved.page || saved.page > src.code.size() || saved.count)
+        if (!saved.valid(src.code.size(), 0))
             return false;
         book = &src;
         width = src.width;
         height = src.height;
-        while (mark.page < saved.page)
-            if (!step())
-                return false;
-        return true;
+        return saved.replayLinear(*this);
     }
 };
 struct Runtime : Reader<Machine, Book> {
@@ -342,9 +339,7 @@ struct Runtime : Reader<Machine, Book> {
         }
         if (!test.ended)
             return ocha_index_only(env, "ShiinaRio 绘制或控制流未完成");
-        title = ocha_get(env, OCHA_FIELD_TITLE);
-        ocha_set(env, OCHA_FIELD_RUNTIME, "ShiinaRio TXT / S25");
-        return OCHA_READY;
+        return ready(env, "ShiinaRio TXT / S25");
     }
 };
 } // namespace shiinario

@@ -111,8 +111,6 @@ struct Runtime : BaseReader {
             return player.text.size();
         return prefix(player.text, size_t(elapsed / action->interval) + 1);
     }
-    void extraButtons(vector<Button> &) const {}
-    void extraDisplay() {}
     bool extraAction(int action) {
         if (action == OCHA_ACT_QLOAD || action == Resume || action == NewGame ||
             (panel == Panel::Load && action >= Slot && action <= Slot + 4))

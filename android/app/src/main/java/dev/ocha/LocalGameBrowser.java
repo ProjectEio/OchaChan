@@ -9,8 +9,6 @@ import java.io.*;
 import java.net.URLConnection;
 import java.util.*;
 import java.util.function.Consumer;
-import java.util.regex.*;
-import java.util.zip.GZIPInputStream;
 
 /** One origin per installation. Only the exported document's directory is served. */
 final class LocalGameBrowser extends WebView {
@@ -24,7 +22,6 @@ final class LocalGameBrowser extends WebView {
         "default-src 'none'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
         + "frame-src 'self'; base-uri 'self'; form-action 'none'";
     private final String policy;
-    private static final Pattern RANGE = Pattern.compile("bytes=(\\d*)-(\\d*)");
     private final File root;
     private final String origin;
     private final String startPage;
@@ -75,10 +72,10 @@ final class LocalGameBrowser extends WebView {
                 return !local(req.getUrl());
             }
             @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest req) {
-                String range = null;
-                for (Map.Entry<String, String> header : req.getRequestHeaders().entrySet())
-                    if (header.getKey().equalsIgnoreCase("Range")) range = header.getValue();
-                return serve(req.getUrl(), req.getMethod(), range);
+                for (var header : req.getRequestHeaders().entrySet())
+                    if (header.getKey().equalsIgnoreCase("Range"))
+                        return serve(req.getUrl(), req.getMethod(), header.getValue());
+                return serve(req.getUrl(), req.getMethod(), null);
             }
             @Override public void onReceivedError(WebView v, WebResourceRequest req, WebResourceError err) {
                 if (req.isForMainFrame()) {
@@ -120,7 +117,7 @@ final class LocalGameBrowser extends WebView {
 
     private static WebResourceResponse failure(int code, String message) {
         return new WebResourceResponse("text/plain", "UTF-8", code, message, Collections.emptyMap(),
-                                       new ByteArrayInputStream(new byte[0]));
+                                       InputStream.nullInputStream());
     }
 
     private static final class Chunk extends FilterInputStream {
@@ -154,57 +151,12 @@ final class LocalGameBrowser extends WebView {
             if (path == null || !path.startsWith("/")) return failure(400, "Bad Request");
             if (path.endsWith("/")) path += "index.html";
             File file = GameFiles.below(root, path.substring(1));
-            long size = file.length(), start = 0, end = size - 1;
-            Map<String, String> headers = new HashMap<>();
-            headers.put("Content-Security-Policy", policy);
-            headers.put("Cache-Control", "no-store");
-            String name = file.getName();
-            if (name.endsWith(".wasm.gz") || name.endsWith(".data.gz") || name.endsWith(".js.gz")) {
-                // Unity and other WebAssembly exports can ship pre-compressed builds.
-                // Serve decoded bytes, without advertising the compressed length or ranges.
-                InputStream body = new ByteArrayInputStream(new byte[0]);
-                if (!method.equals("HEAD")) {
-                    FileInputStream input = new FileInputStream(file);
-                    try {
-                        body = new GZIPInputStream(input);
-                    } catch (IOException error) {
-                        input.close();
-                        throw error;
-                    }
-                }
-                return new WebResourceResponse(mime(name.substring(0, name.length() - 3)), null,
-                    200, "OK", headers, body);
-            }
-            headers.put("Accept-Ranges", "bytes");
-            if (range != null) {
-                Matcher m = RANGE.matcher(range);
-                if (!m.matches()) return failure(416, "Invalid Range");
-                if (m.group(1).isEmpty()) {
-                    start = Math.max(0, size - Long.parseLong(m.group(2)));
-                } else {
-                    start = Long.parseLong(m.group(1));
-                    if (!m.group(2).isEmpty()) end = Math.min(end, Long.parseLong(m.group(2)));
-                }
-                if (start > end) return failure(416, "Invalid Range");
-                headers.put("Content-Range", "bytes " + start + "-" + end + "/" + size);
-            }
-            long count = end - start + 1;
-            headers.put("Content-Length", Long.toString(count));
-            InputStream body = new ByteArrayInputStream(new byte[0]);
-            if (!method.equals("HEAD")) {
-                FileInputStream input = new FileInputStream(file);
-                try {
-                    input.getChannel().position(start);
-                    body = new Chunk(input, count);
-                } catch (IOException e) {
-                    input.close();
-                    throw e;
-                }
-            }
-            return new WebResourceResponse(mime(file.getName()), null, range == null ? 200 : 206,
-                range == null ? "OK" : "Partial Content", headers, body);
-        } catch (NumberFormatException ex) {
-            return failure(416, "Invalid Range");
+            WebFile resource = WebFile.open(file, method.equals("HEAD"), range);
+            if (resource == null) return failure(416, "Invalid Range");
+            resource.headers().put("Content-Security-Policy", policy);
+            resource.headers().put("Cache-Control", "no-store");
+            return new WebResourceResponse(mime(resource.name()), null, resource.partial() ? 206 : 200,
+                resource.partial() ? "Partial Content" : "OK", resource.headers(), resource.body());
         } catch (IOException ex) {
             return failure(404, "Not Found");
         }

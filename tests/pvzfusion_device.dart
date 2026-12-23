@@ -74,7 +74,8 @@ Future<void> main() async {
   const engines = ['pvzfusion'];
   final test = await base.createTemp('pvzfusion-test-');
   try {
-    await Engine.initialize(test);
+    // The private probe installs an unsigned ZIP in this temporary directory.
+    await Engine.initialize(test, true);
     final id = Engine.storage.install('${base.path}/pvzfusion.zip');
     record('installed', id);
     if (id != engines.single) throw StateError('Unexpected plugin $id');
@@ -83,7 +84,7 @@ Future<void> main() async {
       engines: engines,
     );
     if (info == null) throw StateError('No archive preview');
-    record('preview', [info['fileCount'], info['totalBytes']]);
+    record('preview', [info.fileCount, info.totalBytes]);
     final game = await Engine.importGame(info, (_, _, _) {});
     record('imported', game);
     if (game['engine_id'] != id) throw StateError('Unexpected engine');

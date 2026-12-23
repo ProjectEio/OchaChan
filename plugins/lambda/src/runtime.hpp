@@ -61,9 +61,6 @@ struct Runtime : BaseReader {
         ocha_set(h, OCHA_FIELD_RUNTIME, arc.introduction.empty() ? "Lambda CLS" : "Lambda MBT0");
         return OCHA_READY;
     }
-    void extraButtons(vector<ocha::playback::Button> &) const {}
-    void extraDisplay() {}
-    bool extraAction(int) { return false; }
     void onPage() {}
     bool customFrame(float, bool &playing) {
         if (atTitle || paused || panel != Panel::None)

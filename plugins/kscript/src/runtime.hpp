@@ -78,8 +78,6 @@ struct Runtime : BaseReader {
             sound.tracks[i].swap(track);
         }
     }
-    void extraButtons(vector<Button> &) const {}
-    void extraDisplay() {}
     bool extraAction(int action) {
         if (action == OCHA_ACT_QLOAD || action == Resume || action == NewGame ||
             (panel == Panel::Load && action >= Slot && action <= Slot + 4))

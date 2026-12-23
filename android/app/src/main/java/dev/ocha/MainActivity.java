@@ -40,14 +40,15 @@ public final class MainActivity extends FlutterActivity {
     @Override
     public void configureFlutterEngine(FlutterEngine engine) {
         super.configureFlutterEngine(engine);
+        var messenger = engine.getDartExecutor().getBinaryMessenger();
         engine.getPlatformViewsController().getRegistry().registerViewFactory(
-            "dev.ocha/local-web", new LocalGameView.Factory(engine.getDartExecutor().getBinaryMessenger()));
+            "dev.ocha/local-web", new LocalGameView.Factory(messenger));
         textures = engine.getRenderer();
-        player = new MethodChannel(engine.getDartExecutor().getBinaryMessenger(), "dev.ocha/player");
+        player = new MethodChannel(messenger, "dev.ocha/player");
         player.setMethodCallHandler(this::startPlayer);
-        new MethodChannel(engine.getDartExecutor().getBinaryMessenger(), "dev.ocha/update")
+        new MethodChannel(messenger, "dev.ocha/update")
             .setMethodCallHandler(new AppUpdate(this));
-        new MethodChannel(engine.getDartExecutor().getBinaryMessenger(), "dev.ocha/surface")
+        new MethodChannel(messenger, "dev.ocha/surface")
             .setMethodCallHandler(this::handleSurface);
     }
 
@@ -86,64 +87,62 @@ public final class MainActivity extends FlutterActivity {
         MethodChannel.Result callback = running;
         running = null;
         if (callback == null) return;
-        if (code == RESULT_OK) callback.success(null);
-        else {
-            String detail = data == null ? null : data.getStringExtra("error");
-            callback.error("player", detail == null ? "运行中断，请检查游戏资源和容器中的日志" : detail, null);
+        if (code == RESULT_OK) {
+            callback.success(null);
+            return;
         }
+        String detail = data == null ? null : data.getStringExtra("error");
+        callback.error("player", detail == null ? "游戏中断，请检查资源和容器日志" : detail, null);
     }
 
     private void handleSurface(MethodCall call, MethodChannel.Result result) {
-        Number rawId = call.argument("session");
-        if (rawId == null || rawId.longValue() <= 0) {
-            result.error("args", "invalid session", null);
+        if (!(call.argument("session") instanceof Number id) || id.longValue() <= 0) {
+            result.error("args", "无效的游戏会话", null);
             return;
         }
-        long sessionId = rawId.longValue();
         switch (call.method) {
-        case "attach" -> {
-            Number wArg = call.argument("width");
-            Number hArg = call.argument("height");
-            if (wArg == null || hArg == null || wArg.intValue() <= 0 || hArg.intValue() <= 0) {
-                result.error("args", "invalid surface size", null);
-                return;
+            case "attach" -> attach(id.longValue(), call, result);
+            case "detach" -> {
+                detach(id.longValue());
+                result.success(null);
             }
-            int width = wArg.intValue(), height = hArg.intValue();
-            detach(sessionId);
-            TextureRegistry.SurfaceProducer producer = textures.createSurfaceProducer();
-            producer.setSize(width, height);
-            producer.setCallback(new TextureRegistry.SurfaceProducer.Callback() {
-                @Override
-                public void onSurfaceAvailable() {
-                    Surface s = producer.getSurface();
-                    if (s != null && s.isValid())
-                        nativeSetSurface(sessionId, s, producer.getWidth(), producer.getHeight());
-                }
-                @Override
-                public void onSurfaceCleanup() {
-                    nativeSetSurface(sessionId, null, 0, 0);
-                }
-            });
-            producers.put(sessionId, producer);
-            Surface surface = producer.getSurface();
-            if (surface != null && surface.isValid())
-                nativeSetSurface(sessionId, surface, width, height);
-            result.success(producer.id());
-        }
-        case "detach" -> {
-            detach(sessionId);
-            result.success(null);
-        }
-        default -> result.notImplemented();
+            default -> result.notImplemented();
         }
     }
 
-    private void detach(long sessionId) {
-        TextureRegistry.SurfaceProducer producer = producers.remove(sessionId);
-        if (producer != null) {
-            nativeSetSurface(sessionId, null, 0, 0);
-            producer.release();
+    private void attach(long sessionId, MethodCall call, MethodChannel.Result result) {
+        if (!(call.argument("width") instanceof Number width) || width.intValue() <= 0 ||
+            !(call.argument("height") instanceof Number height) || height.intValue() <= 0) {
+            result.error("args", "无效的画面尺寸", null);
+            return;
         }
+        detach(sessionId);
+        var producer = textures.createSurfaceProducer();
+        producer.setSize(width.intValue(), height.intValue());
+        producer.setCallback(new TextureRegistry.SurfaceProducer.Callback() {
+            @Override public void onSurfaceAvailable() {
+                publishSurface(sessionId, producer);
+            }
+            @Override public void onSurfaceCleanup() {
+                nativeSetSurface(sessionId, null, 0, 0);
+            }
+        });
+        producers.put(sessionId, producer);
+        publishSurface(sessionId, producer);
+        result.success(producer.id());
+    }
+
+    private static void publishSurface(long sessionId, TextureRegistry.SurfaceProducer producer) {
+        Surface surface = producer.getSurface();
+        if (surface != null && surface.isValid())
+            nativeSetSurface(sessionId, surface, producer.getWidth(), producer.getHeight());
+    }
+
+    private void detach(long sessionId) {
+        var producer = producers.remove(sessionId);
+        if (producer == null) return;
+        nativeSetSurface(sessionId, null, 0, 0);
+        producer.release();
     }
 
     @Override

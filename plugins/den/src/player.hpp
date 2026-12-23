@@ -359,17 +359,11 @@ struct Player {
         return fail("连续指令超过上限");
     }
     bool restore(Program &p, const string &, const Bookmark &saved) {
-        if (!saved.page || saved.page > 250000 || saved.count > saved.answers.size())
+        if (!saved.valid(250000))
             return false;
         *this = {};
         game = &p;
-        while (mark.page < saved.page) {
-            if (!choices.empty() && mark.count >= saved.count)
-                return false;
-            if (!step(choices.empty() ? -1 : saved.answers[mark.count]))
-                return false;
-        }
-        return mark.count == saved.count;
+        return saved.replayChoices(*this);
     }
     static bool checkRoute(Player start, int answer, uint64_t &quota, string &reason) {
         auto &game = *start.game;

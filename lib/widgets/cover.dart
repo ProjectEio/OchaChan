@@ -40,12 +40,7 @@ class FolderCover extends StatelessWidget {
                           if (i.isOdd) SizedBox(width: gap),
                           Expanded(
                             child: i < items.length
-                                ? ContainerCover(
-                                    items[i].bootTheme,
-                                    id: items[i].id,
-                                    coverPath: items[i].coverPath,
-                                    radius: gap * .65,
-                                  )
+                                ? ContainerCover(items[i], radius: gap * .65)
                                 : DecoratedBox(
                                     decoration: BoxDecoration(
                                       color: OchaPalette.inset,
@@ -69,23 +64,15 @@ class FolderCover extends StatelessWidget {
   );
 }
 
-/// A locally rendered cover, stable across launches and shared by the shelf and market.
 class ContainerCover extends StatelessWidget {
-  const ContainerCover(
-    this.scene, {
-    super.key,
-    required this.id,
-    this.radius = 12,
-    this.coverPath,
-  });
-  final BootSceneTheme scene;
-  final String id;
+  const ContainerCover(this.item, {super.key, this.radius = 12});
+  final OchaContainer item;
   final double radius;
-  final String? coverPath;
 
   @override
   Widget build(BuildContext context) {
     final corners = BorderRadius.circular(radius);
+    final path = item.coverPath;
 
     return AspectRatio(
       aspectRatio: 3 / 4,
@@ -108,10 +95,10 @@ class ContainerCover extends StatelessWidget {
         child: ClipRRect(
           borderRadius: corners,
           child: RepaintBoundary(
-            child: coverPath == null
-                ? CustomPaint(painter: _Illustration(scene, id.hashCode))
+            child: path == null
+                ? CustomPaint(painter: _Illustration(item.bootTheme, item.id.hashCode))
                 : Image.file(
-                    File(coverPath!),
+                    File(path),
                     fit: BoxFit.cover,
                     errorBuilder: (_, _, _) => const Center(
                       child: Icon(

@@ -304,12 +304,9 @@ struct Machine {
     }
     bool restore(const Resources &arc, const string &name, const Bookmark &saved) {
         files = &arc;
-        if (!saved.page || saved.count || saved.page > 50000 || !enter(name, false))
+        if (!saved.valid(50000, 0) || !enter(name, false))
             return false;
-        while (mark.page < saved.page)
-            if (!step())
-                return false;
-        return true;
+        return saved.replayLinear(*this);
     }
 };
 
@@ -381,9 +378,7 @@ struct Runtime : Reader<Machine> {
             arc.fingerprint =
                 (arc.fingerprint ^ ocha::runtime::fnv1a(file.code.data(), u32(file.code.size()))) *
                 16777619u;
-        title = ocha_get(env, OCHA_FIELD_TITLE);
-        ocha_set(env, OCHA_FIELD_RUNTIME, "AI6WIN MES");
-        return OCHA_READY;
+        return ready(env, "AI6WIN MES");
     }
 };
 } // namespace ai6win

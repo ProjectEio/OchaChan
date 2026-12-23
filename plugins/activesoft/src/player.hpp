@@ -6,10 +6,7 @@ namespace activesoft {
 struct Runtime : Reader<Player, Program> {
     Runtime() : Reader("activesoft") {}
     int onParse(ocha_session env) {
-        stop();
-        entry = ocha_get(env, OCHA_FIELD_ENTRY);
-        path = ocha_data_dir(env);
-        if (!ocha_valid_path(entry.c_str()))
+        if (!beginParse(env, entry))
             return OCHA_API_ERROR;
         string base = entry.substr(0, entry.rfind('/') + 1);
         Entry script{};
@@ -70,9 +67,7 @@ struct Runtime : Reader<Player, Program> {
             return ocha_index_only(env, "HGO 入口、指令、选择链、媒体或分支地址尚不支持");
         if (!Player::validate(arc))
             return ocha_index_only(env, "HGO 存在无法完成的执行分支或运行超限");
-        title = ocha_get(env, OCHA_FIELD_TITLE);
-        ocha_set(env, OCHA_FIELD_RUNTIME, "A98SYS HGO");
-        return OCHA_READY;
+        return ready(env, "A98SYS HGO");
     }
 };
 } // namespace activesoft

@@ -35,10 +35,7 @@ struct Runtime : Reader<Player, Program> {
         return true;
     }
     int onParse(ocha_session env) {
-        stop();
-        path = ocha_data_dir(env);
-        entry = ocha_get(env, OCHA_FIELD_ENTRY);
-        if (!ocha_valid_path(entry.c_str()))
+        if (!beginParse(env, entry))
             return OCHA_API_ERROR;
         string base = entry.substr(0, entry.rfind('/') + 1);
         constexpr const char *extensions[] = {".dsf",  ".def", ".bmp", ".png", ".jpg",
@@ -94,9 +91,7 @@ struct Runtime : Reader<Player, Program> {
             return ocha_index_only(env, "DSF 存在未完成的路线或执行超限");
         if (!checkMedia(env))
             return ocha_index_only(env, "DSF 引用的图像或声音无法解码");
-        title = ocha_get(env, OCHA_FIELD_TITLE);
-        ocha_set(env, OCHA_FIELD_RUNTIME, "Flying Shine DSF");
-        return OCHA_READY;
+        return ready(env, "Flying Shine DSF");
     }
 };
 } // namespace flyingshine

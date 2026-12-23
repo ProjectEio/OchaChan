@@ -32,18 +32,18 @@ struct Button {
 };
 
 template <class VM, class Store = Resources, class Extension = void,
-          class SaveData = Saves, class Mixer = Sound> struct Reader {
+          class SaveData = Saves, class Mixer = Sound, class Renderer = Stage> struct Reader {
     using Mark = decltype(SaveData::latest);
     const char *saveName;
     explicit Reader(const char *slot) : saveName(slot) {}
     ~Reader() { stop(); }
     Store arc;
     string path, entry, title, cover, theme;
-    Scene previous;
+    decltype(VM::scene) previous;
     float fade = 1;
     double elapsed = 0, previousTime = 0;
     VM player;
-    Stage stage;
+    Renderer stage;
     Mixer sound;
     SaveData saves;
     Panel panel = Panel::None;
@@ -72,6 +72,18 @@ template <class VM, class Store = Resources, class Extension = void,
         path.clear();
         history.clear();
         host = nullptr;
+    }
+    bool beginParse(ocha_session env, string &source) {
+        stop();
+        source = ocha_get(env, OCHA_FIELD_ENTRY);
+        if (!ocha_valid_path(source.c_str())) return false;
+        path = ocha_data_dir(env);
+        return true;
+    }
+    int ready(ocha_session env, const char *runtimeName) {
+        title = ocha_get(env, OCHA_FIELD_TITLE);
+        ocha_set(env, OCHA_FIELD_RUNTIME, runtimeName);
+        return OCHA_READY;
     }
     void volumes() {
         lock_guard<mutex> guard(sound.lock);
@@ -127,18 +139,23 @@ template <class VM, class Store = Resources, class Extension = void,
             if (history.size() > 80)
                 history.pop_front();
         }
-        sound.play(arc, 0, player.scene.music);
-        if constexpr (requires(Extension *ext) { ext->deferVoice(); }) {
-            if (static_cast<Extension *>(this)->deferVoice())
-                sound.play(arc, 1, {});
-            else
+        if constexpr (requires(Extension *ext) { ext->playPageAudio(); }) {
+            static_cast<Extension *>(this)->playPageAudio();
+        } else {
+            sound.play(arc, 0, player.scene.music);
+            if constexpr (requires(Extension *ext) { ext->deferVoice(); }) {
+                if (static_cast<Extension *>(this)->deferVoice())
+                    sound.play(arc, 1, {});
+                else
+                    sound.play(arc, 1, player.scene.voice);
+            } else
                 sound.play(arc, 1, player.scene.voice);
-        } else
-            sound.play(arc, 1, player.scene.voice);
-        if (player.scene.stopEffect || !player.scene.effect.empty())
-            sound.play(arc, 2, player.scene.effect);
+            if (player.scene.stopEffect || !player.scene.effect.empty())
+                sound.play(arc, 2, player.scene.effect);
+        }
         saves.latest = player.mark;
-        if constexpr (!is_void_v<Extension>) static_cast<Extension *>(this)->onPage();
+        if constexpr (requires(Extension *ext) { ext->onPage(); })
+            static_cast<Extension *>(this)->onPage();
         persist();
     }
     void open(const Mark &bookmark, bool fresh = false) {
@@ -174,7 +191,8 @@ template <class VM, class Store = Resources, class Extension = void,
             present();
             return;
         }
-        if constexpr (!is_void_v<Extension>) static_cast<Extension *>(this)->onPage();
+        if constexpr (requires(Extension *ext) { ext->onPage(); })
+            static_cast<Extension *>(this)->onPage();
         message(player.ended ? "剧本已结束" : "遇到暂不支持的剧本指令");
         titleScreen();
     }
@@ -247,7 +265,8 @@ template <class VM, class Store = Resources, class Extension = void,
                 item(OCHA_ACT_HIDE_UI, "隐藏");
             }
         }
-        if constexpr (!is_void_v<Extension>) static_cast<const Extension *>(this)->extraButtons(b);
+        if constexpr (requires(const Extension *ext) { ext->extraButtons(b); })
+            static_cast<const Extension *>(this)->extraButtons(b);
         return b;
     }
 
@@ -286,7 +305,7 @@ template <class VM, class Store = Resources, class Extension = void,
         if (active && dt > 0 && isfinite(dt)) elapsed += min(dt, 1.f) * 1000;
         bool playing = active && any_of(player.scene.sprites.begin(), player.scene.sprites.end(),
                                         [&](auto &item) { return item.second.playing(u64(elapsed)); });
-        if constexpr (!is_void_v<Extension>) {
+        if constexpr (requires(Extension *ext) { ext->customFrame(dt, playing); }) {
             if (static_cast<Extension *>(this)->customFrame(dt, playing)) return;
         }
         sound.update(host, stage.ready);
@@ -305,7 +324,8 @@ template <class VM, class Store = Resources, class Extension = void,
         if (stage.ready && !stage.beginFrame())
             return;
         bool custom = false;
-        if constexpr (!is_void_v<Extension>) custom = static_cast<Extension *>(this)->customScreen();
+        if constexpr (requires(Extension *ext) { ext->customScreen(); })
+            custom = static_cast<Extension *>(this)->customScreen();
         if (custom) {
             // A full-screen overlay owns the entire scene and text layer.
         } else if (atTitle) {
@@ -343,7 +363,8 @@ template <class VM, class Store = Resources, class Extension = void,
             else if (!player.choices.front().label.empty())
                 stage.drawColorRect(0, 0, 1280, 720, 0x7606061a);
         }
-        if constexpr (!is_void_v<Extension>) static_cast<Extension *>(this)->extraDisplay();
+        if constexpr (requires(Extension *ext) { ext->extraDisplay(); })
+            static_cast<Extension *>(this)->extraDisplay();
         const auto visible = buttons();
         OchaControl controls[OCHA_MAX_CONTROLS];
         unsigned count = 0;
@@ -365,6 +386,8 @@ template <class VM, class Store = Resources, class Extension = void,
             bool sel = b.active || pressed == b.command ||
                        (i == focus && (atTitle || panel != Panel::None || b.command >= Option));
             ++i;
+            if constexpr (requires(Extension *ext) { ext->drawHotspot(b, sel); })
+                if (static_cast<Extension *>(this)->drawHotspot(b, sel)) continue;
             if constexpr (requires(Extension *ext) { ext->drawButton(b, sel); }) {
                 static_cast<Extension *>(this)->drawButton(b, sel);
                 continue;
@@ -389,7 +412,7 @@ template <class VM, class Store = Resources, class Extension = void,
     }
 
     void action(int command) {
-        if constexpr (!is_void_v<Extension>)
+        if constexpr (requires(Extension *ext) { ext->extraAction(command); })
             if (static_cast<Extension *>(this)->extraAction(command)) return;
         if (command == OCHA_ACT_BACK || command == Close) {
             if (panel != Panel::None || hidden || automatic)

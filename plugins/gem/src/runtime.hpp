@@ -173,8 +173,6 @@ struct Runtime : BaseReader {
             sound.volume[i] = gain[i] * saves.volume[i] / 5.f;
         return true;
     }
-    void extraButtons(vector<ocha::playback::Button> &) const {}
-    void extraDisplay() {}
     bool extraAction(int action) {
         if (action == OCHA_ACT_QLOAD)
             lastPage = 0;

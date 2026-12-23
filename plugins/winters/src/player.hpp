@@ -7,10 +7,7 @@ namespace winters {
 struct Runtime : Reader<Player, Program> {
     Runtime() : Reader("winters") {}
     int onParse(ocha_session env) {
-        stop();
-        path = ocha_data_dir(env);
-        entry = ocha_get(env, OCHA_FIELD_ENTRY);
-        if (!ocha_valid_path(entry.c_str()))
+        if (!beginParse(env, entry))
             return OCHA_API_ERROR;
         auto full = path + "/" + entry;
         auto base = entry.substr(0, entry.rfind('/') + 1);
@@ -49,9 +46,7 @@ struct Runtime : Reader<Player, Program> {
             }
             return ocha_index_only(env, "Winters ISD 版本、文本表、分支目标或语音暂不支持");
         }
-        title = ocha_get(env, OCHA_FIELD_TITLE);
-        ocha_set(env, OCHA_FIELD_RUNTIME, "Winters IAGS ISD 02");
-        return OCHA_READY;
+        return ready(env, "Winters IAGS ISD 02");
     }
 };
 } // namespace winters

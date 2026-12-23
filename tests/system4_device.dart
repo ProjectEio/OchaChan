@@ -65,13 +65,13 @@ Future<void> _run() async {
 
   try {
     final plugin = '${store.base}/system4.zip';
-    if (store.catalog().isEmpty) store.install(plugin);
+    if ((await store.catalog()).isEmpty) store.install(plugin);
     final idFile = File('${store.base}/game.id');
     if (!idFile.existsSync()) {
       final info = await Engine.inspect('${store.base}/game.zip');
-      if (info?['engine_id'] != 'system4')
+      if (info?.engine?.id != 'system4')
         throw StateError('ZIP preview $info');
-      log('PREVIEW ${info!['fileCount']}');
+      log('PREVIEW ${info!.fileCount}');
       final summary = await Engine.importGame(info, (n, total, name) {});
       log('IMPORT $summary');
       if (summary['playable'] != 'yes') throw StateError('Not launchable');

@@ -185,13 +185,10 @@ struct Machine {
         return false;
     }
     bool restore(const Book &arc, const string &, const Bookmark &saved) {
-        if (saved.count || !saved.page || saved.page > 50000)
+        if (!saved.valid(50000, 0))
             return false;
         book = &arc;
-        while (mark.page < saved.page)
-            if (!step())
-                return false;
-        return true;
+        return saved.replayLinear(*this);
     }
 };
 struct Runtime : Reader<Machine, Book> {
@@ -235,9 +232,7 @@ struct Runtime : Reader<Machine, Book> {
         }
         if (!check.ended)
             return ocha_index_only(env, "YSTB 翻页指令缺失或超限");
-        title = ocha_get(env, OCHA_FIELD_TITLE);
-        ocha_set(env, OCHA_FIELD_RUNTIME, "YU-RIS YSTB");
-        return OCHA_READY;
+        return ready(env, "YU-RIS YSTB");
     }
 };
 } // namespace yuris

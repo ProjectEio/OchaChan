@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -176,6 +177,47 @@ class Scan {
         return reads;
     }
 
+    // Reuse bytes covered by the prefix when the two read ranges overlap.
+    string_view readTail(std::ifstream &stream, uint64_t size, size_t count, string_view start) {
+        count = size_t(std::min<uint64_t>(count, size));
+        if (start.size() == size) return start.substr(start.size() - count);
+
+        const auto missing = size_t(std::min<uint64_t>(count, size - start.size()));
+        const auto overlap = count - missing;
+        if (overlap) std::memcpy(tail.data(), start.data() + start.size() - overlap, overlap);
+        ++tailReads;
+        if (!stream.seekg(-std::streamoff(missing), std::ios::end).read(tail.data() + overlap, missing))
+            return {};
+        return {tail.data(), count};
+    }
+
+    void matchFile(RuleRef ref, const string &entry, const string &name, string_view start, string_view end) {
+        const auto &rule = *ref.rule;
+        if (!matches[ref.module].prefers(ref.rank, position)) return;
+        if (!test(rule, rule.tail ? end.substr(end.size() - rule.tail) : start)) return;
+        if (!rule.companion.empty()) {
+            auto expected = name.substr(0, name.size() - rule.path.size()) + rule.companion;
+            if (!present.contains(expected)) {
+                pending.push_back({ref, entry, std::move(expected), position});
+                return;
+            }
+        }
+        accept(ref, entry, position);
+    }
+
+#if defined(__ANDROID__) || defined(OCHA_WEB_HOST_TEST)
+    struct WebPage {
+        string html, body, root;
+        std::optional<bool> validScripts;
+
+        bool matches(const Detector &rule) {
+            if (body.find(rule.contains) == body.npos || body.find(rule.second) == body.npos) return false;
+            if (!validScripts.has_value()) validScripts = web::scripts(html, body, root);
+            return *validScripts && (rule.asset.empty() || web::regular(root, rule.asset));
+        }
+    };
+#endif
+
   public:
     // Kept per scan so tests can assert I/O work independently of OS cache timing.
     size_t opens = 0, headReads = 0, tailReads = 0;
@@ -199,7 +241,7 @@ class Scan {
 #endif
         fileIndex[extension(file)].append(entry).push_back('\n');
         const bool companion = plan.companions.contains(file);
-        auto [first, last, page] = collect(name, file);
+        const auto reads = collect(name, file);
         if (active.empty() && !companion) return;
 
         const auto path = data + "/" + entry;
@@ -208,70 +250,47 @@ class Scan {
                              std::ios::binary | std::ios::ate);
         const auto length = stream.tellg();
         if (length <= 0) return;
-        const auto size = static_cast<unsigned long long>(length);
+        const auto size = static_cast<uint64_t>(length);
         if (companion) present.insert(name);
         if (active.empty()) return;
 
         // A single open, one shared prefix and at most one non-overlapping tail read.
         string_view start, end;
 #if defined(__ANDROID__) || defined(OCHA_WEB_HOST_TEST)
-        string htmlText, body, root;
-        int validScripts = -1;
-        if (page && size >= 40 && size <= (16u << 20)) {
+        WebPage page;
+        if (reads.page && size >= 40 && size <= (16u << 20)) {
             ++headReads;
-            htmlText.resize(size_t(size));
-            if (!stream.seekg(0).read(htmlText.data(), htmlText.size())) return;
-            start = htmlText;
-            if (htmlText.find('\0') == string::npos) {
-                body = web::asciiLower(htmlText);
-                root = path.substr(0, path.rfind('/') + 1);
+            page.html.resize(size_t(size));
+            if (!stream.seekg(0).read(page.html.data(), page.html.size())) return;
+            start = page.html;
+            if (start.find('\0') == string::npos) {
+                page.body = web::asciiLower(page.html);
+                page.root = path.substr(0, path.rfind('/') + 1);
             }
         }
-#else
-        (void)page;
 #endif
-        if (start.empty() && first) {
+        if (start.empty() && reads.first) {
             ++headReads;
-            first = size_t(std::min<unsigned long long>(first, size));
+            const auto first = size_t(std::min<uint64_t>(reads.first, size));
             if (!stream.seekg(0).read(head.data(), first)) return;
             start = {head.data(), first};
         }
-        if (last) {
-            last = size_t(std::min<unsigned long long>(last, size));
-            if (start.size() == size) {
-                end = start.substr(start.size() - last);
-            } else {
-                ++tailReads;
-                const size_t overlap = size > start.size() + last ? 0 : start.size() + last - size;
-                if (overlap) std::memcpy(tail.data(), start.data() + start.size() - overlap, overlap);
-                if (!stream.seekg(-std::streamoff(last - overlap), std::ios::end)
-                         .read(tail.data() + overlap, last - overlap)) return;
-                end = {tail.data(), last};
-            }
+        if (reads.last) {
+            end = readTail(stream, size, reads.last, start);
+            if (end.empty()) return;
         }
         for (auto ref : active) {
-            const auto &r = *ref.rule;
-            if (size < r.minimum || (!r.page && !matches[ref.module].prefers(ref.rank, position))) continue;
+            if (size < ref.rule->minimum) continue;
 #if defined(__ANDROID__) || defined(OCHA_WEB_HOST_TEST)
-            if (r.page) {
-                if (body.find(r.contains) == body.npos || body.find(r.second) == body.npos) continue;
-                if (validScripts < 0) validScripts = web::scripts(htmlText, body, root);
-                if (!validScripts || (!r.asset.empty() && !web::regular(root, r.asset))) continue;
+            if (ref.rule->page) {
+                if (!page.matches(*ref.rule)) continue;
                 auto &list = pageCandidates[ref.module];
                 if (list.empty() || list.back().position != position)
                     list.push_back({ref.rule, entry, ref.rank, position});
                 continue;
             }
 #endif
-            if (!test(r, r.tail ? end.substr(end.size() - r.tail) : start)) continue;
-            if (!r.companion.empty()) {
-                auto expected = name.substr(0, name.size() - r.path.size()) + r.companion;
-                if (!present.contains(expected)) {
-                    pending.push_back({ref, entry, std::move(expected), position});
-                    continue;
-                }
-            }
-            accept(ref, entry, position);
+            matchFile(ref, entry, name, start, end);
         }
     }
 

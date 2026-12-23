@@ -229,17 +229,11 @@ struct Machine {
         return false;
     }
     bool restore(const Script &s, const string &entry, const Bookmark &saved) {
-        if (!saved.page || saved.page > 50000 || saved.count > 32)
+        if (!saved.valid(50000, 32))
             return false;
         game = &s;
         code = &s.modules.at(entry);
-        while (mark.page < saved.page) {
-            if (!choices.empty() && mark.count >= saved.count)
-                return false;
-            if (!step(choices.empty() ? -1 : int(saved.answers[mark.count])))
-                return false;
-        }
-        return mark.count == saved.count;
+        return saved.replayChoices(*this);
     }
     bool check(u32 &remaining, u32 &bytes, int pick = -1) {
         for (;;) {
@@ -291,9 +285,7 @@ struct Runtime : Reader<Machine, Script> {
         u32 limit = test.budget, bytes = test.storage;
         if (!test.check(limit, bytes) || !test.mark.page)
             return ocha_index_only(env, "IGScript 分支未正常结束或没有输入");
-        title = ocha_get(env, OCHA_FIELD_TITLE);
-        ocha_set(env, OCHA_FIELD_RUNTIME, "Noesis IGScript");
-        return OCHA_READY;
+        return ready(env, "Noesis IGScript");
     }
 };
 } // namespace noesis

@@ -309,16 +309,10 @@ struct Player : State {
         return false;
     }
     bool restore(const Program &p, const string &, const Bookmark &save) {
-        if (!save.page || save.page > 131072 || save.count > save.answers.size())
+        if (!save.valid(131072))
             return false;
         begin(p);
-        while (mark.page < save.page) {
-            if (!choices.empty() && mark.count >= save.count)
-                return false;
-            if (!step(choices.empty() ? -1 : save.answers[mark.count]))
-                return false;
-        }
-        return mark.count == save.count;
+        return save.replayChoices(*this);
     }
     static bool validate(Program &p) {
         Player start;

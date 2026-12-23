@@ -147,57 +147,10 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
                 sound.play(arc, 0, player.scene.music);
             videoLine = -1;
         }
+        if (fileIndex>=0 && pc.ringtoneBus>=2) stopRingtone();
         fileIndex = -1;
     }
-    vector<int> postPages;
-    bool scrolling = false;
-    float postOffset = 0;
-    void resetScroll() {
-        scrolling = false;
-        postOffset = 0;
-    }
-    bool inForum() const {
-        return !hidden && panel == Panel::None && fileIndex < 0 &&
-               ((tab == Forum && detail >= 0) ||
-                (tab == Closed && !atTitle && player.menu == Player::Menu::Forum));
-    }
-    // Keep manual paging and the script's jump targets aligned with the
-    // scrolling text. Stop before leaving the thread or acting on the story.
-    static constexpr float postStride = 304;
-    void tickPost(float dt) {
-        if (!scrolling || inBackground || !inForum() || !isfinite(dt))
-            return;
-        if (sheet + 1 >= int(pages.size())) {
-            resetScroll();
-            return;
-        }
-        postOffset += clamp(dt, 0.f, .25f) * (12 + 3 * min(4u, u32(saves.speed)));
-        if (postOffset >= postStride) {
-            ++sheet;
-            postOffset -= postStride;
-            if (sheet + 1 >= int(pages.size()))
-                resetScroll();
-        }
-    }
-    void drawPosts(float x, float y, float w, float h) {
-        if (size_t(sheet) >= pages.size() || !stage.ready)
-            return;
-        if (!postOffset) {
-            run(pages[sheet], x, y, w, h, 25);
-            return;
-        }
-#if defined(__ANDROID__) || defined(OCHA_TEST_PBUFFER)
-        glEnable(GL_SCISSOR_TEST);
-        glScissor(int(x * stage.surfaceW / 1280), int((720 - y - h) * stage.surfaceH / 720),
-                  int(w * stage.surfaceW / 1280), int(h * stage.surfaceH / 720));
-#endif
-        for (int i = 0; i < 3 && sheet + i < int(pages.size()); ++i)
-            run(pages[sheet + i], x, y - postOffset + i * postStride, w, min(h, postStride - 12),
-                25);
-#if defined(__ANDROID__) || defined(OCHA_TEST_PBUFFER)
-        glDisable(GL_SCISSOR_TEST);
-#endif
-    }
+#include "pc_forum.inl"
     bool seen = false, readingMail = false;
     int returnSheet = 0;
     u32 watching = Player::empty;
@@ -247,7 +200,7 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
         collection.fingerprint = arc.fingerprint;
         if (collection.wallpaper >= min(collection.pictures.size(), arc.wallpaperNames.size()))
             collection.wallpaper = 0;
-        if (collection.tone >= collection.tones.size())
+        if (collection.tone > Settings::silentTone)
             collection.tone = 0;
         records = {};
         if (!runtime::loadSaveFile(directory, recordFile, &records, sizeof records) ||
@@ -313,7 +266,7 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
         return 5000 - min(10u, u32(pc.settings.autoRate)) * 490;
     }
     int onTimer(ocha_session h, ocha_event e) {
-        if (tab != Closed || showing() || fileIndex >= 0 || pc.system || pc.help >= 0 || mobilePanel())
+        if (tab != Closed || showing() || fileIndex >= 0 || pc.system || pc.help >= 0 || mobilePanel() || forumPanel())
             return 0;
         if (automatic == 1 && (isTyping() || entering())) {
             tell(OCHA_NOTICE_TIMER, "150");
@@ -323,7 +276,7 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
         // Do not cut long voiced lines short in auto mode.
         if (pc.settings.sync && automatic == 1 && !player.scene.voice.empty() && elapsed < 120000) {
             lock_guard<mutex> guard(sound.lock);
-            if (sound.running && sound.tracks[1]) {
+            if (sound.device.active() && sound.tracks[1]) {
                 tell(OCHA_NOTICE_TIMER, "180");
                 return 0;
             }
@@ -397,7 +350,7 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
         }
         if (panel == Panel::Settings && touchSetting(e->x, e->y))
             return 0;
-        if (pc.system || pc.help >= 0 || mobilePanel()) {
+        if (pc.system || pc.help >= 0 || mobilePanel() || forumPanel()) {
             pressed = 0;
             for (auto &b : buttons())
                 if (b.hit(e->x, e->y)) {
@@ -417,7 +370,7 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
             action(Pc::CloseTitle);
             return 0;
         }
-        if ((tab != Closed && !atTitle) || videoLine >= 0) {
+        if ((tab != Closed && !atTitle) || fileIndex>=0) {
             pressed = 0;
             for (const auto &b : buttons())
                 if (b.hit(e->x, e->y)) {
@@ -426,6 +379,8 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
                 }
             if (videoLine > 0)
                 action(MoreText);
+            else if(fileIndex>=0)
+                action(BackToMail);
             return 0;
         }
         return Reader::onTouch(h, e);
@@ -453,34 +408,6 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
         }
         return out;
     }
-    void forumPages(u32 id) {
-        resetScroll();
-        pages.clear();
-        postPages.clear();
-        if (id >= arc.threads.size())
-            return;
-        auto stops = arc.forumStops.find(id);
-        string content;
-        auto commit = [&]() {
-            if (content.empty())
-                return;
-            postPages.push_back(int(pages.size()));
-            auto block = paginate(content, 33);
-            pages.insert(pages.end(), block.begin(), block.end());
-            content.clear();
-        };
-        u32 row = 0;
-        for (const auto &line : arc.threads[id]) {
-            if (stops != arc.forumStops.end() &&
-                binary_search(stops->second.begin(), stops->second.end(), row))
-                commit();
-            if (!content.empty())
-                content += char(0);
-            content += line;
-            ++row;
-        }
-        commit();
-    }
     void unlockMail(u32 id) {
         if (id >= arc.mail.size())
             return;
@@ -488,9 +415,9 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
         if (slot >= arc.attachments.size())
             return;
         const auto &files = arc.attachments[slot];
-        for (u32 image : files.images)
-            if (image + 3 < min(arc.wallpaperNames.size(), collection.pictures.size()))
-                collection.pictures[image + 3] = 1;
+        for (u32 wall : files.wallpaper)
+            if (wall < min(arc.wallpaperNames.size(), collection.pictures.size()))
+                collection.pictures[wall] = 1;
         for (u32 tone : files.tones)
             if (tone < collection.tones.size())
                 collection.tones[tone] = 1;
@@ -517,9 +444,15 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
         auto item = attachment();
         if (!item || index < 0 || size_t(index) >= item->count())
             return;
-        if (fileIndex < 0)
+        if (fileIndex < 0) {
             returnSheet = sheet;
+            savedMailFocus=focus;
+        }
+        fileMenu=false;
+        pc.toastTime=0;
         fileIndex = index;
+        pc.previewSeconds=pc.videoReturn=0;
+        pc.phonePopup=Pc::NoPopup;
         if (item->video())
             showVideoLine(item->kind == 0 ? 0 : firstVideoLine);
         records.file(*item, size_t(index));
@@ -529,49 +462,20 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
         if (!item->articles.empty())
             forumPages(item->articles[index]);
         if (!item->tones.empty() && item->tones[index] < arc.tones.size())
-            sound.play(arc, 2, "se/" + to_string(arc.tones[item->tones[index]]));
+            ringPhone(false,true,int(item->tones[index]));
     }
     void backToMail() {
+        pc.videoReturn=videoLine>=0 ? 12.f : 0.f;
         closeFile();
-        focus = 0;
+        focus = savedMailFocus;
+        pc.toastTime=0;
         bool story = tab == Closed;
         u32 id = story ? (readingMail ? player.phone.last : player.target) : u32(detail);
         if (id < arc.mail.size())
             pages = paginate(arc.mail[id].body, story ? 36 : 33, story ? 8 : 10);
         sheet = clamp(returnSheet, 0, max(0, int(pages.size()) - 1));
     }
-    void documentButtons(vector<Button> &buttons) const {
-        if (auto item = attachment(); item && composing < 0) {
-            if (fileIndex >= 0) {
-                buttons = {{BackToMail, "返回邮件", 132, 597, 192, 56}};
-                if (videoLine > 0) {
-                    buttons.insert(buttons.begin(),
-                                   {MoreText, videoLine == lastVideoLine ? "结束" : "下一句", 922,
-                                    597, 206, 56});
-                    if (videoLine > firstVideoLine)
-                        buttons.push_back({PrevText, "上一句", 702, 597, 183, 56});
-                    buttons.push_back({Replay, "重听", 502, 597, 162, 56});
-                    return;
-                }
-                if (fileIndex)
-                    buttons.push_back({PrevFile, "上个附件", 359, 597, 160, 56});
-                if (fileIndex + 1 < int(item->count()))
-                    buttons.push_back({NextFile, "下个附件", 540, 597, 160, 56});
-                if ((!item->images.empty() &&
-                     item->images[fileIndex] + 3 < arc.wallpaperNames.size()) ||
-                    !item->tones.empty())
-                    buttons.push_back({UseFile, item->tones.empty() ? "设为壁纸" : "设为铃声", 924,
-                                       597, 206, 56});
-                if (sheet)
-                    buttons.push_back({PrevText, "上一页", 1010, 270, 146, 48});
-                if (sheet + 1 < int(pages.size()))
-                    buttons.push_back({MoreText, "下一页", 1010, 334, 146, 48});
-            } else
-                buttons.push_back(
-                    {Explore, item->video() ? "播放影像" : "附件 × " + to_string(item->count()),
-                     1018, tab == Closed ? 89.f : 128.f, 160, 48});
-        }
-    }
+#include "pc_attachment.inl"
     void onPage() {
         resetScroll();
         sheet = 0;
@@ -592,8 +496,16 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
                 running[i] = player.loops[i];
             }
         }
-        if (player.menu == Player::Menu::Forum)
+        postNotices.clear();
+        if (player.menu == Player::Menu::Forum) {
             forumPages(player.target);
+            u32 group=player.flag?player.flag:player.target;
+            if (auto it=arc.forumTips.find(group);it!=arc.forumTips.end())
+                for (auto [row,id]:it->second)
+                    if (id<collection.tips.size() && !collection.tips[id])
+                        postNotices.insert(id);
+            postTips();
+        }
         if (player.menu == Player::Menu::Reply ||
             (player.menu == Player::Menu::Phone && player.flag == 46)) {
             u32 id = player.menu == Player::Menu::Reply ? player.target : player.phone.last;
@@ -674,7 +586,7 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
         }
         if (videoLine >= 0) {
             layerTime = inBackground ? 0 : dt;
-            playing =
+            playing |=
                 !inBackground && videoLine < clearSignal && !missingDecoder && !arc.film(6).empty();
             return false;
         }
@@ -755,6 +667,7 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
                 if (collection.pictures[i])
                     rows.push_back(i);
         } else if (item == Ringtone) {
+            rows.push_back(Settings::silentTone);
             for (u32 i = 0; i < min(collection.tones.size(), arc.tones.size()); ++i)
                 if (collection.tones[i])
                     rows.push_back(i);
@@ -790,7 +703,8 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
                 syncRecords();
             }
             collection.tone = id;
-            sound.play(arc, 2, "se/" + to_string(arc.tones[id]));
+            if (id < arc.tones.size())
+                sound.play(arc, 2, "se/" + to_string(arc.tones[id]));
             saveCollection();
             return;
         }
@@ -830,7 +744,7 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
         if (panel != Panel::None || hidden || showing())
             return;
         if (fileIndex >= 0) {
-            documentButtons(buttons);
+            fileButtons(buttons);
             return;
         }
         if (tab == Closed) {
@@ -853,16 +767,6 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
             }
             if (readingMail)
                 buttons = {{ContinueMail, "继续剧情", 520, 583, 240, 58}};
-            documentButtons(buttons);
-            if (inForum() && sheet + 1 < int(pages.size()))
-                buttons.push_back(
-                    {ScrollPosts, scrolling ? "暂停滚动" : "自动滚动", 1028, 159, 150, 48});
-            if (player.menu == Player::Menu::Forum && postPages.size() > 1) {
-                if (sheet)
-                    buttons.push_back({PrevPost, "上一帖", 1028, 371, 150, 48});
-                if (sheet < postPages.back())
-                    buttons.push_back({NextPost, "下一帖", 1028, 432, 150, 48});
-            }
             if (player.menu == Player::Menu::Reply) {
                 for (u32 i = 0; i < player.replies.size(); ++i)
                     buttons[i].label.clear();
@@ -891,10 +795,6 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
         }
         if (detail >= 0) {
             buttons.push_back({ReturnList, "返回列表", 308, 612, 192, 48});
-            documentButtons(buttons);
-            if (inForum() && sheet + 1 < int(pages.size()))
-                buttons.push_back(
-                    {ScrollPosts, scrolling ? "暂停滚动" : "自动滚动", 525, 612, 175, 48});
             if (tab == Wallpaper)
                 buttons.push_back({ApplyWall, "设为壁纸", 878, 612, 210, 48});
             if (sheet)
@@ -983,62 +883,7 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
             viewFile(0);
             return true;
         }
-        if (fileIndex >= 0) {
-            auto item = attachment();
-            if (!item || size_t(fileIndex) >= item->count()) {
-                backToMail();
-                return true;
-            }
-            if (cmd == OCHA_ACT_CONFIRM) {
-                auto choices = buttons();
-                if (size_t(focus) < choices.size())
-                    cmd = choices[focus].command;
-            }
-            if (cmd == OCHA_ACT_BACK || cmd == BackToMail)
-                backToMail();
-            else if (videoLine > 0 && (cmd == MoreText || cmd == OCHA_ACT_RIGHT)) {
-                if (videoLine == lastVideoLine)
-                    backToMail();
-                else
-                    showVideoLine(videoLine + 1);
-            } else if (videoLine > 0 && (cmd == PrevText || cmd == OCHA_ACT_LEFT))
-                showVideoLine(max(firstVideoLine, videoLine - 1));
-            else if (videoLine > 0 && cmd == Replay)
-                showVideoLine(videoLine);
-            else if (cmd == PrevFile || cmd == NextFile)
-                viewFile(fileIndex + (cmd == PrevFile ? -1 : 1));
-            else if (cmd == OCHA_ACT_UP || cmd == OCHA_ACT_DOWN) {
-                int n = int(buttons().size());
-                if (n)
-                    focus = (focus + (cmd == OCHA_ACT_UP ? n - 1 : 1)) % n;
-            } else if (cmd == UseFile) {
-                if (!item->images.empty() &&
-                    item->images[fileIndex] + 3 <
-                        min(arc.wallpaperNames.size(), collection.pictures.size())) {
-                    if (collection.wallpaper != item->images[fileIndex] + 3)
-                        records.give(28);
-                    collection.wallpaper = item->images[fileIndex] + 3;
-                    collection.pictures[collection.wallpaper] = 1;
-                    message("已设置手机壁纸");
-                } else if (!item->tones.empty()) {
-                    if (collection.tone != item->tones[fileIndex])
-                        records.give(29);
-                    collection.tone = item->tones[fileIndex];
-                    collection.tones[collection.tone] = 1;
-                    message("已设置来电铃声");
-                }
-                syncRecords();
-                saveCollection();
-            } else if (cmd == PrevText || cmd == MoreText || cmd == OCHA_ACT_LEFT ||
-                       cmd == OCHA_ACT_RIGHT) {
-                int delta = (cmd == PrevText || cmd == OCHA_ACT_LEFT) ? -1 : 1;
-                if (pages.empty())
-                    viewFile(fileIndex + delta);
-                else
-                    sheet = clamp(sheet + delta, 0, int(pages.size()) - 1);
-            }
-            return true;
-        }
+        if (fileIndex>=0) return fileAction(cmd);
         if (tab != Closed) {
             auto visible = buttons();
             if (cmd == OCHA_ACT_CONFIRM && size_t(focus) < visible.size())
@@ -1077,15 +922,6 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
                 list(Tab(cmd - Tabs));
             return true;
         }
-        if (inForum()) {
-            if (cmd == ScrollPosts) {
-                scrolling = !scrolling && sheet + 1 < int(pages.size());
-                return true;
-            }
-            if (cmd == PrevText || cmd == MoreText || cmd == PrevPost || cmd == NextPost ||
-                cmd == ReturnList)
-                resetScroll();
-        }
         if (cmd == Replay) {
             applyVoice(player.voice);
             sound.play(arc, 1, lastVoice);
@@ -1121,22 +957,6 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
                     unlockMail(player.phone.last);
                     return true;
                 }
-            }
-            if (player.menu == Player::Menu::Forum && (cmd == PrevPost || cmd == NextPost)) {
-                if (cmd == PrevPost) {
-                    auto it = lower_bound(postPages.begin(), postPages.end(), sheet);
-                    if (it != postPages.begin())
-                        sheet = *prev(it);
-                } else {
-                    auto it = upper_bound(postPages.begin(), postPages.end(), sheet);
-                    if (it != postPages.end())
-                        sheet = *it;
-                }
-                return true;
-            }
-            if (player.menu == Player::Menu::Forum &&
-                (cmd == OCHA_ACT_LEFT || cmd == OCHA_ACT_RIGHT)) {
-                return extraAction(cmd == OCHA_ACT_LEFT ? PrevText : MoreText);
             }
             if (player.menu == Player::Menu::Timer) {
                 if (cmd == OCHA_ACT_CONFIRM)
@@ -1283,51 +1103,8 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
         }
         if (panel != Panel::None || hidden)
             return false;
-        if (fileIndex >= 0) {
-            auto item = attachment();
-            if (!item || size_t(fileIndex) >= item->count())
-                return false;
-            tell(OCHA_NOTICE_MODAL, "1");
-            stage.drawColorRect(0, 0, 1280, 720, 0xff09131b);
-            if (videoLine >= 0) {
-                if (videoLine < clearSignal) {
-                    closeupFrame();
-                    if (missingDecoder || !cinema.show(stage, arc.film(6), layerTime, true, true))
-                        label("无法播放影像，请检查影片与解码库", 205, 270, 27, 870, cyan, true);
-                } else if (stage.ready)
-                    stage.picture(arc, "bg/482");
-                stage.drawColorRect(0, 565, 1280, 155, 0xc009131b);
-                if (videoLine > 0) {
-                    auto it = arc.story.find(184);
-                    if (it != arc.story.end() && size_t(videoLine) < it->second.lines.size()) {
-                        stage.drawColorRect(0, 385, 1280, 180, 0xd909131b);
-                        if (stage.ready)
-                            arc.drawLine(stage, it->second.lines[videoLine], 60, 396, 1160, 158);
-                    }
-                    label(to_string(videoLine - firstVideoLine + 1) + " / " +
-                              to_string(lastVideoLine - firstVideoLine + 1),
-                          328, 610, 22, 164, cyan, true);
-                }
-                return true;
-            }
-            stage.drawColorRect(84, 40, 1112, 521, 0xff152534);
-            label("附件    " + to_string(fileIndex + 1) + " / " + to_string(item->count()), 126, 72,
-                  26, 325, cyan);
-            if (!item->images.empty()) {
-                if (stage.ready)
-                    stage.picture(arc, "attachment/" + to_string(item->images[fileIndex]), 431, 62,
-                                  418, 472);
-            } else if (!item->tones.empty()) {
-                label("来电铃声", 373, 175, 30, 524, cyan, true);
-                if (item->tones[fileIndex] < arc.soundNames.size())
-                    run(arc.soundNames[item->tones[fileIndex]], 386, 280, 544, 64, 40);
-                label("试听中", 373, 393, 25, 524, cyan, true);
-            } else if (size_t(sheet) < pages.size()) {
-                label("雷NET翔", 440, 72, 28, 400, cyan, true);
-                label(to_string(sheet + 1) + " / " + to_string(pages.size()), 968, 72, 24, 176,
-                      cyan, true);
-                run(pages[sheet], 135, 140, 820, 372, 25);
-            }
+        if (fileIndex>=0) {
+            attachmentScreen();
             return true;
         }
         if (tab == Closed) {
@@ -1395,9 +1172,7 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
                 run(tip.title, 334, 128, 744, 40, 33);
                 run(tip.reading, 334, 179, 744, 31, 22);
             }
-            if (tab == Forum)
-                drawPosts(335, 130, 810, 352);
-            else if (tab != Inbox && tab != Sent && size_t(sheet) < pages.size())
+            if (tab != Inbox && tab != Sent && size_t(sheet) < pages.size())
                 run(pages[sheet], 335, tab == Tips ? 238 : 130, 810, 352, 25);
             label(to_string(sheet + 1) + " / " + to_string(pages.size()), 1004, 65, 22, 146, cyan,
                   true);
@@ -1471,7 +1246,7 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
         }
         if (hidden || atTitle || panel != Panel::None || tab != Closed || fileIndex >= 0)
             return;
-        if (pc.system || mobilePanel() || pc.help >= 0)
+        if (pc.system || mobilePanel() || forumPanel() || pc.help >= 0)
             return;
         if (entering())
             return;
@@ -1480,88 +1255,6 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
             u32 alpha = u32(clamp(pc.quickTick * 4.f, 0.f, 1.f) * 255);
             pcChip("data01", 74, 146 + 87 * frame, 182, 81, 66, 976.5f, (alpha << 24) | 0xffffff);
         }
-        if (player.menu == Player::Menu::None)
-            return;
-        stage.drawColorRect(76, 61, 1128, 493, 0xfa101e2c);
-        stage.drawColorRect(76, 61, 1128, 4, cyan);
-        if (player.menu == Player::Menu::Forum) {
-            label("@channel", 152, 105, 30, 451, cyan);
-            label(to_string(sheet + 1) + " / " + to_string(pages.size()), 985, 112, 22, 155);
-            drawPosts(152, 169, 824, 338);
-            return;
-        }
-        if (readingMail) {
-            label("MAIL  /  收件箱", 174, 91, 25, 512, cyan);
-            mailPage(player.phone.last, 175, 146, true);
-            return;
-        }
-        if (player.menu == Player::Menu::Timer) {
-            label("电话微波炉（暂定）", 148, 126, 34, 498, cyan);
-            label("输入加热指令", 148, 216, 26, 465);
-            label(digits.empty() ? "_ _ _ _" : digits, 148, 274, 55, 456);
-            label("输入 120# 进行解冻", 148, 409, 25, 460, cyan);
-            return;
-        }
-        if (player.menu == Player::Menu::Phone) {
-            if (stage.ready && arc.find("phone.dds")) {
-                stage.picture(arc, "phone", 122, 104, 238, 385);
-                stage.picture(arc, "wall/" + to_string(collection.wallpaper), 155, 175, 178, 225);
-            }
-            auto type = player.flag;
-            string caption = type == 47   ? "来电"
-                             : type == 54 ? "拨打电话"
-                             : type == 55 ? "D-Mail"
-                                          : "新邮件";
-            label(caption, 408, 117, 36, 665, cyan);
-            if (type == 46 && player.phone.last < arc.mail.size()) {
-                auto &item = arc.mail[player.phone.last];
-                run(item.contact, 406, 200, 485, 38, 31);
-                run(item.subject, 406, 264, 677, 38, 30);
-                label(date(item), 408, 340, 24, 400);
-            } else if (type == 55) {
-                label("发送到过去", 408, 219, 32, 560);
-            } else {
-                if (type == 47) {
-                    if (player.phone.caller < arc.contacts.size()) {
-                        auto &[name, number] = arc.contacts[player.phone.caller];
-                        run(name, 408, 232, 575, 48, 35);
-                        run(number, 408, 312, 575, 38, 25);
-                    } else
-                        label("未知号码", 408, 240, 32, 620);
-                }
-            }
-            if (type == 54 || type == 55) {
-                for (size_t i = 0; i + 1 < player.choices.size(); ++i) {
-                    auto &c = player.choices[i];
-                    if (size_t(c.result) >= arc.contacts.size())
-                        continue;
-                    auto &[name, number] = arc.contacts[c.result];
-                    float y = (type == 55 ? 301 : 195) + i * 52.f;
-                    label(to_string(i + 1), 410, y, 25, 56, cyan);
-                    run(name, 461, y, 300, 37, 28);
-                    run(number, 780, y, 365, 34, 22);
-                }
-            }
-            return;
-        }
-        if (composing >= 0) {
-            label("MAIL  /  确认回复", 174, 91, 25, 512, cyan);
-            mailPage(player.replies[composing], 175, 146, true);
-            return;
-        }
-        bool body = player.menu == Player::Menu::Reply;
-        label(body ? "MAIL  /  收件箱" : "MAIL  /  新邮件", 174, 91, 25, 512, cyan);
-        mailPage(player.target, 175, 146, body);
-        if (!body)
-            return;
-        const auto &item = arc.mail[player.target];
-        for (size_t i = 0; i < player.replies.size(); ++i) {
-            auto &c = player.choices[i];
-            stage.drawColorRect(c.x, c.y, c.w, c.h, 0xff26445a);
-            run(item.keywords[i], c.x + 11, c.y + 14, c.w - 22, 32, 27);
-        }
-        if (!player.replies.empty())
-            label("选择关键词回复", 175, 502, 22, 484, cyan);
     }
 };
 } // namespace

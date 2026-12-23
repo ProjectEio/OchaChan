@@ -7,12 +7,16 @@ void phoneRect(int x, int y, int w, int h, u32 color) {
 void phoneString(const string &line, int x, int y, int width, u32 color = white, int size = 30,
                  bool center = false) {
     if (!stage.ready || line.empty() || width <= 0) return;
-    auto t=stage.texture(arc,"hand/"+line);
-    if (!t.id || !t.w || !t.h) return;
-    float scale=min({size/48.f, float(width)/t.w, 36.f/t.h});
-    float left=x+(center?(width-t.w*scale)*.5f:0);
-    stage.drawQuad(t.id,layout::px(left),layout::px(y),layout::px(t.w*scale),
-                   layout::px(t.h*scale),color,false);
+    int surface=clamp(int(stage.surfaceW),640,1920);
+    float scale=surface/1920.f, unit=1280.f/surface;
+    int pixels=clamp(int(roundf(size*scale)),8,48);
+    int pad=(pixels+31)/32;
+    auto t=stage.texture(arc,"hand/"+to_string(pixels)+"/"+line);
+    if (!t.id || t.w<=u32(2*pad) || t.h<=u32(2*pad)) return;
+    float fit=min({1.f,width*scale/(t.w-2*pad),36.f*scale/(t.h-2*pad)});
+    float left=x*scale+(center?(width*scale-(t.w-2*pad)*fit)*.5f:0.f);
+    stage.drawQuad(t.id,(roundf(left)-pad)*unit,(roundf(y*scale)-pad)*unit,
+                   t.w*fit*unit,t.h*fit*unit,color,false);
 }
 void phoneWord(int id,int x,int y,int width,u32 color=white,int size=30,bool center=false) {
     if (size_t(id)<arc.mobileText.size())
@@ -59,45 +63,35 @@ void phoneStatus(bool network = true) {
     if (phoneUnseen())
         pcChip("phone",832,1292,48,32,1652,178);
 }
-void phoneMenu() {
-    pcChip("phone",2656,284,414,476,1360,217);
-    for (int i=0;i<4;++i) {
-        bool active = i != 2 || hasForum();
+void phoneMenuBackground() {
+    pcChip("phone",2656,284,414,476,1360.5f,217.5f);
+}
+void phoneMenu(int focus) {
+    phoneMenuBackground();
+    for (int i=0;i<4;++i)
         pcChip("phone",2658+i*102,focus==i?1423:1321,99,97,
-               1439+(i%2)*156,282+128*(i/2),active?white:0x70ffffff);
-    }
-    int labels[] = {35,36,37,38};
-    phoneWord(labels[clamp(focus,0,3)],1369,572,396,white,30,true);
+               1431+(i%2)*156,289.5f+128*(i/2));
+    phoneWord(35+clamp(focus,0,3),1388,553,371);
 }
 void phoneSheet(bool settings) {
-    phoneRect(1360,217,414,476,0xffeeeeef);
-    pcChip("phone",2656,settings ? 1060 : 762,414,76,1360,217);
+    phoneMenuBackground();
+    pcChip("phone",2656,763,414,295,1360.5f,217);
+    if (settings) pcChip("phone",2656,1060,414,76,1360.5f,216);
 }
 void phoneSelection(int y, bool chosen, int height = 36) {
     if (chosen)
         phoneRect(1360,y,414,height,mobileBlue);
 }
-void phoneOptions() {
-    phoneSheet(true);
-    if (pc.phone == Pc::Vibrate) {
-        phoneWord(pc.sms?8:7,1370,238,394,white,31,true);
-        for (int i=0;i<4;++i) {
-            int y=307+i*36;
-            phoneSelection(y,i==focus);
-            auto color = i==focus?white:mobileInk;
-            phoneWord(23+i,1381,y+3,332,color);
-            if (i==int(pc.settings.vibration(pc.sms)))
-                pcChip("phone",2435,1010,21,41,1733,y-2);
-        }
-    } else {
-        phoneWord(22,1370,238,394,white,32,true);
-        for (int i=0;i<5;++i) {
-            int y=307+i*36;
-            phoneSelection(y,i==focus);
-            phoneWord(4+i,1380,y+3,377,i==focus?white:mobileInk);
-        }
-        phoneWord(45+clamp(focus,0,4),1376,614,382,0xff46526a,25,true);
+void phoneOptions(bool mail, bool vibe, int focus) {
+    phoneSheet(!mail);
+    int count=mail?2:vibe?4:3;
+    for (int i=0;i<count;++i) {
+        int y=307+i*36;
+        if (i==focus) pcChip("phone",2436,1018,18,24,1386,y+8);
+        phoneWord((vibe?23:mail?0:4)+i,1414,y+3,354,i==focus?0xffff0000:0xff000000,30);
     }
+    int description=vibe?(pc.sms?49:48):(mail?42:45)+clamp(focus,0,count-1);
+    phoneWord(description,1388,553,375);
 }
 void addressList(int position, bool details) {
     mailPaper();
@@ -132,25 +126,82 @@ void storyAddresses(bool prompt) {
     addressList(it==contacts.end()?int(pose.entry):int(it-contacts.begin()),false);
     if (prompt) phoneFileMenu(16);
 }
+void handsetPrompt(int first, int second=-1, int selected=0) {
+    pcChip("phone",2267,251,359,206,1387.5f,386.5f);
+    int line=second<0?0:clamp(selected,0,1);
+    pcChip("phone",2436,1018,18,24,1404.5f,403+36*line);
+    phoneWord(first,1432,398,278,line==0?0xffff0000:0xff000000,30);
+    if (second>=0) phoneWord(second,1432,434,278,line==1?0xffff0000:0xff000000,30);
+}
+void phoneMusic(const string &song,float seconds) {
+    phoneRect(1360,217,414,476,0xff000000);
+    pcChip("phone",879,1291,298,49,1416,306);
+    // 48 marquee lamps run around the edge, one revolution every
+    // eight groups. Each lamp has all eight brightness steps in phone.dds.
+    auto dot=[&](int x,int y,int i){
+        int tone=(i+6-int(seconds*15))&7;
+        pcChip("phone",501+int(roundf(tone*16.5f)),1349,16,16,x-8,y-8);
+    };
+    for(int i=0;i<20;++i) {
+        dot(1394+i*18,281,i);
+        dot(1394+i*18,371,43-i);
+    }
+    for(int i=1;i<5;++i) {
+        dot(1736,281+i*18,19+i);
+        dot(1394,281+i*18,48-i);
+    }
+    phoneString(song,1397,441,348,white,36);
+    pcChip("phone",2332,1060,232,76,1452,570);
+    int elapsed=clamp(int(seconds),0,359999);
+    int time[]={elapsed/36000,elapsed/3600%10,14,elapsed/600%6,elapsed/60%10,14,elapsed/10%6,elapsed%10};
+    for(int i=0;i<8;++i)
+        pcChip("phone",502+time[i]*36,1365,34,48,1420.5f+i*36,537);
+}
 void phoneAssets() {
-    if (tab==Wallpaper && detail>=0 && detail < int(collection.pictures.size())) {
-        stage.picture(arc,"wall/"+to_string(detail),layout::px(1360),layout::px(217),276,layout::px(476));
+    bool wallpaper=tab==Wallpaper;
+    if (!wallpaper && detail>=0 && size_t(detail)<arc.soundNames.size()) {
+        phoneMusic(arc.soundNames[detail],pc.previewSeconds);
         return;
     }
-    phoneSheet(true);
-    phoneWord(tab==Wallpaper?4:pc.sms?6:5,1370,237,394,white,30,true);
-    for (int i=0;i<10 && pc.mobileFirst+i<int(rows.size());++i) {
-        int y=300+36*i;
-        u32 id=rows[pc.mobileFirst+i];
-        bool on = pc.mobileFirst+i == pc.mobileFocus;
-        phoneSelection(y,on);
-        auto &names = tab==Wallpaper?arc.wallpaperNames:arc.soundNames;
-        if (id>=names.size()) continue;
-        phoneString(names[id],1375,y+3,349,on?white:mobileInk);
-        u32 current = tab==Wallpaper ? collection.wallpaper : pc.sms ? pc.settings.smsTone() : collection.tone;
-        if (id==current) pcChip("phone",2435,1010,21,41,1733,y-2);
+    if (wallpaper && detail>=0 && detail < int(collection.pictures.size())) {
+        stage.picture(arc,"wall/"+to_string(detail),layout::px(1360.5f),layout::px(217.5f),276,layout::px(476));
+        return;
     }
-    phoneWord(tab==Wallpaper?76:21,1370,662,394,0xff485a74,26,true);
+    mailPaper();
+    pcChip("phone",2656,143,414,45,1360.5f,217.5f);
+    phoneWord(wallpaper?4:pc.sms?6:5,1409,220,300,white,36);
+    int lines=wallpaper?6:12;
+    int height=wallpaper?72:36;
+    auto pageNumber=to_string(pc.mobileFirst/lines+1)+"/"+to_string((rows.size()+lines-1)/lines);
+    if(wallpaper) pcText(PcText::latin(pageNumber),1708,228,27,60,white,true,false);
+    for (int i=0;i<lines && pc.mobileFirst+i<int(rows.size());++i) {
+        int y=260+height*i;
+        u32 id=rows[pc.mobileFirst+i];
+        if(pc.mobileFirst+i==pc.mobileFocus) phoneRect(1360,y,414,height,0xffffbb96);
+        auto &names = wallpaper?arc.wallpaperNames:arc.soundNames;
+        if (!wallpaper) {
+            auto selected=pc.sms?pc.settings.smsTone():collection.tone;
+            if (id==selected) pcChip("phone",id==Settings::silentTone?2494:2464,1015,24,29,1363.5f,y+4);
+            if(id==Settings::silentTone) {
+                phoneWord(23,1396,y+1,378,0xff000000,36);
+                continue;
+            }
+        }
+        if (id>=names.size()) continue;
+        if (wallpaper) {
+            phoneRect(1360,y+71,414,1,0xff808080);
+            pcChip("pwcgthum",1+(id%12)*63,1+(id/12)*72,62,71,1374,y+1);
+            if (collection.wallpaper==id) {
+                phoneRect(1374,y+1,62,2,0xd0ff0000);
+                phoneRect(1374,y+69,62,2,0xd0ff0000);
+                phoneRect(1374,y+1,2,70,0xd0ff0000);
+                phoneRect(1434,y+1,2,70,0xd0ff0000);
+            }
+        }
+        phoneString(names[id],wallpaper?1450:1390,y+1,wallpaper?320:384,0xff000000,36);
+    }
+    if(pc.phonePopup==Pc::PickWallpaper || pc.phonePopup==Pc::PickTone)
+        handsetPrompt(wallpaper?76:21,22,pc.phoneChoice);
 }
 string letterDate(const Letter &letter) const {
     u32 date=letter.date, time=letter.time;
@@ -255,9 +306,7 @@ void phoneMail(const Letter &item) {
         pcChip("phone",2239,959,414,15,1360,674);
 }
 void phoneFileMenu(int label=11) {
-    pcChip("phone",2267,251,359,206,1387.5f,386.5f);
-    pcChip("phone",2436,1018,18,24,1404.5f,403);
-    phoneWord(label,1432,398,278,0xffff0000,30);
+    handsetPrompt(label);
 }
 void incomingPhone(bool call) {
     pcChip("phone",2656,284,414,476,1360,217);
@@ -310,6 +359,29 @@ void outgoingCall(u32 contact) {
     phoneString(name.empty()?arc.mobileText[3]:name,1388,480,370,white,36);
     phoneNumber(number,1370,534);
 }
+void mailNotice(int message) {
+    pcChip("phone",2239,0,414,241,1360,330);
+    if (int(fmod(pc.clock,1.f)*6)&1)
+        pcChip("phone",2242,1339,86,66,1519,357);
+    else
+        pcChip("phone",2340,1339,78,66,1523,357);
+    phoneWord(message,1360,442,414,0xffff0000,36,true);
+}
+void phoneDraft(const Letter &item) {
+    mailPaper();
+    mailHeading(17);
+    pcChip("phone",2317,1011,36,36,1360,260);
+    pcChip("phone",2356,1011,36,36,1360,296);
+    phoneString(item.contact,1396,261,376,0xff000000,36);
+    phoneString(item.subject,1396,297,376,0xff000000,36);
+    phoneRect(1360,332,414,1,0xff151515);
+    auto lines=letterLayout(item);
+    int top=max(0,int(lines.size())-10);
+    for (int i=top;i<int(lines.size());++i)
+        for (auto &s:lines[i])
+            phoneString(s.text,1372+s.left,336+36*(i-top),390-s.left,mobileInk);
+    if (top) pcChip("phone",2239,943,414,15,1360,333);
+}
 void scriptedPhoneScreen() {
     const auto &pose=currentPhone();
     u32 screen=pose.screen;
@@ -318,12 +390,7 @@ void scriptedPhoneScreen() {
     if (pose.incoming) {
         stage.picture(arc,"wall/"+to_string(collection.wallpaper),layout::px(1360),layout::px(217),
                       276,layout::px(476));
-        pcChip("phone",2239,0,414,241,1360,330);
-        if (int(fmod(pc.clock,1.f)*6)&1)
-            pcChip("phone",2242,1339,86,66,1519,357);
-        else
-            pcChip("phone",2340,1339,78,66,1523,357);
-        phoneWord(9,1360,442,414,0xffff0000,36,true);
+        mailNotice(9);
     } else if (screen==4)
         scriptedInbox();
     else if (screen==25)
@@ -331,16 +398,14 @@ void scriptedPhoneScreen() {
     else if (screen==10)
         outgoingCall(player.phone.caller);
     else if (screen==1)
-        phoneMenu();
+        phoneMenu(clamp(int(pose.menu),0,3));
     else if (screen==6 || screen==39)
         storyAddresses(screen==39);
-    else if (screen==20) {
-        phoneSheet(false);
-        for (int i=0;i<2;++i) {
-            int y=307+36*i;
-            if (i==int(pose.mailbox)) phoneRect(1360,y,414,36,0xffffb993);
-            phoneWord(i,1360,y,414,0xff000000,36);
-        }
+    else if (screen==20)
+        phoneOptions(true,false,clamp(int(pose.mailbox),0,1));
+    else if ((screen==22 || screen==9 || screen==24) && pose.draft<arc.mail.size()) {
+        phoneDraft(arc.mail[pose.draft]);
+        if (screen!=22) mailNotice(screen==9?14:12);
     }
     else if (screen==3) {
         vector<u32> messages;
@@ -348,20 +413,16 @@ void scriptedPhoneScreen() {
             if (*it<arc.mail.size() && !arc.mail[*it].incoming()) messages.push_back(*it);
         displayInbox(messages,true,0,0,false);
     }
-    else if ((screen==19 || screen==24 || screen==26 || screen==5)
-             && player.phone.last<arc.mail.size()) {
-        if (screen==24 || screen==26) {
-            phoneWord(9,1370,414,394,white,30,true);
-            pcChip("phone",2242,1339,86,61,1524,324);
-        } else {
-            phoneMail(arc.mail[player.phone.last]);
-            if (screen==19) phoneFileMenu();
-        }
+    else if ((screen==19 || screen==5) && player.phone.last<arc.mail.size()) {
+        phoneMail(arc.mail[player.phone.last]);
+        if (screen==19) phoneFileMenu();
     } else {
         stage.picture(arc,"wall/"+to_string(collection.wallpaper),layout::px(1360),layout::px(217),
                       276,layout::px(476));
-        if (screen==9 || screen==11 || screen==12 || screen==22 || screen==23) {
-            phoneWord(screen==9?13:15,1370,304,394,white,30,true);
+        if (screen==24 || screen==26 || screen==9)
+            mailNotice(screen==24?12:screen==26?9:14);
+        else if (screen==11 || screen==12 || screen==23) {
+            phoneWord(15,1370,304,394,white,30,true);
             if (player.phone.caller<arc.contacts.size()) {
                 auto &[name,number]=arc.contacts[player.phone.caller];
                 phoneString(name,1370,388,394,white,30,true);
@@ -379,6 +440,28 @@ void mobileTimer() {
     int i=clamp(focus,0,11);
     auto r=layout::phone[34+i];
     pcChip("phone",1032+r.x-708,737+r.y-349,r.w,r.h,r.x,r.y);
+}
+void mailVideoScreen() {
+    if (!stage.ready) return;
+    if (videoLine<clearSignal) {
+        closeupFrame();
+        if (missingDecoder || !cinema.show(stage,arc.film(6),layerTime,true,true))
+            label("无法播放影像，请检查影片与解码库",205,270,27,870,cyan,true);
+    } else {
+        stage.picture(arc,"bg/482");
+    }
+    if(videoLine==0) {
+        // The free-phone video starts while the last message fades out.
+        u32 fade=u32(clamp(255.f-pc.previewSeconds*60*16,0.f,255.f));
+        if (fade && !player.text.empty())
+            drawMessageText(pc.speaker,pc.body,(fade<<24)|0xffffff,false);
+    } else {
+        auto it=arc.story.find(184);
+        if (it!=arc.story.end() && size_t(videoLine)<it->second.lines.size()) {
+            auto [speaker,body]=PcText::split(it->second.lines[videoLine]);
+            drawMessageText(speaker,body,white,false);
+        }
+    }
 }
 void mobileScreen() {
     tell(OCHA_NOTICE_MODAL,"1");
@@ -412,14 +495,14 @@ void mobileScreen() {
     phoneBody();
     phoneStatus();
     if (pc.phone==Pc::Home)
-        phoneMenu();
+        phoneMenu(focus);
     else if (pc.phone==Pc::Standby)
         stage.picture(arc,"wall/"+to_string(collection.wallpaper),layout::px(1360),layout::px(217),
                       276,layout::px(476));
     else if (pc.phone==Pc::Contacts || pc.phone==Pc::ContactDetails)
         addressList(pc.address,pc.phone==Pc::ContactDetails);
-    else if (pc.phone==Pc::SettingsPage || pc.phone==Pc::Vibrate)
-        phoneOptions();
+    else if (pc.phone==Pc::SettingsPage || pc.phone==Pc::Vibrate || pc.phone==Pc::MailPage)
+        phoneOptions(pc.phone==Pc::MailPage,pc.phone==Pc::Vibrate,focus);
     else if (const auto *letter=mobileLetter())
         phoneMail(*letter);
     else if (tab==Inbox || tab==Sent)
@@ -428,12 +511,22 @@ void mobileScreen() {
         phoneAssets();
     else if (phoneEvent())
         incomingPhone(player.menu==Player::Menu::Phone && player.flag==47);
+    if (pc.phonePopup==Pc::OpenAttachment) phoneFileMenu();
     phoneGlass();
     // Opening the free phone only hides the advance gear and the two
     // fast-mode buttons. The underlying text stays above the keypad.
-    drawWords();
+    if(pc.videoReturn>0) {
+        u32 dim=u32(255.f*clamp(pc.videoReturn/12.f,0.f,1.f));
+        u32 tint=(dim<<24)|0xffffff;
+        pcChip("phone2",0,0,1920,1080,0,0,tint);
+        pcChip("phone2",1,1081,829,71,545.5f,0,tint);
+        drawMessageText(pc.speaker,pc.body,((255-dim)<<24)|0xffffff,false);
+    } else drawWords();
+    phoneToastBox();
+}
+void phoneToastBox() {
     if (pc.mobileToast>=0 && pc.toastTime>0) {
-        pcChip("phone",2267,251,359,206,1387,354);
-        phoneWord(pc.mobileToast,1396,438,341,mobileInk,28,true);
+        pcChip("phone",2267,251,359,206,1387.5f,386.5f);
+        phoneWord(pc.mobileToast,1404,411,331,0xff000000,30);
     }
 }

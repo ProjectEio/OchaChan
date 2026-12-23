@@ -9,7 +9,7 @@ class ButtonLayout {
   ButtonLayout(Iterable<OverlayKey> buttons)
     : items = List<OverlayKey>.unmodifiable(buttons) {
     if (items.length > InputSpec.maxButtons) {
-      throw const FormatException('布局最多支持 48 个按键');
+      throw const FormatException('布局最多支持 ${InputSpec.maxButtons} 个按键');
     }
     final index = <String, OverlayKey>{};
     for (final key in items) {
@@ -26,19 +26,19 @@ class ButtonLayout {
 
   factory ButtonLayout.preset(
     TouchPreset preset,
-    List<TouchButtonConfig> buttons,
+    Iterable<OverlayKey> buttons,
     Map<String, List<String>> bindings,
   ) => ButtonLayout([
     for (final b in buttons)
       OverlayKey(
         id: ButtonId.preset(preset.name, b.id),
         label: b.label,
-        keys: List.unmodifiable(bindings[b.code] ?? [b.code]),
-        x: b.xFrac,
-        y: b.yFrac,
-        width: b.size,
-        height: b.isCircle ? b.size : 40,
-        circle: b.isCircle,
+        keys: List.unmodifiable(bindings[b.keys.single] ?? b.keys),
+        x: b.x,
+        y: b.y,
+        width: b.width,
+        height: b.height,
+        circle: b.circle,
       ),
   ]);
 
@@ -81,16 +81,21 @@ class ButtonLayout {
       for (final y in [.68, .34, .86, .5, .17])
         for (final x in [.75, .25, .5, .9, .1]) Offset(x, y),
     ];
-    double nearest(Offset point) => items.fold(2.0, (best, button) {
-      if (button.hidden) return best;
-      final d = (button.position(wide) - point).distanceSquared;
-      return d < best ? d : best;
-    });
-    return positions.firstWhere(
-      (p) => nearest(p) > .0256,
-      orElse: () =>
-          positions.reduce((a, b) => nearest(a) >= nearest(b) ? a : b),
-    );
+    var best = positions.first;
+    var farthest = -1.0;
+    for (final point in positions) {
+      var nearest = double.infinity;
+      for (final button in items) {
+        if (button.hidden) continue;
+        final distance = (button.position(wide) - point).distanceSquared;
+        if (distance < nearest) nearest = distance;
+      }
+      if (nearest > .0256) return point;
+      if (nearest <= farthest) continue;
+      best = point;
+      farthest = nearest;
+    }
+    return best;
   }
 
   OverlayKey create({

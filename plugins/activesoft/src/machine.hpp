@@ -150,16 +150,10 @@ struct Player {
         return false;
     }
     bool restore(const Program &p, const string &, const Bookmark &saved) {
-        if (!saved.page || saved.page > 65536 || saved.count > saved.answers.size())
+        if (!saved.valid(65536))
             return false;
         begin(p);
-        while (mark.page < saved.page) {
-            if (!choices.empty() && mark.count >= saved.count)
-                return false;
-            if (!step(choices.empty() ? -1 : saved.answers[mark.count]))
-                return false;
-        }
-        return mark.count == saved.count;
+        return saved.replayChoices(*this);
     }
     // Follow every answer before letting the host start a game. A bad arm
     // cannot turn into an apparent ending after a player has chosen it.

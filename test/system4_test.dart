@@ -37,7 +37,7 @@ List<int> _ain({bool damage = false}) {
 }
 
 void main() {
-  test('System 4 selects the configured script, validates AI2 and needs Android libraries', () {
+  test('System 4 selects the configured script, validates AI2 and needs Android libraries', () async {
     final root = Directory.systemTemp.createTempSync('ocha-sys4-');
     final port = ReceivePort();
     addTearDown(() {
@@ -46,16 +46,16 @@ void main() {
     });
     final store = Storage(root.path, developerMode: true);
     expect(store.install('build/plugins/system4-win.zip'), 'system4');
-    Map<String, String> check(Map<String, List<int>> files) {
+    Future<Map<String, String>> check(Map<String, List<int>> files) async {
       final z = zip.Archive();
       files.forEach((path, bytes) {
         z.addFile(zip.ArchiveFile(path, bytes.length, bytes));
       });
       final file = File('${root.path}/game.zip')
         ..writeAsBytesSync(zip.ZipEncoder().encode(z));
-      final info = store.inspect(file.path);
-      expect(info['engine_id'], 'system4');
-      final result = store.importGame(info, port.sendPort);
+      final info = await store.inspect(file.path);
+      expect(info.engine?.id, 'system4');
+      final result = await store.importGame(info, port.sendPort);
       expect(result['engine_id'], 'system4');
       expect(result['playable'], 'no');
       return result;
@@ -72,7 +72,7 @@ void main() {
       ('ランス', [0x83, 0x89, 0x83, 0x93, 0x83, 0x58]),
       ('标题', utf8.encode('标题')),
     ]) {
-      final result = check({
+      final result = await check({
         '目录/test/1.afa': archive,
         '目录/backup.ain': _ain(),
         '目录/AliceStart.ini': ini(bytes),
@@ -83,17 +83,17 @@ void main() {
       expect(result['version'], '6');
       expect(result['reason'], contains('Android'));
     }
-    expect(check({'x.afa': archive})['reason'], contains('AFA'));
-    expect(check({'x.ain': _ain(damage: true)})['reason'], contains('损坏'));
+    expect((await check({'x.afa': archive}))['reason'], contains('AFA'));
+    expect((await check({'x.ain': _ain(damage: true)}))['reason'], contains('损坏'));
     expect(
-      check({
+      (await check({
         'nested/AliceStart.ini': ini(ascii.encode('../game')),
         'game.ain': _ain(),
-      })['reason'],
+      }))['reason'],
       contains('CodeName'),
     );
     if (Platform.environment['OCHA_TEST_SYSTEM4_ZIP'] case final String path) {
-      final result = store.importGame(store.inspect(path), port.sendPort);
+      final result = await store.importGame(await store.inspect(path), port.sendPort);
       expect(result['metadata'], endsWith('AliceStart.ini'));
       expect(result['entry'], endsWith('.ain'));
       expect(result['entry'], isNot(endsWith('back.ain')));

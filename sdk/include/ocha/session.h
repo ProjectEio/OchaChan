@@ -5,8 +5,7 @@
 #include <string.h>
 
 static inline int ocha_valid_session(ocha_session s) {
-    const size_t min_size = sizeof(OchaHost);
-    return s && s->abi == OCHA_ABI && s->size >= min_size;
+    return s && s->abi == OCHA_ABI && s->size >= sizeof(OchaHost);
 }
 #define OCHA_HAS_CB(s, f) (ocha_valid_session(s) && (s)->f)
 
@@ -141,7 +140,7 @@ static inline const char *ocha_lib_path(ocha_session s, const char *name) {
     return name && OCHA_HAS_CB(s, lib_path) ? s->lib_path(s->context, name) : NULL;
 }
 static inline void *ocha_lib_open(ocha_session s, const char *name) {
-    if (!name || !OCHA_HAS_CB(s, lib_open) || !OCHA_HAS_CB(s, lib_close))
+    if (!name || !OCHA_HAS_CB(s, lib_open) || !s->lib_close)
         return NULL;
     return s->lib_open(s->context, name);
 }

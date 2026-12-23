@@ -214,25 +214,16 @@ struct Machine {
         return false;
     }
     bool restore(const Program &script, const string &, const Bookmark &save) {
-        if (!save.page || save.count > save.answers.size() || save.page > script.code.size())
+        if (!save.valid(script.code.size()))
             return false;
         program = &script;
-        while (mark.page < save.page) {
-            if (!choices.empty() && mark.count >= save.count)
-                return false;
-            if (!step(choices.empty() ? -1 : int(save.answers[mark.count])))
-                return false;
-        }
-        return save.count == mark.count;
+        return save.replayChoices(*this);
     }
 };
 struct Runtime : Reader<Machine, Program> {
     Runtime() : Reader("circus") {}
     int onParse(ocha_session env) {
-        stop();
-        entry = ocha_get(env, OCHA_FIELD_ENTRY);
-        path = ocha_data_dir(env);
-        if (!ocha_valid_path(entry.c_str()))
+        if (!beginParse(env, entry))
             return OCHA_API_ERROR;
         auto base = entry.substr(0, entry.rfind('/') + 1);
         auto full = path + "/" + entry;
@@ -275,9 +266,7 @@ struct Runtime : Reader<Machine, Program> {
         Machine test;
         if (!arc.parse(source.read()) || !test.restore(arc, entry, Bookmark{1}))
             return ocha_index_only(env, "ADV_TXT 场景指令、行分隔符或标签不支持");
-        title = ocha_get(env, OCHA_FIELD_TITLE);
-        ocha_set(env, OCHA_FIELD_RUNTIME, "Circus ADV_TXT");
-        return OCHA_READY;
+        return ready(env, "Circus ADV_TXT");
     }
 };
 } // namespace circus

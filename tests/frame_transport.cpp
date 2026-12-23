@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <string>
 #include <thread>
 
 using namespace ocha;
@@ -17,6 +18,20 @@ using namespace std;
 namespace fs = std::filesystem;
 
 namespace {
+void queries(const string &plugin, const string &root) {
+    auto call = [&](const char *op, const char *selected) {
+        auto *data = ocha_call(op, root.c_str(), nullptr, selected);
+        assert(data);
+        string value(data);
+        ocha_release(data);
+        return value;
+    };
+    assert(call("catalog_selected", nullptr) == R"({"data":""})");
+    assert(call("formats", "") == R"({"formats":[]})");
+    assert(call("catalog_selected", plugin.c_str()).find("pipeline") != string::npos);
+    assert(call("catalog", nullptr).starts_with(R"({"error":)"));
+}
+
 template <class Run>
 void measure(const char *scenario, const char *mode, Run run) {
     constexpr int iterations = 20000;
@@ -166,6 +181,7 @@ int main(int argc, char **argv) {
     ofstream(root / "data/a.arc") << "data";
     ofstream(root / "index.tsv") << "4\ta.arc\n";
     ofstream(root / "title.txt") << "Example";
+    queries(plugin, root.string());
     frames(plugin, root.string());
     sessions(plugin, root.string());
 }

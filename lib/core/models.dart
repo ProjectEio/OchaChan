@@ -5,6 +5,10 @@ import '../input/button_ids.dart';
 part 'profile.dart';
 part '../input/input_spec.dart';
 
+extension StoredEnum<T extends Enum> on List<T> {
+  T? named(Object? name) => where((value) => value.name == name).firstOrNull;
+}
+
 enum BootSceneTheme {
   matchaWave('matcha_wave', '茶雾波纹'),
   neonPulse('neon_pulse', '赛博脉动'),
@@ -15,8 +19,8 @@ enum BootSceneTheme {
   final String id;
   final String label;
 
-  static BootSceneTheme fromId(String? id) =>
-      values.firstWhere((t) => t.id == id, orElse: () => matchaWave);
+  static BootSceneTheme? fromId(Object? id) =>
+      values.where((theme) => theme.id == id).firstOrNull;
 }
 
 enum ShelfSort {
@@ -28,16 +32,20 @@ enum ShelfSort {
   final String label;
 }
 
+const appName = 'Ocha Chan';
 const appVersion = '1.0.0';
 const appBuild = 10000;
 
 enum PluginKind {
-  engines('引擎插件'),
-  plugins('功能插件');
+  engines('engine', '引擎插件'),
+  plugins('plugin', '功能插件');
 
-  const PluginKind(this.label);
-  final String label;
+  const PluginKind(this.id, this.label);
+  final String id, label;
 }
+
+bool matchesPlugin(String query, String id, String name, String description) =>
+    query.isEmpty || '$id $name $description'.toLowerCase().contains(query);
 
 class OchaPlugin {
   const OchaPlugin(
@@ -60,17 +68,6 @@ class OchaPlugin {
   int get hashCode => name.hashCode;
 }
 
-enum TouchPreset {
-  gamepad('标准手柄', Icons.gamepad_outlined),
-  desktop('桌面键盘', Icons.keyboard_alt_outlined),
-  novel('阅读翻页', Icons.auto_stories_outlined),
-  minimal('极简', Icons.adjust_rounded);
-
-  const TouchPreset(this.label, this.icon);
-  final String label;
-  final IconData icon;
-}
-
 class OchaContainer {
   OchaContainer({
     required this.id,
@@ -82,7 +79,7 @@ class OchaContainer {
     this.coverPath,
     this.favorite = false,
     this.lastOpened = 0,
-    this.metadata = const {},
+    this.recognition = const {},
     ContainerProfile? profile,
   }) : profile = profile ?? ContainerProfile();
 
@@ -97,10 +94,38 @@ class OchaContainer {
   int lastOpened;
   ContainerProfile profile;
 
-  final Map<String, dynamic> metadata;
+  final Map<String, String> recognition;
+
+  factory OchaContainer.fromImport(Map<String, String> game, Color accent) =>
+      OchaContainer(
+        id: game['id']!,
+        name: game['title']!,
+        entry: game['entry']!,
+        recognition: {
+          for (final key in const [
+            'engine_id', 'engine', 'runtime', 'format', 'playable', 'metadata', 'reason',
+          ])
+            if (game[key] case final String value when value.isNotEmpty)
+              key: value,
+        },
+        bootTheme: BootSceneTheme.matchaWave,
+        accentColor: accent,
+        profile: ContainerProfile()
+          ..ratio = ViewRatio.wide
+          ..direction = ScreenDirection.landscape,
+      );
+
+  String get importStatus {
+    final engine = recognition['engine'];
+    if (engine == null || !recognition.containsKey('engine_id')) {
+      return '未识别引擎';
+    }
+    final status = recognition['playable'] == 'yes' ? '入口已验证' : '仅索引';
+    return '$engine · $status';
+  }
 
   Map<String, dynamic> toJson() => {
-    ...metadata,
+    if (recognition.isNotEmpty) 'recognition': recognition,
     'id': id,
     'name': name,
     'entry': entry,
@@ -114,42 +139,22 @@ class OchaContainer {
   };
 
   factory OchaContainer.fromJson(Map<String, dynamic> map) {
-    final String id = map['id'];
-    final String name = map['name'];
     return OchaContainer(
-      id: id,
-      name: name,
+      id: map['id'],
+      name: map['name'],
       coverPath: map['coverPath'],
       entry: map['entry'],
-      bootTheme: BootSceneTheme.fromId(map['scene']),
+      bootTheme: BootSceneTheme.fromId(map['scene']) ?? BootSceneTheme.matchaWave,
       accentColor: Color(map['color']),
       group: map['group'],
       favorite: map['favorite'] ?? false,
       lastOpened: map['lastOpened'] ?? 0,
-      metadata: {
-        if (map['recognition'] case final Map info) 'recognition': info,
+      recognition: {
+        if (map['recognition'] case final Map info)
+          for (final entry in info.entries)
+            if (entry.value case final String value) entry.key: value,
       },
       profile: ContainerProfile.fromJson(map['profile']),
     );
   }
-}
-
-class TouchButtonConfig {
-  TouchButtonConfig({
-    required this.id,
-    required this.code,
-    required this.label,
-    required this.xFrac,
-    required this.yFrac,
-    this.size = 54,
-    this.isCircle = true,
-  });
-
-  final String id;
-  final String code;
-  final String label;
-  double xFrac;
-  double yFrac;
-  final double size;
-  final bool isCircle;
 }

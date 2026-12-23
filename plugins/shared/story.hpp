@@ -481,9 +481,7 @@ struct Story : StoryState {
     }
 
     bool restore(const Resources &files, const string &entry, const Bookmark &target) {
-        if (!target.page || target.page > 100000 || target.count > target.answers.size())
-            return false;
-        if (!start(files, entry))
+        if (!target.valid(100000) || !start(files, entry))
             return false;
         u32 idx = 0;
         while (mark.page < target.page) {

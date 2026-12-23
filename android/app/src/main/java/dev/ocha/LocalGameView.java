@@ -41,14 +41,16 @@ final class LocalGameView implements PlatformView {
         view = browser;
         browser.onFirstFrame = () -> channel.invokeMethod("ready", null);
         channel.setMethodCallHandler((call, result) -> {
-            if (call.method.equals("pause")) {
-                if (Boolean.TRUE.equals(call.arguments)) browser.onPause();
-                else browser.onResume();
-            } else if (call.method.equals("input")) {
-                input((Map<?, ?>) call.arguments);
-            } else {
-                result.notImplemented();
-                return;
+            switch (call.method) {
+                case "pause" -> {
+                    if (Boolean.TRUE.equals(call.arguments)) browser.onPause();
+                    else browser.onResume();
+                }
+                case "input" -> input((Map<?, ?>) call.arguments);
+                default -> {
+                    result.notImplemented();
+                    return;
+                }
             }
             result.success(null);
         });
@@ -57,26 +59,33 @@ final class LocalGameView implements PlatformView {
 
     private void input(Map<?, ?> packet) {
         if (!(packet.get("phase") instanceof String phase)) return;
-        if ("key".equals(packet.get("kind"))) {
-            if (!(packet.get("code") instanceof String key) ||
-                !(packet.get("device") instanceof Number device)) return;
-            int source = switch (device.intValue()) {
-                case 2 -> InputDevice.SOURCE_KEYBOARD;
-                case 3 -> InputDevice.SOURCE_GAMEPAD;
-                default -> 0;
-            };
-            int code = WebKeys.code(key);
-            int action = WebKeys.action(phase);
-            if (source == 0 || code == KeyEvent.KEYCODE_UNKNOWN || action < 0) return;
-            modifiers = WebKeys.modifiers(modifiers, code, action);
-            long now = SystemClock.uptimeMillis();
-            browser.dispatchKeyEvent(new KeyEvent(now, now, action, code,
-                "repeat".equals(phase) ? 1 : 0, KeyEvent.normalizeMetaState(modifiers),
-                KeyCharacterMap.VIRTUAL_KEYBOARD, 0, "cancel".equals(phase) ? KeyEvent.FLAG_CANCELED : 0,
-                source));
-            return;
+        if (!(packet.get("kind") instanceof String kind)) return;
+        switch (kind) {
+            case "key" -> key(packet, phase);
+            case "pointer" -> pointer(packet, phase);
         }
-        if (!"pointer".equals(packet.get("kind"))) return;
+    }
+
+    private void key(Map<?, ?> packet, String phase) {
+        if (!(packet.get("code") instanceof String key) ||
+            !(packet.get("device") instanceof Number device)) return;
+        int source = switch (device.intValue()) {
+            case 2 -> InputDevice.SOURCE_KEYBOARD;
+            case 3 -> InputDevice.SOURCE_GAMEPAD;
+            default -> 0;
+        };
+        int code = WebKeys.code(key);
+        int action = WebKeys.action(phase);
+        if (source == 0 || code == KeyEvent.KEYCODE_UNKNOWN || action < 0) return;
+        modifiers = WebKeys.modifiers(modifiers, code, action);
+        long now = SystemClock.uptimeMillis();
+        browser.dispatchKeyEvent(new KeyEvent(now, now, action, code,
+            "repeat".equals(phase) ? 1 : 0, KeyEvent.normalizeMetaState(modifiers),
+            KeyCharacterMap.VIRTUAL_KEYBOARD, 0, "cancel".equals(phase) ? KeyEvent.FLAG_CANCELED : 0,
+            source));
+    }
+
+    private void pointer(Map<?, ?> packet, String phase) {
         if ("scroll".equals(phase)) {
             browser.scrollBy(((Number)packet.get("scrollX")).intValue(), ((Number)packet.get("scrollY")).intValue());
             return;

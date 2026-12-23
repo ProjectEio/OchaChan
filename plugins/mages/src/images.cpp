@@ -23,6 +23,37 @@ bool png(const Bytes &data, Image &out) {
     return true;
 }
 
+// Depth of field in an event plate. Filter premultiplied RGBA once at
+// upload time. Sliding sums keep the cost independent of the radius.
+static void defocus(Image &out, int radius) {
+    if (radius<=0 || out.w<2 || out.h<2) return;
+    const int window=2*radius+1;
+    vector<u32> temp(out.rgba.size());
+    auto pass=[&](const auto &src,auto &dst,int width,int height) {
+        auto channels=[](u32 c) {
+            return u64(c&255) | (u64(c&0xff00)<<8) | (u64(c&0xff0000)<<16) |
+                   (u64(c&0xff000000)<<24);
+        };
+        for(int y=0;y<height;++y) {
+            const u32 *row=src.data()+size_t(y)*width;
+            u64 sum=0;
+            for(int i=-radius;i<=radius;++i) sum+=channels(row[clamp(i,0,width-1)]);
+            for(int x=0;x<width;++x) {
+                u32 pixel=0;
+                for(int c=0;c<4;++c)
+                    pixel|=u32((((sum>>(16*c))&65535)+radius)/window)<<(8*c);
+                dst[size_t(x)*height+y]=pixel;
+                sum-=channels(row[max(x-radius,0)]);
+                sum+=channels(row[min(x+radius+1,width-1)]);
+            }
+        }
+    };
+    for(int iteration=0;iteration<2;++iteration) {
+        pass(out.rgba,temp,int(out.w),int(out.h));
+        pass(temp,out.rgba,int(out.h),int(out.w));
+    }
+}
+
 bool artwork(const Book &book, unsigned id, Image &out) {
     if (!png(book.read("bg/" + to_string(id)), out))
         return false;
@@ -119,7 +150,7 @@ bool Book::loadFont() {
 
 // The shipped translation replaces the atlas without a Unicode map. Build a
 // premultiplied texture per visible page, shared by dialogue and scrollback.
-bool Book::bitmapText(string_view run, Image &out, vector<Edge> *edges, int wrapPixels, int pitch, int surface, bool handset) const {
+bool Book::bitmapText(string_view run, Image &out, vector<Edge> *edges, int wrapPixels, int pitch, int surface, bool handset, bool centered) const {
     if (alpha.empty() || run.empty() || run.size() > 1024 ||
         wrapPixels < 0 || wrapPixels > 4096 || pitch < cell || pitch > 128)
         return false;
@@ -252,20 +283,30 @@ bool Book::bitmapText(string_view run, Image &out, vector<Edge> *edges, int wrap
         // ADV and backlog use a 51-pixel glyph on a 48-pixel grid. Scaling
         // the complete string changes line breaks and the cursor position.
         // Filter each glyph at surface resolution once per cached line.
-        if (surface < 640 || surface > 1920)
+        if (surface < (centered ? 320 : 640) || surface > 1920)
             return false;
         auto px = [=](int n) { return (n * surface + 960) / 1920; };
-        out.w = px(width + 3);
-        out.h = px(y + cell + 3);
+        // Menus and PHONE position the enlarged glyph about the centre of each
+        // cell (51/48 ink, unchanged 48/24 full and half advances).
+        int pad=centered?(px(cell)+31)/32:0;
+        out.w = centered?px(width)+2*pad:px(width+3);
+        out.h = centered?px(y+cell)+2*pad:px(y+cell+3);
         out.rgba.assign(out.w * out.h, 0);
         for (auto &g : glyphs) {
             int x0 = px(g.x), y0 = px(g.y);
-            int size = max(1, px(g.size == cell ? 51 : g.size));
+            int span = max(1,px(g.size));
+            int size = centered ? span+2*pad : max(1, px(g.size == cell ? 51 : g.size));
             int src = (g.id / columns * fontWidth + g.id % columns) * cell;
             struct Filter { int i, f; };
-            Filter filter[51];
+            Filter filter[52];
             for (int j = 0; j < size; ++j) {
                 int z = clamp((2*j+1) * cell * 128 / size - 128, 0, (cell-1)*256);
+                if(centered) {
+                    // Map output pixel centres into the 48x48 original
+                    // cell. The fractional border is part of the scale.
+                    int mid=(cell-1)*128;
+                    z=clamp(mid+((2*j+1-size)*cell*128*48)/(span*51),0,(cell-1)*256);
+                }
                 int i = min(z / 256, cell - 2);
                 filter[j] = {i, z - i * 256};
             }
@@ -459,8 +500,13 @@ bool Book::decode(const Resources &arc, const string &key, Image &image) {
                                Book::messagePitch);
     if (key.starts_with("mask/"))
         return png(book.read(key),image);
-    if (key.starts_with("hand/"))
-        return book.bitmapText(string_view(key).substr(5),image,nullptr,0,54,0,true);
+    if (key.starts_with("hand/") || key.starts_with("face/")) {
+        int cellPixels=0;
+        auto index=key.find('/',5);
+        if(index==string::npos || index>7 || sscanf(key.c_str()+5,"%d/", &cellPixels)!=1 ||
+           cellPixels<8 || cellPixels>48) return false;
+        return book.bitmapText(string_view(key).substr(index+1),image,nullptr,0,54,cellPixels*40,key[0]=='h',true);
+    }
     if (key.starts_with("text/"))
         return book.bitmapText(string_view(key).substr(5), image);
     if (key.starts_with("actor/")) {
@@ -488,7 +534,17 @@ bool Book::decode(const Resources &arc, const string &key, Image &image) {
         return true;
     }
     unsigned id;
-    return key.starts_with("bg/") && sscanf(key.c_str() + 3, "%u", &id) == 1 &&
-           artwork(book, id, image);
+    if(key.starts_with("art/") && sscanf(key.c_str()+4,"%u",&id)==1)
+        return artwork(book,id,image);
+    if(key.starts_with("depth/")) {
+        unsigned strength=0;
+        if(sscanf(key.c_str()+6,"%u/%u",&strength,&id)!=2 || !strength || strength>16 ||
+           !png(book.read("bg/"+to_string(id)),image)) return false;
+        defocus(image,int((strength*5+4)/8));
+        return true;
+    }
+    // In the story, transparent CG variants sit on other moving planes.
+    // Flattening here would cover the SC3 camera and depth instructions.
+    return key.starts_with("bg/") && png(book.read(key),image);
 }
 } // namespace ocha::mages

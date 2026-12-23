@@ -9,6 +9,64 @@ enum InputMode {
 
   const InputMode(this.label);
   final String label;
+
+  bool get usesKeyboard => this == keyboard || this == strip;
+}
+
+enum TouchPreset {
+  gamepad('标准手柄', Icons.gamepad_outlined, [
+    ('up', 'ArrowUp', '上', .18, .63, 48),
+    ('left', 'ArrowLeft', '左', .01, .72, 48),
+    ('right', 'ArrowRight', '右', .35, .72, 48),
+    ('down', 'ArrowDown', '下', .18, .81, 48),
+    ('y', 'GamepadY', 'Y', .82, .63, 48),
+    ('x', 'GamepadX', 'X', .65, .72, 48),
+    ('b', 'GamepadB', 'B', .99, .72, 48),
+    ('a', 'GamepadA', 'A', .82, .81, 54),
+  ]),
+  desktop('桌面键盘', Icons.keyboard_alt_outlined, [
+    ('key_Escape', 'Escape', 'Esc', .05, .69, 68),
+    ('key_Tab', 'Tab', 'Tab', .35, .69, 68),
+    ('key_ControlLeft', 'ControlLeft', 'Ctrl', .65, .69, 68),
+    ('key_AltLeft', 'AltLeft', 'Alt', .95, .69, 68),
+    ('key_ShiftLeft', 'ShiftLeft', 'Shift', .05, .91, 68),
+    ('key_Space', 'Space', 'Space', .35, .91, 68),
+    ('key_Enter', 'Enter', 'Enter', .65, .91, 68),
+    ('key_Delete', 'Delete', 'Del', .95, .91, 68),
+  ]),
+  novel('阅读翻页', Icons.auto_stories_outlined, [
+    ('auto', 'KeyA', 'AUTO', .04, .80, 58),
+    ('skip', 'Ctrl', 'SKIP', .29, .80, 58),
+    ('log', 'PageUp', 'LOG', .70, .80, 58),
+    ('menu', 'Esc', 'MENU', .96, .80, 58),
+  ]),
+  minimal('极简', Icons.adjust_rounded, [
+    ('a', 'GamepadA', 'A', .97, .76, 60),
+    ('b', 'GamepadB', 'B', .75, .86, 52),
+  ]);
+
+  const TouchPreset(this.label, this.icon, this._buttons);
+  final String label;
+  final IconData icon;
+  final List<(String, String, String, double, double, double)> _buttons;
+
+  Iterable<OverlayKey> buttons(ButtonPositions positions) sync* {
+    final saved = positions[name];
+    final round = this == gamepad || this == minimal;
+    for (final (id, code, caption, x, y, size) in _buttons) {
+      final point = saved?[id];
+      yield OverlayKey(
+        id: id,
+        label: caption,
+        keys: [code],
+        x: point?[0] ?? x,
+        y: point?[1] ?? y,
+        width: size,
+        height: round ? size : 40,
+        circle: round,
+      );
+    }
+  }
 }
 
 enum SurfaceMode {
@@ -31,6 +89,8 @@ abstract final class InputSpec {
     'ShiftLeft',
     'Enter',
   ];
+  static const maxChord = 8;
+  static const maxLabel = 24;
   static const maxButtons = 48;
   static const maxBindings = 128;
   static final _key = RegExp(r'^(?:[A-Za-z0-9_.-]{1,64}|HID:[0-9]{1,10})$');
@@ -41,20 +101,28 @@ abstract final class InputSpec {
     return validKey(value) || (value is String && ButtonId.isTarget(value));
   }
 
-  static List<String> chord(Object? value) {
-    if (value is! List ||
-        value.isEmpty ||
-        value.length > 8 ||
-        !value.every(validTarget) ||
-        value.toSet().length != value.length) {
-      throw const FormatException('组合键需包含 1 至 8 个不同的键名');
+  static String buttonLabel(Object? value) {
+    if (value is! String || value.trim().isEmpty || value.characters.length > maxLabel) {
+      throw const FormatException('按键名称需为 1 至 $maxLabel 个字符');
     }
-    return List<String>.unmodifiable(value);
+    return value;
   }
+
+  static List<String>? tryChord(Object? value) {
+    if (value is! List || value.isEmpty || value.length > maxChord) return null;
+    final keys = <String>{};
+    for (final key in value) {
+      if (!validTarget(key) || !keys.add(key)) return null;
+    }
+    return List.unmodifiable(keys);
+  }
+
+  static List<String> chord(Object? value) => tryChord(value) ??
+      (throw const FormatException('组合键需包含 1 至 $maxChord 个不同的键名'));
 
   static List<OverlayKey> parseButtons(Object? raw) {
     if (raw is! List || raw.length > maxButtons) {
-      throw const FormatException('布局最多支持 48 个按键');
+      throw const FormatException('布局最多支持 $maxButtons 个按键');
     }
     final buttons = <OverlayKey>[];
     final ids = <String>{};
@@ -78,14 +146,8 @@ class ButtonEdit {
   factory ButtonEdit.parse(Object? value) {
     if (value is! Map) throw const FormatException('按键设置无效');
     final label = value['label'];
-    if (label != null &&
-        (label is! String ||
-            label.trim().isEmpty ||
-            label.characters.length > 24)) {
-      throw const FormatException('按键名称无效');
-    }
     return ButtonEdit(
-      label: label as String?,
+      label: label == null ? null : InputSpec.buttonLabel(label),
       keys: value['keys'] == null ? null : InputSpec.chord(value['keys']),
       hidden: value['hidden'] == true,
     );
@@ -143,12 +205,7 @@ class OverlayKey {
     if (data is! Map || !ButtonId.validLocal(data['id'])) {
       throw const FormatException('缺少有效的按键标识');
     }
-    final label = data['label'];
-    if (label is! String ||
-        label.trim().isEmpty ||
-        label.characters.length > 24) {
-      throw const FormatException('按键名称需为 1 至 24 个字符');
-    }
+    final label = InputSpec.buttonLabel(data['label']);
     double field(String name, double min, double max, [double? initial]) {
       final n = data[name] ?? initial;
       if (n is! num || !n.isFinite || n < min || n > max) {
@@ -157,20 +214,14 @@ class OverlayKey {
       return n.toDouble();
     }
 
-    final horizontal = data['landscape'];
     Offset? landscape;
     if (data.containsKey('landscape')) {
-      if (horizontal is! List ||
-          horizontal.length != 2 ||
-          !horizontal.every(
-            (v) => v is num && v.isFinite && v >= 0 && v <= 1,
-          )) {
+      if (data['landscape'] case [final num x, final num y]
+          when x >= 0 && x <= 1 && y >= 0 && y <= 1) {
+        landscape = Offset(x.toDouble(), y.toDouble());
+      } else {
         throw FormatException('按键 $label 的横屏坐标需为两个 0 到 1 之间的数字');
       }
-      landscape = Offset(
-        (horizontal.first as num).toDouble(),
-        (horizontal.last as num).toDouble(),
-      );
     }
     final shape = data['shape'] ?? 'rect';
     if (shape != 'rect' && shape != 'circle') {

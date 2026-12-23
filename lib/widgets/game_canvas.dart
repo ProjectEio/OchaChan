@@ -10,28 +10,35 @@ import '../core/native.dart';
 import '../input/plugin_panel.dart';
 import '../input/runtime_input.dart';
 
+typedef _Launch = ({String entry, String? engine});
+
 /// Zero-copy GPU session controller.
 /// On Android, attaches a SurfaceProducer's ANativeWindow* straight to the plugin
 /// so EGL/GLES3 renders directly into Flutter's External Texture BufferQueue.
 class GameCanvas extends ChangeNotifier {
   static const _surfaceChannel = MethodChannel('dev.ocha/surface');
+  static final _dimensions = RegExp(r'^(\d{1,4})x(\d{1,4})$');
 
-  final int id;
+  // The native input bridge and scene painter share a fixed logical canvas.
+  static const width = 1280, height = 720;
+  static const aspectRatio = width / height;
+
   final NativeSession _session;
+  final _Launch? _launch;
+  int get id => _session.id;
+  bool get isNative => _launch == null;
+  String? get playerEntry => _launch?.engine != null ? _launch?.entry : null;
+  String? get webEntry => _launch?.engine == null ? _launch?.entry : null;
+
   final panel = ValueNotifier<PluginPanel?>(null);
   final ValueChanged<String> notify;
-  int? textureId;
-  String? webEntry;
-  String? playerEntry;
-  String? _playerEngine;
-  VoidCallback? onWebFrame;
+  ({int id, (int, int) size})? _texture;
+  int? get textureId => _texture?.id;
   VoidCallback? onCloseGame;
   VoidCallback? onDisplayMode;
   bool? fullscreen;
-  (int, int)? _bufferSize;
   MethodChannel? _web;
   List<List> _texts = const [];
-  late final double width, height;
   Future<void>? _pending;
   Future<void> _display = Future.value();
   bool _closed = false, paused = false, modal = false;
@@ -40,17 +47,19 @@ class GameCanvas extends ChangeNotifier {
   String? _font;
   int _fontVersion = 0;
 
-  GameCanvas._(this._session, this.id, this.notify);
+  GameCanvas._(this._session, this._launch, this.notify);
 
-  void connectWeb(int viewId) {
+  void connectWeb(int viewId, VoidCallback firstFrame) {
     if (_closed) return;
     _web?.setMethodCallHandler(null);
     _web = MethodChannel('dev.ocha/local-web/$viewId')
       ..setMethodCallHandler((call) async {
-        if (!_closed && call.method == 'error') notify('${call.arguments}');
-        if (!_closed && call.method == 'ready') {
-          onWebFrame?.call();
-          onWebFrame = null;
+        if (_closed) return;
+        switch (call.method) {
+          case 'error':
+            notify('${call.arguments}');
+          case 'ready':
+            firstFrame();
         }
       });
     if (paused) unawaited(_webEvent('pause', true));
@@ -88,32 +97,11 @@ class GameCanvas extends ChangeNotifier {
     ValueChanged<String> notify,
   ) async {
     final (session, result) = await Engine.start(game, plugins);
-    final view = GameCanvas._(session, result['id'] as int, notify);
+    final view = GameCanvas._(session, _destination(result['notifications']), notify);
     try {
-      if (result['notifications'] case final List events
-          when Platform.isAndroid) {
-        for (final event in events) {
-          if (event case ['local_web', final String entry]) {
-            view.webEntry = entry;
-            break;
-          }
-          if (event case [
-            'open_player',
-            final String entry,
-            final String engine,
-          ]) {
-            view._playerEngine = engine;
-            view.playerEntry = entry;
-            break;
-          }
-        }
-      }
-      view.width = (result['width'] as num).toDouble();
-      view.height = (result['height'] as num).toDouble();
-      final native = view.webEntry == null && view.playerEntry == null;
-      if (native && Platform.isAndroid) await view._attachSurface();
+      if (view.isNative && Platform.isAndroid) await view._attachSurface();
       await view._present(result);
-      if (native) session.drive(view._show, view._report);
+      if (view.isNative) session.drive(view._show, view._report);
       return view;
     } catch (_) {
       view.dispose();
@@ -121,7 +109,21 @@ class GameCanvas extends ChangeNotifier {
     }
   }
 
+  static _Launch? _destination(Object? notifications) {
+    if (!Platform.isAndroid || notifications is! List) return null;
+    for (final event in notifications) {
+      switch (event) {
+        case ['local_web', final String entry]:
+          return (entry: entry, engine: null);
+        case ['open_player', final String entry, final String engine]:
+          return (entry: entry, engine: engine);
+      }
+    }
+    return null;
+  }
+
   Future<void> runPlayer(String game, VoidCallback firstFrame) async {
+    final launch = _launch!;
     const channel = MethodChannel('dev.ocha/player');
     channel.setMethodCallHandler((call) async {
       if (!_closed && call.method == 'firstFrame') firstFrame();
@@ -129,8 +131,8 @@ class GameCanvas extends ChangeNotifier {
     try {
       await channel.invokeMethod<void>('run', {
         'game': game,
-        'engine': _playerEngine,
-        'entry': playerEntry,
+        'engine': launch.engine,
+        'entry': launch.entry,
       });
     } finally {
       channel.setMethodCallHandler(null);
@@ -138,8 +140,8 @@ class GameCanvas extends ChangeNotifier {
   }
 
   Future<void> _attachSurface({(int, int)? size}) async {
-    final dims = size ?? (width.toInt(), height.toInt());
-    if (_bufferSize == dims && textureId != null) return;
+    final dims = size ?? (width, height);
+    if (_texture?.size == dims) return;
     final next = await _surfaceChannel.invokeMethod<int>('attach', {
       'session': id,
       'width': dims.$1,
@@ -150,8 +152,7 @@ class GameCanvas extends ChangeNotifier {
       await _surfaceChannel.invokeMethod<void>('detach', {'session': id});
       return;
     }
-    textureId = next;
-    _bufferSize = dims;
+    _texture = (id: next, size: dims);
     if (size != null) notifyListeners();
   }
 
@@ -159,7 +160,7 @@ class GameCanvas extends ChangeNotifier {
   // The renderer can change its pixel density without changing aspect ratio.
   Future<void> _resizeSurface(String value) async {
     if (!Platform.isAndroid || textureId == null) return;
-    final match = RegExp(r'^(\d{1,4})x(\d{1,4})$').firstMatch(value);
+    final match = _dimensions.firstMatch(value);
     if (match == null) return;
     final w = int.parse(match[1]!);
     final h = int.parse(match[2]!);
@@ -175,19 +176,19 @@ class GameCanvas extends ChangeNotifier {
 
   Future<void> _detachSurface() async {
     if (textureId == null) return;
-    textureId = null;
+    _texture = null;
     await _surfaceChannel.invokeMethod<void>('detach', {'session': id});
   }
 
   void input(InputPacket packet) {
-    if (_closed || paused || playerEntry != null) return;
+    if (_closed || paused || (!isNative && _web == null)) return;
     final kind = packet['kind'];
     final phase = packet['phase'];
     if (phase == 'hover') return;
     if (phase == 'move') return _queueMove(packet);
 
     _flushMove();
-    if (webEntry != null) {
+    if (_web != null) {
       if (kind == 'pointer' || kind == 'key') {
         unawaited(_webEvent('input', packet));
       }
@@ -236,7 +237,7 @@ class GameCanvas extends ChangeNotifier {
   }
 
   void _queueMove(InputPacket packet) {
-    if (webEntry == null &&
+    if (_web == null &&
         ((packet['buttons'] ?? 0) == 0 ||
             !_session.handles(NativeEvent.input))) {
       return;
@@ -258,7 +259,7 @@ class GameCanvas extends ChangeNotifier {
     final event = _move;
     _move = null;
     if (event == null || _closed) return;
-    if (webEntry != null) {
+    if (_web != null) {
       unawaited(_webEvent('input', event));
     } else {
       _post(
@@ -335,7 +336,7 @@ class GameCanvas extends ChangeNotifier {
   }
 
   Future<void> _loadFont(Map<String, dynamic> spec) async {
-    final name = 'OchaGame$id-' + (++_fontVersion).toString();
+    final name = 'OchaGame$id-${++_fontVersion}';
     final file = await File(spec['file'] as String).open();
     try {
       await file.setPosition((spec['offset'] as num).toInt());
@@ -371,28 +372,25 @@ class GameCanvas extends ChangeNotifier {
       _font = null;
     }
 
-    final notifications = result['notifications'];
-    if (notifications is List) {
-      for (final raw in notifications) {
-        if (_closed || raw is! List || raw.length < 2) continue;
-        final name = raw[0] as String;
-        final value = raw[1] as String;
-        if (name == 'message') notify(value);
-        if (name == 'fullscreen' && (value == '1' || value == '0')) {
-          fullscreen = value == '1';
-          onDisplayMode?.call();
-        }
-        if (name == 'surface_size') await _resizeSurface(value);
-        if (name == 'close_game' && value == '1') onCloseGame?.call();
-        if (name == 'haptic') {
-          switch (value) {
-            case '1':
-              unawaited(HapticFeedback.lightImpact());
-            case '2':
-              unawaited(HapticFeedback.mediumImpact());
-            case '3':
-              unawaited(HapticFeedback.heavyImpact());
-          }
+    if (result['notifications'] case final List notifications) {
+      for (final event in notifications) {
+        if (_closed) return;
+        switch (event) {
+          case ['message', final String message]:
+            notify(message);
+          case ['fullscreen', final String mode] when mode == '0' || mode == '1':
+            fullscreen = mode == '1';
+            onDisplayMode?.call();
+          case ['surface_size', final String size]:
+            await _resizeSurface(size);
+          case ['close_game', '1']:
+            onCloseGame?.call();
+          case ['haptic', '1']:
+            unawaited(HapticFeedback.lightImpact());
+          case ['haptic', '2']:
+            unawaited(HapticFeedback.mediumImpact());
+          case ['haptic', '3']:
+            unawaited(HapticFeedback.heavyImpact());
         }
       }
     }
@@ -426,7 +424,7 @@ class GameCanvas extends ChangeNotifier {
   @override
   void dispose() {
     _closed = true;
-    onWebFrame = onCloseGame = onDisplayMode = null;
+    onCloseGame = onDisplayMode = null;
     panel.dispose();
     _web?.setMethodCallHandler(null);
     _web = null;
@@ -444,7 +442,7 @@ class ScenePainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     canvas.save();
-    canvas.scale(size.width / game.width, size.height / game.height);
+    canvas.scale(size.width / GameCanvas.width, size.height / GameCanvas.height);
     for (final t in game._texts) {
       final centered = (t[0] as num).toInt() != 0;
       final x = (t[1] as num).toDouble();

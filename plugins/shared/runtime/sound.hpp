@@ -135,11 +135,11 @@ struct Track {
     }
 };
 
-template <size_t Slots> struct SoundMixer {
+template <size_t Slots, class Stream = Track> struct SoundMixer {
     static_assert(Slots >= 3);
     Vorbis lib;
     mutex lock;
-    unique_ptr<Track> tracks[Slots];
+    unique_ptr<Stream> tracks[Slots];
     float volume[3] = {0.36f, 1.0f, 0.65f};
     string currentMusic;
     bool playing = false;
@@ -191,9 +191,9 @@ template <size_t Slots> struct SoundMixer {
         if (bus < 0 || bus >= int(size(tracks))) return;
         if (bus == 0 && currentMusic == name)
             return;
-        unique_ptr<Track> track;
+        unique_ptr<Stream> track;
         if (!name.empty()) {
-            track = make_unique<Track>(lib);
+            track = make_unique<Stream>(lib);
             if (!track->open(arc, name, bus == 0 || repeat))
                 track.reset();
         }

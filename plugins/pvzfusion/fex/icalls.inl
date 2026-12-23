@@ -48,6 +48,7 @@
         {"UnityEngine.Matrix4x4::Perspective_Injected",0xf},
         {"UnityEngine.MonoBehaviour::InvokeDelayed",0xc},
         {"UnityEngine.Object::Destroy",0x2},
+        {"UnityEngine.ParticleSystem/MainModule::set_simulationSpeed_Injected",0x2},
         {"UnityEngine.Physics2D::GetRayIntersectionAll_Internal_Injected",0x8},
         {"UnityEngine.Physics2D::OverlapBoxAll_Internal_Injected",0x8},
         {"UnityEngine.Physics2D::OverlapCircleAll_Internal_Injected",0x4},

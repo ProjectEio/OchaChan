@@ -170,7 +170,7 @@ void albumScreen() {
         stage.drawColorRect(0, 0, 1280, 720, 0xff000000);
         bool portrait = u32(detail) >= albumMail;
         auto t = stage.texture(arc, portrait ? "attachment/" + to_string(detail - albumMail) :
-                                               "bg/" + to_string(detail));
+                                               "art/" + to_string(detail));
         if (t.id && t.w && t.h) {
             float sx = 1280.f / t.w, sy = 720.f / t.h;
             float scale = (portrait ? min(sx, sy) : max(sx, sy)) * (1 + .25f * pc.zoom);

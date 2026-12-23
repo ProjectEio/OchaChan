@@ -25,12 +25,12 @@ List<int> _script({bool supported = true}) {
 }
 
 void main() {
-  test('ZIP paths match native component and UTF-8 byte limits', () {
+  test('ZIP paths match native component and UTF-8 byte limits', () async {
     final temp = Directory.systemTemp.createTempSync('ocha-paths-');
     addTearDown(() => temp.deleteSync(recursive: true));
     final storage = Storage(temp.path, developerMode: true);
     final file = File('${temp.path}/paths.zip');
-    Map<String, dynamic> inspect(String name) {
+    Future<GamePreview> inspect(String name) {
       final archive = zip.Archive()..addFile(zip.ArchiveFile(name, 1, [1]));
       file.writeAsBytesSync(zip.ZipEncoder().encode(archive));
       return storage.inspect(file.path, engines: []);
@@ -38,8 +38,8 @@ void main() {
 
     final prefix = '${'界' * 100}/' * 3;
     final limit = '$prefix${'a' * 121}';
-    expect(inspect(limit)['fileCount'], 1);
-    expect(inspect('目录/chapter..1.txt')['fileCount'], 1);
+    expect((await inspect(limit)).fileCount, 1);
+    expect((await inspect('目录/chapter..1.txt')).fileCount, 1);
     for (final path in [
       '${limit}a',
       '/root',
@@ -49,7 +49,7 @@ void main() {
       'sub/name:stream',
       'sub/tab\tfile',
     ]) {
-      expect(() => inspect(path), throwsFormatException, reason: path);
+      await expectLater(inspect(path), throwsFormatException, reason: path);
     }
   });
 
@@ -73,8 +73,8 @@ void main() {
       ]) {
         final port = ReceivePort();
         addTearDown(port.close);
-        final info = storage.inspect('${temp.path}/$name', engines: []);
-        storage.importGame(info, port.sendPort);
+        final info = await storage.inspect('${temp.path}/$name', engines: []);
+        await storage.importGame(info, port.sendPort);
         port.sendPort.send(null);
         final messages = await port
             .takeWhile((event) => event != null)
@@ -104,6 +104,12 @@ void main() {
           ),
         ),
       );
+      await tester.tap(find.byTooltip('搜索插件'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), '  mAJiRo ');
+      await tester.pumpAndSettle();
+      expect(find.text('Majiro'), findsOneWidget);
+      expect(find.text('Unity'), findsNothing);
       await tester.tap(find.text('Majiro'));
       await tester.pumpAndSettle();
       expect(find.text('识别顺序  2 / 2'), findsOneWidget);
@@ -118,12 +124,15 @@ void main() {
       });
       await tester.pumpAndSettle();
       expect(find.text('识别顺序  1 / 2'), findsOneWidget);
-      expect(Storage(temp.path, developerMode: true).catalog().first[1], 'majiro');
+      expect(
+        (await Storage(temp.path, developerMode: true).catalog()).first[1],
+        'majiro',
+      );
       expect(store.enabled(plugins.last), isTrue);
     },
   );
 
-  test('ZIP hints, engine order, filtering and post-extraction validation', () {
+  test('ZIP hints, engine order, filtering and post-extraction validation', () async {
     final temp = Directory.systemTemp.createTempSync('ocha-import-');
     final port = ReceivePort();
     addTearDown(() {
@@ -134,6 +143,12 @@ void main() {
     for (final id in ['unity', 'majiro']) {
       expect(store.install('build/plugins/$id-win.zip'), id);
     }
+    final module = '${store.plugins}/majiro';
+    expect(File('$module/majiro_media.dll').lengthSync(), greaterThan(0));
+    expect(
+      File('$module/assets/licenses/ffmpeg.txt').readAsStringSync(),
+      contains('FFmpeg'),
+    );
     String sample(Map<String, List<int>> entries, {bool compress = true}) {
       final z = zip.Archive();
       entries.forEach((key, value) {
@@ -156,61 +171,75 @@ void main() {
       'sub/Game_Data/globalgamemanagers': [1, 2, 3],
       'sub/Game_Data/app.info': utf8.encode('Studio\nUnrelated'),
     });
-    var info = store.inspect(mixed);
-    expect(info['engine_id'], 'unity');
-    final result = store.importGame(info, port.sendPort);
+    var info = await store.inspect(mixed);
+    expect(info.engine?.id, 'unity');
+    final result = await store.importGame(info, port.sendPort);
     expect(result['engine_id'], 'majiro');
     expect(result['playable'], 'yes');
     expect(result['format'], 'MjPlainBytecode');
     expect(result['title'], 'sample');
     expect(result['entry'], 'book/MAIN.MJO');
-    store.moveEngine('majiro', -1);
-    expect(Storage(temp.path, developerMode: true).catalog().first[1], 'majiro');
-    expect(store.inspect(mixed)['engine_id'], 'majiro');
-    info = store.inspect(mixed, engines: ['unity']);
-    expect(info['engine_id'], 'unity');
-    final declined = store.importGame(info, port.sendPort);
+    await store.moveEngine('majiro', -1);
+    expect(
+      (await Storage(temp.path, developerMode: true).catalog()).first[1],
+      'majiro',
+    );
+    expect((await store.inspect(mixed)).engine?.id, 'majiro');
+    info = await store.inspect(mixed, engines: ['unity']);
+    expect(info.engine?.id, 'unity');
+    final declined = await store.importGame(info, port.sendPort);
     expect(declined['engine_id'], '');
     expect(declined['playable'], 'no');
-    info = store.inspect(mixed, engines: []);
-    expect(info['engine_id'], isNull);
-    expect(store.importGame(info, port.sendPort)['engine_id'], '');
+    info = await store.inspect(mixed, engines: []);
+    expect(info.engine?.id, isNull);
+    expect((await store.importGame(info, port.sendPort))['engine_id'], '');
     final blocked = sample({
       'main.mjo': _script(supported: false),
       'sub/Game_Data/globalgamemanagers': [1],
     }, compress: false);
-    info = store.inspect(blocked);
-    expect(info['engine_id'], 'majiro');
-    final indexed = store.importGame(info, port.sendPort);
+    info = await store.inspect(blocked);
+    expect(info.engine?.id, 'majiro');
+    final indexed = await store.importGame(info, port.sendPort);
     expect(indexed['playable'], 'no');
     expect(indexed['reason'], isNotEmpty);
     expect(indexed['engine_id'], 'majiro');
-    store.moveEngine('majiro', 1);
+    await store.moveEngine('majiro', 1);
     expect(
-      store.importGame(store.inspect(blocked), port.sendPort)['engine_id'],
+      (await store.importGame(await store.inspect(blocked), port.sendPort))['engine_id'],
       'unity',
     );
     final fake = sample({'data.arc': List.filled(128, 0)});
-    expect(store.inspect(fake)['engine_id'], isNull);
+    expect((await store.inspect(fake)).engine?.id, isNull);
     final candidates = sample({
       'data.arc': List.filled(128, 0),
       'folder/SECOND.ARC': ascii.encode('MajiroArcV3.000\x00'),
     });
     expect(
-      store.inspect(candidates, engines: ['majiro'])['engine_id'],
+      (await store.inspect(candidates, engines: ['majiro'])).engine?.id,
       'majiro',
     );
     final truncated = sample({'data.arc': ascii.encode('MajiroArcV3.000\x00')});
-    info = store.inspect(truncated);
-    expect(info['engine_id'], 'majiro');
-    expect(store.importGame(info, port.sendPort)['engine_id'], '');
+    info = await store.inspect(truncated);
+    expect(info.engine?.id, 'majiro');
+    expect((await store.importGame(info, port.sendPort))['engine_id'], '');
     if (Platform.environment['OCHA_TEST_MAJIRO_ZIP'] case final String file) {
-      final real = store.inspect(file);
-      expect(real['engine_id'], 'majiro');
-      final game = store.importGame(real, port.sendPort);
+      final real = await store.inspect(file);
+      expect(real.engine?.id, 'majiro');
+      final game = await store.importGame(real, port.sendPort);
       expect(game['engine_id'], 'majiro');
       expect(game['playable'], 'yes');
-      expect(game['metadata'], 'game.mjo');
+      expect(game['metadata'], 'start.mjo');
+      final root = store.game(game['id']!);
+      final entries = File('$root/index.tsv').readAsLinesSync();
+      final movies = entries.where(
+        (entry) =>
+            RegExp(r'\.(avi|mpg|wmv)$', caseSensitive: false).hasMatch(entry),
+      );
+      expect(movies, hasLength(6));
+      for (final entry in movies) {
+        final [size, name] = entry.split('\t');
+        expect(File('$root/data/$name').lengthSync(), int.parse(size));
+      }
     }
   }, timeout: const Timeout(Duration(minutes: 4)));
 }

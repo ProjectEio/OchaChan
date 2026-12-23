@@ -7,26 +7,13 @@ import '../widgets/components.dart';
 import '../widgets/cover.dart';
 import 'container_settings.dart';
 
-class CatalogScreen extends StatefulWidget {
-  const CatalogScreen({
-    super.key,
-    required this.store,
-    required this.onOpen,
-    required this.onHideDock,
-  });
-
+class CatalogScreen extends StatelessWidget {
+  const CatalogScreen({super.key, required this.store});
   final OchaStore store;
-  final ValueChanged<OchaContainer> onOpen;
-  final ValueChanged<bool> onHideDock;
 
-  @override
-  State<CatalogScreen> createState() => _CatalogScreenState();
-}
-
-class _CatalogScreenState extends State<CatalogScreen> {
-  Future<void> _applyPlan(ProfilePlan plan) async {
+  Future<void> _applyPlan(BuildContext context, ProfilePlan plan) async {
     FocusScope.of(context).unfocus();
-    final items = widget.store.allContainers;
+    final items = store.allContainers;
     final selected = await showOchaSheet<OchaContainer>(
       context,
       Builder(
@@ -36,19 +23,14 @@ class _CatalogScreenState extends State<CatalogScreen> {
           children: [
             Text(plan.label, style: Theme.of(ctx).textTheme.titleLarge),
             const SizedBox(height: 6),
-            Text(items.isEmpty ? '请先导入 容器' : '选择容器，保存后生效。', style: noteStyle),
+            Text(items.isEmpty ? '请先导入容器' : '选择要应用此方案的容器，保存后生效。', style: noteStyle),
             const SizedBox(height: 12),
             for (final item in items)
               ListTile(
                 contentPadding: EdgeInsets.zero,
                 leading: SizedBox(
                   width: 33,
-                  child: ContainerCover(
-                    item.bootTheme,
-                    id: item.id,
-                    coverPath: item.coverPath,
-                    radius: 6,
-                  ),
+                  child: ContainerCover(item, radius: 6),
                 ),
                 title: Text(item.name, style: titleStyle),
                 trailing: const Icon(Icons.chevron_right_rounded),
@@ -58,32 +40,24 @@ class _CatalogScreenState extends State<CatalogScreen> {
         ),
       ),
     );
-    if (!mounted || selected == null) return;
+    if (!context.mounted || selected == null) return;
     final saved = await Navigator.push<bool>(
       context,
       MaterialPageRoute(
         builder: (_) => ContainerSettingsScreen(
-          store: widget.store,
+          store: store,
           item: selected,
           initialPlan: plan,
         ),
       ),
     );
-    if (mounted && saved == true) {
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(
-            margin: const EdgeInsets.fromLTRB(20, 0, 20, 94),
-            content: Text('已保存「${selected.name}」的设置'),
-          ),
-        );
+    if (context.mounted && saved == true) {
+      showNotice(context, '已保存「${selected.name}」的设置', aboveDock: true);
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final store = widget.store;
     final modules = store.available;
     return OchaPage(
       title: '模块',
@@ -112,7 +86,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
                         SizedBox(
                           width: box.maxWidth / columns,
                           child: Pressable(
-                            onTap: () => _applyPlan(plan),
+                            onTap: () => _applyPlan(context, plan),
                             child: Padding(
                               padding: const EdgeInsets.symmetric(vertical: 11),
                               child: Row(
@@ -176,8 +150,8 @@ class _CatalogScreenState extends State<CatalogScreen> {
             children: [
               SectionTitle(
                 Icons.hub_outlined,
-                '插件模块',
-                trailing: Text('${modules.length} 个模块', style: noteStyle),
+                '已安装插件',
+                trailing: Text('${modules.length} 个', style: noteStyle),
               ),
               const SizedBox(height: 10),
               for (final (i, mod) in modules.indexed) ...[
@@ -197,7 +171,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
                       Expanded(
                         flex: 6,
                         child: Text(
-                          store.enabled(mod) ? '已启用' : '已关闭',
+                          store.enabled(mod) ? '已启用' : '未启用',
                           style: noteStyle.copyWith(fontSize: 12),
                           textAlign: TextAlign.end,
                         ),

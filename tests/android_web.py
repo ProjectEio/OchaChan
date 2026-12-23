@@ -52,6 +52,7 @@ def test(work, serial, offline):
         '-A', assets, '-0', 'zip', '-o', 'unsigned.apk')
     run(java / 'javac.exe', '--release', '17', '-encoding', 'UTF-8', '-cp', android, '-d', 'classes',
         BASE / 'android/app/src/main/java/dev/ocha/GameFiles.java',
+        BASE / 'android/app/src/main/java/dev/ocha/WebFile.java',
         BASE / 'android/app/src/main/java/dev/ocha/LocalGameBrowser.java', BASE / 'tests/android/WebSmoke.java')
     run(java / 'jar.exe', 'cf', 'classes.jar', '-C', 'classes', '.')
     run(java / 'java.exe', '-cp', tools / 'lib/d8.jar', 'com.android.tools.r8.D8', '--lib', android,

@@ -1,5 +1,6 @@
 #pragma once
 #include "../../shared/runtime/resources.hpp"
+#include <memory>
 
 namespace ocha::majiro {
 using namespace ocha::playback;
@@ -27,11 +28,60 @@ inline string scriptFormat(const Entry &file) {
     return n <= file.size - start && le(h + 16) < n ? tag : string();
 }
 
+struct Program;
 struct Archive : Resources {
+    // Script code is immutable. Bookmarks and call frames keep separate cursors.
+    mutable unordered_map<string, shared_ptr<const Program>> programs;
+    mutable size_t codeBytes = 0;
     string root, entry, environment;
     vector<string> scripts;
+    // Function directories are part of the MJO header. The resolved owner
+    // always refers to the version selected by the archive/loose-file order.
+    unordered_map<u32, size_t> functions;
     bool multiple = false;
     u32 version = 0;
+
+    bool indexFunctions() {
+        for (size_t i = 0; i < scripts.size(); ++i) {
+            auto &source = files.at(scripts[i]);
+            u8 h[28];
+            if (runtime::readFileAt(source.path.c_str(), source.offset, h, sizeof h) != sizeof h)
+                return false;
+            u32 n = le(h + 24);
+            if (n > 65536 || n > (source.size - 32) / 8)
+                return false;
+            Bytes directory(n * 8 + 4);
+            if (runtime::readFileAt(source.path.c_str(), u64(source.offset) + sizeof h,
+                                    directory.data(), directory.size()) != int(directory.size()))
+                return false;
+            u32 size = le(directory.data() + 8 * n);
+            for (u32 j = 0; j < n; ++j) {
+                auto row = directory.data() + j * 8;
+                u32 id = le(row);
+                if (!id || le(row + 4) >= size)
+                    continue;
+                auto [it, fresh] = functions.emplace(id, i);
+                if (!fresh)
+                    it->second = scripts.size();
+                if (functions.size() > 500000)
+                    return false;
+            }
+        }
+        return true;
+    }
+    const string *owner(u32 id) const {
+        auto it = functions.find(id);
+        return it != functions.end() && it->second < scripts.size() ? &scripts[it->second] : nullptr;
+    }
+    static const char *movieFormat(string_view name) {
+        if (name.ends_with(".avi"))
+            return "avi";
+        if (name.ends_with(".wmv") || name.ends_with(".asf"))
+            return "asf";
+        if (name.ends_with(".mpg") || name.ends_with(".mpeg"))
+            return "mpeg";
+        return nullptr;
+    }
 
     static unsigned header(const string &path, u8 (&h)[28]) {
         if (runtime::readFileAt(path.c_str(), 0, h, 28) != 28 || memcmp(h, "MajiroArcV", 10) ||
@@ -133,7 +183,7 @@ struct Archive : Resources {
             addAlias(name);
         }
         sort(scripts.begin(), scripts.end());
-        if (scripts.empty())
+        if (scripts.empty() || !indexFunctions())
             return false;
         if (find("majiro.env"))
             environment = config("majiro.env");
@@ -175,7 +225,7 @@ struct Archive : Resources {
                        name.ends_with(".png") || name.ends_with(".webp") ||
                        name.ends_with(".jpg") || name.ends_with(".jpeg") ||
                        name.ends_with(".rc8") || name.ends_with(".bmp") || name.ends_with(".ogg") ||
-                       name.ends_with(".wav")))
+                       name.ends_with(".wav") || movieFormat(name)))
                 continue;
             paths.push_back(std::move(rel));
         }

@@ -45,7 +45,7 @@ Uint8List legacyNames(Uint8List bytes) {
 }
 
 void main() {
-  test('PvZ PC ZIP import, edition selection and missing runtime', () {
+  test('PvZ PC ZIP import, edition selection and missing runtime', () async {
     final root = Directory.systemTemp.createTempSync('ocha-pvz-');
     final port = ReceivePort();
     addTearDown(() {
@@ -54,11 +54,11 @@ void main() {
     });
     final store = Storage(root.path, developerMode: true);
     expect(store.install('build/plugins/pvz-win.zip'), 'pvz');
-    Map<String, String> check(
+    Future<Map<String, String>> check(
       Map<String, List<int>> files, {
       bool preview = true,
       bool legacy = false,
-    }) {
+    }) async {
       final archive = zip.Archive();
       files.forEach((name, bytes) {
         archive.addFile(zip.ArchiveFile(name, bytes.length, bytes));
@@ -66,16 +66,16 @@ void main() {
       final encoded = Uint8List.fromList(zip.ZipEncoder().encode(archive));
       final file = File('${root.path}/pc.zip')
         ..writeAsBytesSync(legacy ? legacyNames(encoded) : encoded);
-      final info = store.inspect(file.path);
-      if (preview) expect(info['engine_id'], 'pvz');
-      final result = store.importGame(info, port.sendPort);
+      final info = await store.inspect(file.path);
+      if (preview) expect(info.engine?.id, 'pvz');
+      final result = await store.importGame(info, port.sendPort);
       expect(result['playable'], 'no');
       return result;
     }
 
     final pak = Uint8List(8192)
       ..setAll(0, [0x37, 0xbd, 0x37, 0x4d, 0xf7, 0xf7, 0xf7, 0xf7]);
-    final original = check({
+    final original = await check({
       'Outer/Book/MAIN.PAK': pak,
       'Outer/Book/PlantsVsZombies.EXE': pe(),
       'Outer/Book/修改器.exe': pe(),
@@ -85,19 +85,19 @@ void main() {
     expect(original['entry'], 'Outer/Book/PlantsVsZombies.EXE');
     expect(original['metadata'], 'Outer/Book/MAIN.PAK');
     expect(original['reason'], contains('FEX'));
-    final oldZip = check({
+    final oldZip = await check({
       'Outer/XXXXXX1.36.exe': pe(),
       'Outer/main.pak': pak,
     }, legacy: true);
     expect(oldZip['entry'], 'Outer/非常屑1.36.exe');
     expect(oldZip['format'], '植物大战僵尸屑版');
-    final unflagged = check({
+    final unflagged = await check({
       'éé/PlantsVsZombies.exe': pe(),
       'éé/main.pak': pak,
     }, legacy: true);
     expect(unflagged['entry'], 'éé/PlantsVsZombies.exe');
 
-    final mod = check({
+    final mod = await check({
       '游戏/PlantsVsZombies.exe': pe(),
       '游戏/植物大战僵尸屑版.exe': pe(),
       '游戏/Properties/Resources.xml': utf8.encode('<ResourceManifest/>'),
@@ -108,11 +108,11 @@ void main() {
     expect(mod['metadata'], '游戏/Properties/Resources.xml');
     expect(mod['reason'], contains('FEX'));
     expect(
-      check({'屑版/PlantsVsZombies.exe': pe(), '屑版/main.pak': pak})['format'],
+      (await check({'屑版/PlantsVsZombies.exe': pe(), '屑版/main.pak': pak}))['format'],
       '植物大战僵尸屑版',
     );
     for (final file in ['植物大战僵尸（屑版）.exe', 'PvZ-屑版重置v1.01.exe']) {
-      final named = check({'main.pak': pak, file: pe()});
+      final named = await check({'main.pak': pak, file: pe()});
       expect(named['format'], '植物大战僵尸屑版');
       expect(named['entry'], file);
     }
@@ -120,7 +120,7 @@ void main() {
       ['非常屑1.3.exe', '非常屑1.36.exe'],
       ['非常屑1.36.exe', '非常屑1.3.exe'],
     ]) {
-      final multi = check({
+      final multi = await check({
         '屑版/main.pak': pak,
         '屑版/非常屑1.37.exe': pe(machine: 0x8664),
         '屑版/非常屑修改器2.0.exe': pe(),
@@ -137,25 +137,25 @@ void main() {
       pe().sublist(0, 200),
     ]) {
       expect(
-        check({'PlantsVsZombies.exe': invalid, 'main.pak': pak})['reason'],
+        (await check({'PlantsVsZombies.exe': invalid, 'main.pak': pak}))['reason'],
         contains('32 位'),
       );
     }
     expect(
-      check({'a/PlantsVsZombies.exe': pe(), 'b/main.pak': pak})['reason'],
+      (await check({'a/PlantsVsZombies.exe': pe(), 'b/main.pak': pak}))['reason'],
       contains('main.pak'),
     );
     expect(
-      check({
+      (await check({
         'PlantsVsZombies.exe': pe(),
         'main.pak': pak.sublist(0, 20),
-      })['reason'],
+      }))['reason'],
       contains('main.pak'),
     );
-    expect(check({'Arcade.exe': pe()}, preview: false)['engine_id'], '');
-    expect(check({'main.pak': pak, 'setup.exe': pe()})['engine_id'], '');
+    expect((await check({'Arcade.exe': pe()}, preview: false))['engine_id'], '');
+    expect((await check({'main.pak': pak, 'setup.exe': pe()}))['engine_id'], '');
     expect(
-      check({'main.pak': Uint8List(4096)}, preview: false)['engine_id'],
+      (await check({'main.pak': Uint8List(4096)}, preview: false))['engine_id'],
       '',
     );
   });

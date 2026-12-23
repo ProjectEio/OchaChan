@@ -1,7 +1,7 @@
 // Optional host regression for the publisher's Taskforce trial. The second
 // argument is a locally imported game folder, including index.tsv.
 #include "trial_display.hpp"
-#include "../plugins/taskforce/src/player.hpp"
+#include "../plugins/taskforce/src/ui.hpp"
 #include <cassert>
 #include <iostream>
 #include <string>
@@ -14,6 +14,40 @@ int main(int argc, char **argv) {
     assert(info.find("engine_id\ttaskforce\n") != info.npos &&
            info.find("playable\tyes\n") != info.npos);
     host.open(argv[2]);
+    taskforce::Assets data;
+    auto base = string(argv[2]) + "/data/Game/";
+    assert(data.load(base + "taskforce.xml", base + "musume_trial.dat"));
+    auto globals = [&] {
+        taskforce::SaveData saved{};
+        if (ocha::runtime::loadSaveFile(argv[2], "taskforce", &saved, sizeof saved) &&
+            saved.format == 1 && saved.fingerprint == data.fingerprint)
+            return saved.globals;
+        return taskforce::Globals{};
+    };
+    const auto origin = globals();
+    auto opening = [&](const taskforce::Globals &state) {
+        taskforce::Player vm;
+        vm.begin(data, true);
+        vm.mark.origin = state;
+        assert(state.apply(vm.values));
+        bool pressed = false;
+        for (unsigned i = 0; i < 48; ++i) {
+            assert(vm.advance(vm.choiceCount() ? 0 : -1));
+            if (vm.stop == taskforce::Stop::Buttons) {
+                assert(!pressed && vm.buttons.size() == 3);
+                pressed = true;
+            } else if (vm.stop == taskforce::Stop::Options) {
+                assert(pressed && vm.choiceCount() == 2);
+                return true;
+            } else if (vm.stop == taskforce::Stop::Text) {
+                assert(pressed);
+                return false;
+            }
+        }
+        assert(false);
+        return false;
+    };
+    bool unlocked = opening(origin);
     TrialDisplay display(host);
     display.muteTaskforce();
     display.attach(false);
@@ -48,6 +82,14 @@ int main(int argc, char **argv) {
     string first;
     for (int i = 0; i < 128; ++i)
         first = frame();
+    if (unlocked) {
+        // After completion the title offers an extra two-way branch before
+        // the prologue. Pick its first answer and let the intro finish.
+        assert(first.size() > 64);
+        key("Enter");
+        for (int i = 0; i < 65; ++i)
+            first = frame();
+    }
     assert(first.size() > 64);
     assert(key("F5") == first);
     auto second = key("Enter");
@@ -81,11 +123,10 @@ int main(int argc, char **argv) {
     } else
         assert(menu.find("语音    关") != string::npos);
     key("Escape");
-    taskforce::Assets data;
-    auto base = string(argv[2]) + "/data/Game/";
-    assert(data.load(base + "taskforce.xml", base + "musume_trial.dat"));
     taskforce::Player expected;
     expected.begin(data, false);
+    expected.mark.origin = origin;
+    assert(origin.apply(expected.values));
     assert(expected.advance());
     unsigned picks = 0, selections = 0, pages = 0;
     auto visible = frame();
@@ -96,9 +137,11 @@ int main(int argc, char **argv) {
             assert(visible.size() > 32);
         }
         if (expected.choiceCount()) {
-            ++picks;
             pick = 0;
-            if (expected.stop == taskforce::Stop::Options) {
+            bool prelude = !pages && unlocked && expected.stop == taskforce::Stop::Options;
+            if (!prelude)
+                ++picks;
+            if (expected.stop == taskforce::Stop::Options && !prelude) {
                 ++selections;
                 if (selections == 4 || picks == 29)
                     pick = 1;
@@ -121,6 +164,7 @@ int main(int argc, char **argv) {
     key("F10");
     assert(key("Enter").find("语音    开") != string::npos);
     host.dispatch(e);
+    assert(opening(globals()));
     cout << "PASS Taskforce host replayed " << pages
-         << " pages through final quit with voice disabled" << endl;
+         << " pages through final quit with voice disabled, unlocked menu=" << unlocked << endl;
 }

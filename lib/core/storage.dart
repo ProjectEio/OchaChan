@@ -6,43 +6,30 @@ import 'dart:math';
 import 'package:archive/archive.dart' as zip;
 import 'package:fast_gbk/fast_gbk.dart' show gbk;
 
+import 'archive_path.dart';
 import 'document.dart';
+import 'manifest.dart';
 import 'native.dart';
 import 'trust.dart';
 
 typedef Progress = void Function(int bytes, int total, String file);
 
-final _pluginId = RegExp(r'^[a-z][a-z0-9_-]{0,59}$');
-final _gameId = RegExp(r'^g-[0-9a-f-]+$');
+typedef EngineHint = ({String id, String name});
+typedef GamePreview = ({
+  String name,
+  String path,
+  int fileCount,
+  int totalBytes,
+  int stamp,
+  List<String> engineIds,
+  EngineHint? engine,
+});
+
+final _gameId = RegExp(r'^g-[0-9a-f-]{1,60}$');
 final _extension = RegExp(r'^[a-z0-9]{1,16}(\.[a-z0-9]{1,12})?$');
 
-// Same relative path rules as ocha_valid_path_n, before writing any files.
-bool _validPath(String path) {
-  const limit = 1024, slash = 0x2f, backslash = 0x5c, colon = 0x3a;
-  if (path.length > limit) return false;
-  var start = 0;
-  for (var i = 0; i <= path.length; i++) {
-    if (i == path.length || path.codeUnitAt(i) == slash) {
-      final length = i - start;
-      if (length == 0 ||
-          length == 1 && path.startsWith('.', start) ||
-          length == 2 && path.startsWith('..', start)) {
-        return false;
-      }
-      start = i + 1;
-    } else {
-      final c = path.codeUnitAt(i);
-      if (c < 32 || c == backslash || c == colon) return false;
-    }
-  }
-  // A UTF-16 code unit needs at most three UTF-8 bytes.
-  return path.length * 3 <= limit || utf8.encode(path).length <= limit;
-}
-
 String _validId(String id) {
-  if (!_pluginId.hasMatch(id) || id == 'auto' || id == 'direct') {
-    throw const FormatException('插件 ID 无效');
-  }
+  if (!validPluginId(id)) throw const FormatException('插件 ID 无效');
   return id;
 }
 
@@ -116,8 +103,8 @@ abstract class _GameInput {
     return text.toString();
   }
 
-  Map<String, String> preview(List<dynamic> rules) {
-    if (rules.isEmpty) return const {};
+  EngineHint? preview(List<dynamic> rules) {
+    if (rules.isEmpty) return null;
     // Index only requested names and suffixes. Keep the rule order independent
     // of archive order, including compound extensions such as .p8.png.
     final matches = {for (final rule in rules) rule[2] as String: <int>[]};
@@ -144,13 +131,13 @@ abstract class _GameInput {
           if (cache.length >= 64 && !cache.containsKey(i)) continue;
           final bytes = cache.putIfAbsent(i, () => prefixAt(i));
           if (bytes.length < prefix.length ||
-              !prefix.asMap().entries.every((p) => p.value == bytes[p.key]))
+              !prefix.indexed.every((p) => p.$2 == bytes[p.$1]))
             continue;
         }
-        return {'engine_id': rule[0], 'engine': rule[1]};
+        return (id: rule[0] as String, name: rule[1] as String);
       }
     }
-    return const {};
+    return null;
   }
 }
 
@@ -160,7 +147,7 @@ class _SingleFile extends _GameInput {
   _SingleFile(this.input, this.name) : size = input.length {
     if (name.length > 255 ||
         name.contains('/') ||
-        !_validPath(name) ||
+        !validArchivePath(name) ||
         size <= 0 ||
         size > (32 << 30)) {
       throw const FormatException('文件名或文件大小无效');
@@ -236,7 +223,7 @@ class _Archive extends _GameInput {
         throw FormatException('ZIP 路径不一致  ${e.filename}');
       }
       final name = plugin ? e.filename : _gameZipName(input, e);
-      if (!_validPath(name) ||
+      if (!validArchivePath(name) ||
           !seen.add(name.toLowerCase()) ||
           (e.externalFileAttributes >> 16) & 0xf000 == 0xa000) {
         throw FormatException('ZIP 路径无效或重复  $name');
@@ -354,27 +341,39 @@ class Storage {
     for (final ext in gameExtensions) ext: ext != 'zip',
   };
 
-  static String? standaloneSuffix(String name) {
-    final ext = _suffix(name, _builtInFormats);
-    return ext != null && _builtInFormats[ext] == true ? '.$ext' : null;
+  // Ignore other ABIs without changing the saved order or removing user data.
+  Map<String, String>? _manifest(String id) {
+    final file = File('$plugins/$id/ocha.ini');
+    if (!file.existsSync()) return null;
+    try {
+      final fields = readPluginManifest(file);
+      return fields['abi'] == '$pluginAbi' ? fields : null;
+    } on FormatException {
+      // Isolate a damaged installation from the rest of the catalog.
+      return null;
+    }
+  }
+
+  Future<Map<String, Map<String, String>>> _selected(Iterable<String> ids) async {
+    final selected = <String, Map<String, String>>{};
+    for (final id in ids) {
+      final fields = _manifest(_validId(id));
+      if (fields != null && await _allowed(id)) selected[id] = fields;
+    }
+    return selected;
   }
 
   // true keeps the original file, false reads a ZIP container. The first
   // declaration of each suffix wins, in the same order as engine selection.
-  Map<String, bool> _formats(Iterable<String> ids) {
+  static Map<String, bool> _formats(Iterable<Map<String, String>> manifests) {
     final formats = {..._builtInFormats};
-    for (final id in ids) {
-      final manifest = File('$plugins/$id/ocha.ini');
-      if (!manifest.existsSync()) continue;
-      final lines = manifest.readAsLinesSync();
-      if (!lines.contains('abi=$currentAbi')) continue;
-      for (final line in lines) {
-        final single = line.startsWith('singleFiles=');
-        if (!single && !line.startsWith('zipFiles=')) continue;
-        for (final raw in line.substring(line.indexOf('=') + 1).split(',')) {
+    for (final fields in manifests) {
+      for (final MapEntry(:key, :value) in fields.entries) {
+        if (key != 'singleFiles' && key != 'zipFiles') continue;
+        for (final raw in value.split(',')) {
           final ext = raw.trim().toLowerCase();
           if (_extension.hasMatch(ext)) {
-            formats.putIfAbsent(ext, () => single);
+            formats.putIfAbsent(ext, () => key == 'singleFiles');
           }
         }
       }
@@ -382,18 +381,16 @@ class Storage {
     return formats;
   }
 
-  List<String> get importExtensions => _formats(_ids()).keys.toList();
+  List<String> get importExtensions =>
+      _formats(_ids().map(_manifest).nonNulls).keys.toList();
 
-  _GameSource _source(String path, List<String> ids) {
+  _GameSource _source(String path, Iterable<Map<String, String>> manifests) {
     final doc = PickedArchive.parse(path);
     final file = File(path);
     final name = doc?.name ?? file.uri.pathSegments.last;
-    var formats = _builtInFormats;
-    var ext = _suffix(name, formats);
-    if (ext == null && ids.isNotEmpty) {
-      formats = _formats(ids);
-      ext = _suffix(name, formats);
-    }
+    final formats = _formats(manifests);
+    final lower = name.toLowerCase();
+    final ext = formats.keys.where((ext) => lower.endsWith('.$ext')).firstOrNull;
     return (
       document: doc,
       title: ext != null && name.length > ext.length + 1
@@ -404,56 +401,33 @@ class Storage {
     );
   }
 
-  static String? _suffix(String name, Map<String, bool> formats) {
-    final lower = name.toLowerCase();
-    for (final ext in formats.keys) {
-      if (lower.endsWith('.$ext')) return ext;
-    }
-    return null;
-  }
+  const Storage(this.base, {this.developerMode = false, this.channel});
+  final bool developerMode;
+  final Channel? channel;
 
-  static const int currentAbi = 8;
-  Storage(this.base, {this.developerMode = false});
-  bool developerMode;
-  Channel? channel;
-  final _trusted = <String>{};
-
-  Future<void> audit([Iterable<String>? selected]) async {
-    _trusted.clear();
-    for (final id in selected ?? _ids()) {
-      if (developerMode && !_pluginId.hasMatch(id)) continue;
-      _validId(id);
-      final directory = Directory('$plugins/$id');
-      final receipt = File('${directory.path}/${PackageProof.receipt}');
-      try {
-        if (!receipt.existsSync()) {
-          if (developerMode) _trusted.add(id);
-          continue;
-        }
-        requireTrust(receipt.lengthSync() <= PackageProof.maxHeader, '插件签名过大');
-        final proof = await PackageProof.verify(
-          receipt.readAsBytesSync(),
-          channel,
-        );
-        requireTrust(proof.id == id, '插件目录不符');
-        proof.verifyDirectory(directory);
-        _trusted.add(id);
-      } catch (_) {
-        // A revoked, expired or changed module must not reach dlopen.
-        continue;
-      }
+  // Verify the current files for this operation. Never retain trust across loads.
+  Future<bool> _allowed(String id) async {
+    final directory = Directory('$plugins/$id');
+    final receipt = File('${directory.path}/${PackageProof.receipt}');
+    if (!receipt.existsSync()) return developerMode;
+    try {
+      requireTrust(receipt.lengthSync() <= PackageProof.maxHeader, '插件签名过大');
+      final proof = await PackageProof.verify(receipt.readAsBytesSync(), channel);
+      requireTrust(proof.id == id, '插件目录不符');
+      proof.verifyDirectory(directory);
+      return true;
+    } catch (_) {
+      // An invalid receipt cannot be treated as an unsigned developer plugin.
+      return false;
     }
   }
-
-  bool _allowed(String id) =>
-      _trusted.contains(id) ||
-      (developerMode &&
-          !File('$plugins/$id/${PackageProof.receipt}').existsSync());
 
   Future<String> sessionPlugins(List<String> ids) async {
-    await audit(ids);
     for (final id in ids) {
-      if (!_allowed(id)) throw FormatException('插件签名无效或证书已吊销  $id');
+      if (developerMode && !id.contains(',') && id.toLowerCase().endsWith(_binaryExt)) continue;
+      if (!await _allowed(_validId(id))) {
+        throw FormatException('插件签名无效或证书已吊销「$id」');
+      }
     }
     return ids.join(',');
   }
@@ -468,52 +442,45 @@ class Storage {
     return '$base/library/$id';
   }
 
-  Map<String, dynamic> inspect(String path, {List<String>? engines}) {
-    final ids = (engines?.map(_validId) ?? _ids()).where(_compatible).toList();
-    final source = _source(path, ids);
+  Future<GamePreview> inspect(String path, {List<String>? engines}) async {
+    final plugins = await _selected(engines ?? _ids());
+    final ids = List<String>.unmodifiable(plugins.keys);
+    final source = _source(path, plugins.values);
     return _withInput(
       path,
-      (z) => {
-        'name': source.title,
-        'fileCount': z.count,
-        'totalBytes': z.size,
-        'path': path,
-        'engineIds': ids,
-        if (ids.isNotEmpty)
-          ...z.preview(
-            Native.call(
-              'formats',
-              code: code,
-              enabled: ids.join(','),
-            )['formats'],
-          ),
-        'stamp': source.stamp,
-      },
+      (z) => (
+        name: source.title,
+        fileCount: z.count,
+        totalBytes: z.size,
+        path: path,
+        engineIds: ids,
+        engine: ids.isEmpty
+            ? null
+            : z.preview(Native.call('formats', code: code, enabled: ids.join(','))['formats']),
+        stamp: source.stamp,
+      ),
       game: source,
     );
   }
 
-  Map<String, String> importGame(Map<String, dynamic> info, SendPort port) {
-    final ids = info['engineIds'];
-    if (ids is! List<String>) throw const FormatException('缺少有效的引擎列表');
-    final selected = ids.map(_validId).toList();
-    requireTrust(selected.every(_compatible), '引擎签名已失效');
-    final String path = info['path'];
-    final source = _source(path, selected);
-    if (source.stamp != info['stamp'])
-      throw const FormatException('文件已变更，请重新选择');
-    return _withInput(path, (z) {
-      if (z.size != info['totalBytes'] || z.count != info['fileCount'])
+  Future<Map<String, String>> importGame(GamePreview info, SendPort port) async {
+    final selected = await _selected(info.engineIds);
+    requireTrust(selected.length == info.engineIds.length, '引擎已变更，请重新选择文件');
+    final source = _source(info.path, selected.values);
+    if (source.stamp != info.stamp) throw const FormatException('文件已变更，请重新选择');
+    return _withInput(info.path, (z) {
+      if (z.size != info.totalBytes || z.count != info.fileCount) {
         throw const FormatException('文件已变更，请重新选择');
+      }
       final library = Directory('$base/library')..createSync(recursive: true);
       final stage = library.createTempSync('.import-');
       try {
         z.extract('${stage.path}/data', port: port);
         File('${stage.path}/index.tsv').writeAsStringSync(z.index);
-        File('${stage.path}/title.txt').writeAsStringSync(info['name']);
+        File('${stage.path}/title.txt').writeAsStringSync(info.name);
         final String raw = Native.call(
           'index_selected',
-          enabled: selected.join(','),
+          enabled: selected.keys.join(','),
           code: code,
           game: stage.path,
         )['data'];
@@ -546,18 +513,8 @@ class Storage {
     tmp.renameSync(active.path);
   }
 
-  // Keep other ABI versions on disk and in their original order. A host
-  // upgrade must not try to load their libraries when opening the catalog.
-  bool _compatible(String id) {
-    if (!_allowed(id)) return false;
-    final manifest = File('$plugins/$id/ocha.ini');
-    if (!manifest.existsSync()) return false;
-    return manifest.readAsLinesSync().contains('abi=$currentAbi');
-  }
-
-  List<List<String>> catalog() {
-    final ids = _ids();
-    final selected = ids.where(_compatible).toList();
+  Future<List<List<String>>> catalog() async {
+    final selected = (await _selected(_ids())).keys;
     if (selected.isEmpty) return [];
     final String data = Native.call(
       'catalog_selected',
@@ -594,7 +551,7 @@ class Storage {
     final location = direct ? 'path=$filename' : 'entry=module$_binaryExt';
     File('${stage.path}/ocha.ini').writeAsStringSync(
       'id=$id\nkind=$kind\nname=$name\nversion=$version\n'
-      'description=$description\nabi=$currentAbi\n$location\n',
+      'description=$description\nabi=$pluginAbi\n$location\n',
     );
     return id;
   }
@@ -604,18 +561,14 @@ class Storage {
     final manifest = File('${stage.path}/ocha.ini');
     if (!manifest.existsSync())
       throw const FormatException('插件包根目录需要 ocha.ini');
-    final fields = <String, String>{};
-    for (final line in manifest.readAsLinesSync()) {
-      final sep = line.indexOf('=');
-      if (sep > 0) fields[line.substring(0, sep)] = line.substring(sep + 1);
-    }
+    final fields = readPluginManifest(manifest);
     final id = _validId(fields['id'] ?? '');
-    if (fields['abi'] != '$currentAbi')
-      throw const FormatException('插件需要 ABI $currentAbi');
+    if (fields['abi'] != '$pluginAbi')
+      throw const FormatException('插件需要 ABI $pluginAbi');
     final external = fields['path'] ?? '';
     final entry = external.isEmpty ? fields['entry'] ?? '' : external;
     if (!entry.toLowerCase().endsWith(_binaryExt) ||
-        (external.isEmpty && !_validPath(entry))) {
+        (external.isEmpty && !validArchivePath(entry))) {
       throw const FormatException('缺少当前平台的插件入口');
     }
     return id;
@@ -638,7 +591,7 @@ class Storage {
     final tmp = work.createTempSync('.verify-');
     try {
       final zip = File('${tmp.path}/payload.zip')..writeAsBytesSync(payload);
-      return _install(zip.path, proof: proof, replace: download != null);
+      return _install(zip.path, proof: proof);
     } finally {
       tmp.deleteSync(recursive: true);
     }
@@ -653,7 +606,6 @@ class Storage {
     String path, {
     bool direct = false,
     PackageProof? proof,
-    bool replace = false,
   }) {
     final parent = Directory(plugins)..createSync(recursive: true);
     final stage = parent.createTempSync('.plugin-');
@@ -670,7 +622,7 @@ class Storage {
       }
       final ids = _ids();
       final listed = ids.contains(id);
-      if (!replace && listed && _compatible(id)) {
+      if (proof == null && listed && _manifest(id) != null) {
         throw const FormatException('插件已安装，请先卸载旧版本');
       }
       final dest = Directory('$plugins/$id');
@@ -695,8 +647,8 @@ class Storage {
     }
   }
 
-  void moveEngine(String id, int delta) {
-    final engines = catalog()
+  Future<void> moveEngine(String id, int delta) async {
+    final engines = (await catalog())
         .where((row) => row[0] == 'engines')
         .map((row) => row[1])
         .toList();

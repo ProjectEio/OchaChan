@@ -266,6 +266,15 @@ inline void monogatariRoute() {
     assert(vm.scene.effect == "audio/sound/bell" && vm.step(0) && vm.text == "Second");
     monogatari::Machine saved;
     assert(saved.restore(arc, "js/script.js", vm.mark) && saved.text == "Second");
+    auto reject = [&](Bookmark mark) {
+        assert(!monogatari::Machine{}.restore(arc, "js/script.js", mark));
+    };
+    reject({});
+    reject({100001});
+    reject({vm.mark.page, 0}); // Missing choice
+    reject({vm.mark.page, 2}); // Extra choice
+    reject({vm.mark.page, 1, {1}}); // Only index 0 exists
+    reject({vm.mark.page, Bookmark::maxAnswers + 1});
     monogatari::Script invalid;
     assert(!invalid.load("var script = {Start: [()=>42]};"));
 }

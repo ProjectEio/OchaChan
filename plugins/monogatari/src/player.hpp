@@ -301,7 +301,7 @@ struct Machine {
         return true;
     }
     bool restore(const Resources &arc, const string &entry, const Bookmark &saved) {
-        if (!saved.page || saved.page > 100000 || saved.count > saved.answers.size())
+        if (!saved.valid(100000))
             return false;
         auto bytes = arc.read(entry, 12u << 20);
         script = make_unique<Script>();
@@ -313,13 +313,7 @@ struct Machine {
             !script->load({reinterpret_cast<const char *>(bytes.data()), bytes.size()}) ||
             !go("Start", false))
             return false;
-        while (mark.page < saved.page) {
-            if (!choices.empty() && mark.count >= saved.count)
-                return false;
-            if (!step(choices.empty() ? -1 : saved.answers[mark.count]))
-                return false;
-        }
-        return mark.count == saved.count;
+        return saved.replayChoices(*this);
     }
 };
 
@@ -364,9 +358,7 @@ struct Runtime : Reader<Machine> {
         arc.fingerprint = ocha::runtime::fnv1a(bytes.data(), u32(bytes.size()));
         auto defaults = arc.read("js/storage.js", 1u << 20);
         arc.fingerprint ^= ocha::runtime::fnv1a(defaults.data(), u32(defaults.size()));
-        title = ocha_get(env, OCHA_FIELD_TITLE);
-        ocha_set(env, OCHA_FIELD_RUNTIME, "Monogatari");
-        return OCHA_READY;
+        return ready(env, "Monogatari");
     }
 };
 } // namespace monogatari

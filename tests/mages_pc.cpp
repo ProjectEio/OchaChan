@@ -91,16 +91,19 @@ int main(int argc,char **argv){
      cinema.suspend(true);paint(.1f);assert(cinema.clock==0);cinema.suspend(false);
    }
    int ticks=0;
-   double to=index/30.+.001;
+   double interval=movie==7?1001./30000:movie==10?166833./5000000:1./30;
+   double to=index*interval+.001;
    while(cinema.clock+.0001<to && ticks++<70)paint(float(min(.14,to-cinema.clock)));
    assert(cinema.texture && !cinema.finished);
-   assert(abs(cinema.pictureTime-index/30.)<.002);
+   assert(abs(cinema.pictureTime-index*interval)<.002);
    assert(cinema.queued<Cinema::audioLimit);
    if(movie==37)game.titleMenu();
    capture(shot);
    cinema.stop(stage);
  };
  reel(35,50,1930);reel(35,110,1931);
+ reel(10,18,1940);reel(10,122,1941);
+ reel(7,29,1942);reel(7,45,1943);reel(7,85,1944);reel(7,123,1945);
  game.action(OCHA_ACT_CONFIRM);
  for(int k=0;k<11;++k){show();stage.endFrame();}show();capture(1501);
  reel(37,178,1932);
@@ -145,10 +148,11 @@ game.action(Pc::LockCell);show();capture(1653);game.action(Pc::LockCell);
 game.action(Close);assert(game.pc.system&&game.focus==3);show();capture(1648);
 game.action(Pc::HideSystem);
 game.action(OCHA_ACT_LOAD);show();capture(1654);game.action(Pc::SaveCell);show();capture(1655);
+game.action(OCHA_ACT_LEFT);show();capture(1656);
 game.action(Pc::ConfirmNo);game.action(Close);
 }}assert(p.step());}
  assert(p.restore(arc,"",Bookmark{1}));
-for(int i=0;i<650&&(!game.manualPhone()||p.text.empty()||!p.choices.empty());++i) {
+for(int i=0;i<650&&(!game.manualPhone()||p.text.empty()||!p.choices.empty()||p.currentLine<374);++i) {
  if(p.currentLine==349 && !p.text.empty()) {
    game.onPage();if(game.entering())game.finishLens();game.pc.revealed=true;
    show();capture(1660);
@@ -158,18 +162,38 @@ for(int i=0;i<650&&(!game.manualPhone()||p.text.empty()||!p.choices.empty());++i
 }
 assert(game.manualPhone()&&p.handset.scripted);
 game.onPage();if(game.entering())game.finishLens();game.pc.revealed=true;
-show();capture(1678);game.action(Pc::Handset);assert(game.pc.phone==Pc::Standby);
+game.pc.tipSeconds=0;game.pc.quickTick=0;show();capture(1678);game.action(Pc::Handset);assert(game.pc.phone==Pc::Standby);
 for(int i=0;i<8;++i){show();capture(1670+i);}
 game.action(OCHA_ACT_CONFIRM);show();capture(1661);
+game.action(OCHA_ACT_RIGHT);show();capture(1680);
+game.action(OCHA_ACT_DOWN);show();capture(1681);
 game.action(Pc::BookList);show();capture(1662);
 game.action(OCHA_ACT_DOWN);game.action(OCHA_ACT_CONFIRM);show();capture(1663);
 game.action(Pc::PhoneSettings);show();capture(1664);
 game.action(OCHA_ACT_CONFIRM);show();capture(1665);
+game.action(OCHA_ACT_DOWN);show();capture(1682);
+game.action(OCHA_ACT_CONFIRM);show();capture(1683);
 game.action(OCHA_ACT_CONFIRM);show();capture(1666);
-game.action(OCHA_ACT_BACK);game.action(OCHA_ACT_BACK);
+game.action(OCHA_ACT_BACK);game.action(OCHA_ACT_DOWN);show();capture(1684);
+game.action(OCHA_ACT_CONFIRM);show();capture(1685);
+game.pc.toastTime=0;show();capture(1686);
+game.action(OCHA_ACT_BACK);
 game.action(Pc::DeviceRow+1);show();capture(1667);
+game.action(OCHA_ACT_DOWN);show();capture(1687);
+game.action(OCHA_ACT_CONFIRM);show();capture(1688);
+game.action(OCHA_ACT_CONFIRM);show();capture(1689);
+game.action(OCHA_ACT_BACK);show();capture(1690);
 game.action(OCHA_ACT_BACK);game.action(Pc::DeviceRow+3);show();capture(1668);
-game.action(Pc::Handset);game.list(Game::Inbox);show();capture(1669);
+game.action(Pc::Handset);game.action(Pc::Handset);game.pc.opening=1;
+game.action(OCHA_ACT_CONFIRM);game.action(OCHA_ACT_CONFIRM);
+assert(game.pc.phone==Pc::MailPage);show();capture(1691);
+game.action(OCHA_ACT_CONFIRM);assert(game.tab==Game::Inbox);show();capture(1669);
+game.action(OCHA_ACT_CONFIRM);assert(game.detail>=0);show();capture(1692);
+game.action(OCHA_ACT_CONFIRM);assert(game.pc.phonePopup==Pc::OpenAttachment);show();capture(1693);
+game.action(OCHA_ACT_CONFIRM);assert(game.fileIndex==0);show();capture(1694);
+for(int i=0;i<6;++i){show(.15f);stage.endFrame();}show(.069f);capture(1695);
+game.action(OCHA_ACT_BACK);game.action(Pc::Handset);
+game.collection.wallpaper=0;
 game.list(Game::Closed);
 assert(p.restore(arc,"",Bookmark{1}));
 bool sawLayer=false,ruby=false;
@@ -216,6 +240,16 @@ bool sawLayer=false,ruby=false;
    capture(1400+id);
    game.action(Game::BackToMail);
  }
+ for (int id:{391,442,607}) {
+   game.list(Game::Inbox);game.select(id);game.action(Game::Explore);
+   assert(game.fileIndex==0);show();capture(8100+id);
+   game.action(OCHA_ACT_RIGHT);assert(game.fileIndex==1);show();capture(8800+id);
+   if (id!=442) {
+      game.action(OCHA_ACT_CONFIRM);assert(game.fileMenu);show();capture(9600+id);
+      game.action(OCHA_ACT_CONFIRM);assert(!game.fileMenu);show();capture(11000+id);
+   }
+   game.action(Game::BackToMail);assert(game.fileIndex<0);
+ }
  game.list(Game::Album);
  game.select(527);
  show();capture(1450);
@@ -227,7 +261,7 @@ bool sawLayer=false,ruby=false;
 game.collection.tips.fill(0);
 game.pc.recentTips.clear();
 game.pc.reset();
-set<int> sceneLines{4,8,10,11,20,32,35,45,50,59,75,97,99,104,107,108,119,120,143,144,146,148,156,161,164,165,171,173,183,185,187,189,190,196,204,207,209,210,212,216,217,218,227,230,239,250,252,255,270,282,300,319,332,341,342,344,349,350,351,352,353,354,355,360,361,362,371,373,374};
+set<int> sceneLines{4,8,10,11,20,32,35,45,50,59,75,97,99,104,107,108,119,120,143,144,146,148,156,161,164,165,171,173,183,185,187,189,190,196,204,207,209,210,212,216,217,218,227,230,239,250,252,255,270,282,300,319,332,341,342,344,349,350,351,352,353,354,355,360,361,362,371,373,374,438,502,512,528};
 int tipsCaptured=0;
 game.pc.enqueueNotice(36);game.pc.enqueueNotice(158);
 assert(game.pc.noticeTip==36);
@@ -295,17 +329,82 @@ for(int page=0;page<650 && p.script==12;++page) {
        }
        game.pc.clock=clock;
    }
+   if (p.currentLine==512) {
+       assert(p.holds.size()==6 && p.waitTicks()==720);
+       for(int j=0;j<6;++j) {
+           game.pc.cueTime=120.f*j;
+           assert(game.currentPhone().draft==unsigned(2+j));
+           show(0);capture(1950+j);
+       }
+   }
    if(game.entering()) game.finishLens();
    game.fade=1;
    if(p.currentLine>=340) game.pc.tipSeconds=0;
    if(p.currentLine==351) game.pc.clock=1.98f;
    if(p.currentLine==350) game.pc.clock=.13334f;
    show();capture(2000+p.currentLine);
+   if (p.currentLine==227 || p.currentLine==252 || p.currentLine==438) {
+       game.pc.force=true;game.automatic=2;
+       show(0);capture(7000+p.currentLine);
+       game.automatic=0;game.pc.force=false;
+   }
    if(p.latestTip<arc.tips.size()&&tipsCaptured<6){show();capture(1900+tipsCaptured++);}
  }
  game.previous=p.scene;
  if(!p.step(p.choices.empty()?-1:0))break;
 }
+ // Keep original SC3 page IDs for the first branch, microwave timer,
+ // manual replies and both flavors of @channel display.
+ assert(p.restore(arc,"",Bookmark{1}));
+ game.pc.reset();
+ game.atTitle=false;
+ game.collection.tips.fill(0);
+ game.pc.recentTips.clear();
+ game.pc.settings.autoSave=0;
+ game.pc.settings.textSpeed=10;
+ game.pc.settings.tips=1;
+ set<unsigned> milestones{535,602,651,688,867,868,869,881,882,958,959,960,1502,1503,1625,1651,1652,1653,1654,1655,1656,1657,1693,1912,2119,2222,2223};
+ for (int i=0;i<2240 && !milestones.empty();++i) {
+    unsigned page=p.mark.page;
+    if (milestones.erase(page)) {
+        stage.captured=false;
+        game.fade=1;game.elapsed=1000;
+        game.onPage();
+        if (game.entering()) game.finishLens();
+        game.pc.clock=0;
+        game.pc.revealed=true;
+        game.pc.tipSeconds=game.pc.quickTick=0;
+        if(page==602 || page==651 || page==688) {
+           game.pc.enqueueNotice(page==602?50:page==651?75:69);
+           if (page==602)game.pc.quickTick=1.5;
+        }
+        if(page==651) {game.automatic=2;game.pc.force=true;}
+        show(0);capture(3000+page);
+        game.automatic=0;game.pc.force=false;
+        if (page==959 || page==1502) {
+            game.action(Pc::Handset);
+            game.pc.opening=1;show(0);capture(6000+page);
+        }
+        if (page==960 || page==1625) {
+            game.action(Option+1);assert(game.composing==1);
+            show(0);capture(6000+page);
+            game.action(Game::Edit);assert(game.composing<0);
+        }
+        if (page==882) {
+            for(int digit:{0,1,10})game.action(Game::Pad+digit);
+            assert(game.digits=="120");
+            show(0);capture(6000+page);
+        }
+        if(page==1653 || page==2223) {
+            assert(game.inForum());
+            game.action(Game::NextPost);
+            show(0);capture(6000+page);
+        }
+    }
+    game.previous=p.scene;
+    if (!p.step(p.choices.empty()?-1:0))break;
+ }
+ assert(milestones.empty());
  cinema.stop(stage);
  game.releaseEffects();
  stage.clear();

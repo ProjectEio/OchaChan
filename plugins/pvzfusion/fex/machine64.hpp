@@ -1,4 +1,5 @@
 #pragma once
+#include "nativeroots.hpp"
 #include <FEXCore/Config/Config.h>
 #include <FEXCore/Core/Context.h>
 #include <FEXCore/Core/HostFeatures.h>
@@ -104,6 +105,8 @@ class Machine final : public FEX::DummyHandlers::DummySyscallHandler {
     unsigned depth = 0;
     State::gdt_segment segments[8]{};
     Stack stack, shadow;
+    NativeRoots roots;
+    uintptr_t lastSnapshot = 0;
     bool owned = false;
     bool syscall = false;
     // int f2 is private to this build. The guest address selects a specific
@@ -202,7 +205,7 @@ public:
     }
 private:
     bool start() {
-        if (!stack.allocate(4 << 20) ||
+        if (!roots.initialize() || !stack.allocate(4 << 20) ||
             !shadow.allocate(FEXCore::Core::InternalThreadState::CALLRET_STACK_SIZE)) return false;
         cpu = engine->CreateThread();
         if (!cpu) return false;
@@ -270,11 +273,11 @@ public:
         s.gregs[0]=r;
         return true;
     }
-    bool call(uintptr_t fn, const Args &a = {}) {
+    bool call(uintptr_t fn, const Args &a = {}, bool collect = false) {
         if (!cpu || !fn || syscall || depth >= savedFrames.size() || a.more.size() > 12) return false;
         auto guard=token->resume();
         auto &s = cpu->CurrentFrame->State;
-        const auto top = depth ? ((s.gregs[4] - 256) & ~uint64_t(15)) : stackHigh();
+        auto top = depth ? ((s.gregs[4] - 256) & ~uint64_t(15)) : stackHigh();
         if (top < stackLow()+4096 || top > stackHigh()) return false;
         struct Restore {
             State &state;
@@ -295,6 +298,13 @@ public:
             if(!saved) saved=std::make_unique<State>();
             restore.saved=saved.get();
             std::memcpy(restore.saved, &s, sizeof(s));
+        }
+        NativeRoots::Scope scope(roots);
+        if (collect) {
+            if (!roots.spill(top, stackLow() + 4096)) return false;
+            if (!restore.saved) lastSnapshot = top;
+        } else if (!restore.saved && lastSnapshot) {
+            top = lastSnapshot;
         }
         auto *sp = reinterpret_cast<uint64_t *>(top) - 17;
         std::copy(a.more.begin(), a.more.end(), sp+5);

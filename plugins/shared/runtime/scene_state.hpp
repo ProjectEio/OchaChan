@@ -79,8 +79,32 @@ struct Scene {
 };
 
 struct Bookmark {
+    static constexpr size_t maxAnswers = 256;
     u32 page = 0, count = 0;
-    array<u8, 256> answers{};
+    array<u8, maxAnswers> answers{};
+
+    bool valid(size_t pageLimit, size_t answerLimit = maxAnswers) const {
+        return page && page <= pageLimit && count <= answerLimit;
+    }
+
+    bool replayLinear(auto &player) const {
+        while (player.mark.page < page)
+            if (!player.step()) return false;
+        return true;
+    }
+
+    bool replayChoices(auto &player) const {
+        const auto &current = player.mark;
+        while (current.page < page) {
+            int pick = -1;
+            if (!player.choices.empty()) {
+                if (current.count >= count) return false;
+                pick = answers.at(current.count);
+            }
+            if (!player.step(pick)) return false;
+        }
+        return current.count == count;
+    }
 };
 
 } // namespace ocha::playback

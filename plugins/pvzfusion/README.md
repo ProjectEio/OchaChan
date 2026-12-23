@@ -1,24 +1,64 @@
 # 植物大战僵尸融合版 4.2
 
-独立插件 ID 为 `pvzfusion`。目标包为带有 PlantsVsZombiesRH.exe 的 Windows x64 版，Unity 2022.3.62f1c1，IL2CPP 元数据版本 31。
+独立插件 `pvzfusion` 0.3.2 在 OchaChan 里运行 Windows x64 原包的 `GameAssembly.dll`。游戏逻辑由 FEXCore 在安卓设备本地执行，画面、触控和音频由同版本 Android Unity Player 处理。入口是 `PlantsVsZombiesRH.exe`，Unity 版本为 2022.3.62f1c1，IL2CPP 元数据版本为 31。
 
-**当前插件可导入原包，尚不能启动关卡。** 0.2.0 加入独立的 FEXCore x64 运行路径。正常浏览和导入时不会执行原包代码。只有在隔离测试中显式加载原生 Unity 和兼容层，才能运行下面的验证。
+## 在手机上使用
 
-## Android ARM64 的独立 FEX 构建
+需要 Android 14 或更高版本、ARM64、4 KiB 系统页和 OpenGL ES 3.1。设备上放好原 ZIP 后，建议再留出 3 GB 空间。可用 `adb shell getconf PAGESIZE` 确认页大小为 4096。当前不支持 16 KiB 系统页。
 
-在仓库根目录运行。首次构建从固定版本的源码包构建 FEXCore，缓存位于 `build/pvzfusion/fex/`。已有缓存时可设置 `OCHA_OFFLINE=1`。使用 Python 3.12 或更高版本、Android NDK 28.2.13676358 和 SDK CMake 3.22.1。
+1. 安装本地构建的 OchaChan 宿主，需包含下文的 Unity 运行库。APK 使用包名 `dev.ocha`，与已安装版本签名冲突时应保留原安装及存档，换空白测试设备。
+2. 在 OchaChan 1.0.0 的「设置」中开启「开发者模式」并确认。手动装载的 ZIP 可以执行未签名代码，只用可信的本地构建和原包。
+3. 打开「插件 → ＋ → 选择文件」，选择 `dist/local/fusion42/pvzfusion.zip` 并确认已启用。更新同名本地插件时只卸载旧插件，保留容器。
+4. 在「容器 → ＋ → 选择文件」选原始 `植物大战僵尸融合版4.2.zip`，确认导入。看到「入口已验证」后点容器。原始包有 20 个文件，导入约 588.7 MiB。
+5. 首次启动生成约 1.21 GB 的资源缓存。返回键可以取消准备，或在游戏中选择继续、返回宿主。切换容器前先确认游戏已经存档，重新导入会创建独立进度。
+
+本地已在 Android 15 模拟器验证选卡、融合、冒险 1-1 至 1-5 胜利、重进到 1-6、土豆雷特效回收、图鉴中文搜索、平行时空 1-1 和返回宿主。验证设备使用 ARM64 兼容环境。尚未覆盖实体手机和全部关卡。130 个着色器中转好了 127 个，剩下三个涉及 HDR 调试、深度 MSAA 和 VR，启动日志可能报告着色器平台缺失。
+
+## 构建配套宿主和本地插件
+
+在仓库根目录用 Windows PowerShell 执行。使用仓库的 Flutter / JDK 环境、Android NDK 28.2.13676358、SDK CMake 3.22.1、Git、桌面版 Clang 和 Python 3.12 以上。下列 Python 依赖组合在 Python 3.14 上验证过。另行准备 [Unity 中国 2022.3.62f1c1 Android 支持模块](https://download.unitychina.cn/download_unity/b0109b07edb8/TargetSupportInstaller/UnitySetup-Android-Support-for-Editor-2022.3.62f1c1.exe)。本地测试用未设置 `OCHA_SIGNING_DIR` 的终端，使用工程的本地签名。
 
 ~~~powershell
+$game = "C:\Games\植物大战僵尸融合版4.2.zip"
+$unity = "C:\Tools\UnitySetup-Android-Support-for-Editor-2022.3.62f1c1.exe"
+python -m pip install --target build/pvzfusion/vendor UnityPy==1.25.2 lz4==4.4.5 pillow==13.0.0 texture2ddecoder==1.0.6
+$env:PYTHONPATH = "$PWD\build\pvzfusion\vendor"
+$env:PYTHONUTF8 = "1"
+flutter pub get
+python -B tools/build.py
+python -B tools/pvzfusion_android.py $unity
 python -B tools/build.py --plugin pvzfusion
-python -B tests/plugin_isolation.py pvzfusion
+python -B tools/pvzfusion_shaders.py
+python -B tools/pvzfusion_recipe.py $game
+flutter build apk --release --no-pub --target-platform android-arm64
+Copy-Item build/app/outputs/flutter-apk/app-release.apk dist/local/fusion42/OchaChan.apk
 ~~~
 
-输出为 `dist/engines/pvzfusion.zip`。其中包含 `pvzfusion.so`、清单和第三方许可。原版游戏和 Unity Android 模块均不随插件分发。原 `pvz` 的 PE32 加载器、配置和产物不变。
+- `tools/pvzfusion_android.py` 校验安装器以及 `classes.jar`、`libmain.so`、`libunity.so` 和默认资源，编译薄转发库 `libil2cpp.so`。Gradle 通过 `android/runtimes` 读取 `build/pvzfusion_android/`。FEX 和游戏不在 APK 内。
+- `tools/build.py --plugin pvzfusion` 只生成通用基础包 `dist/engines/pvzfusion.zip`，含原生插件和第三方许可。它缺少专用于原包的资源转换数据，单独安装时只能建立索引。
+- `tools/pvzfusion_shaders.py` 构建固定版本的 [HLSLcc](https://github.com/Unity-Technologies/HLSLcc/tree/3ea1fcd6bd0ac445bc078de0bf32f0950188577b) 和 [PortMaster Unity Toolkit](https://github.com/Producdevity/portmaster-unity-toolkit/tree/6a243dc6eb41396efbe9e42bd9b31ebec747f3ca) 转换工具。首次准备依赖需要联网，已有完整缓存时可设置 `OCHA_OFFLINE=1`。
+- `tools/pvzfusion_recipe.py` 接收 ZIP 或包含 `GameAssembly.dll` 的解压目录，校验原版文件，转换 D3D11 着色器，核对 Android 资源包的 SHA-256，再把增量 `assets/fusion42.dat` 写入 `dist/local/fusion42/pvzfusion.zip`。重复打包加 `--reuse-conversion`。中断后需要全新转换可指定空的 `--work` 目录。生成的本地资料和运行库请保留在本机。
 
-- `fex/image64.hpp` 映射已校验的 Windows x64 GameAssembly.dll，执行 DIR64 重定位，读取导出表、导入表和 TLS 目录。尚未绑定的 227 个 Windows 导入不能调用。未执行 DllMain、TLS 回调或 IL2CPP 初始化。
-- `fex/machine64.hpp` 负责 64 位 FEXCore 会话、Win64 参数寄存器、栈和返回值。当前支持单线程、4 KiB 系统页和四个寄存器参数。内存回调使用单独的跳转入口。FEX 在调用进程中执行，仅允许使用可信的原包。
-- `fex/runtime.cpp` 提供六个可以实际转发至原版 DLL 的 IL2CPP 接口，涵盖设置内存回调、分配、释放、字符串长度、数组长度和方法参数数量。调用方必须先校验输入快照的 SHA-256，再在同一线程开启和关闭会话。
-- 本机测试用同一份插件二进制作为 `libil2cpp.so`，用对应的 Unity Android 加载器按需加载。加载成功只说明库可以共存。仍需处理 Win64 系统运行环境、引擎内部调用、线程、IL2CPP 域初始化和 PC 资源中的 D3D11 着色器。
+## 按需启动与验证
+
+- 浏览和导入只检查文件、版本和宿主运行库。只有用户启动容器时，`src/player.hpp` 才请求 OchaChan 启动未导出的 `FusionActivity`，使用宿主内部的 `:pvzfusion` 进程。运行时无需启动电脑端游戏或远程连接。宿主和游戏仍保留各自的联网版本检查。
+- `FusionArchive.java` 从原包的 UnityFS 数据按块解压、应用增量和复用音视频资源，核对文件大小、SHA-256 并原子替换缓存。`pvzfusion-cache` 和 `pvzfusion/Saves` 都归当前容器所有。原始 PC 文件保留在容器的 `data` 目录。
+- `fex/image64.hpp` 与 `fex/win64.hpp` 负责 PE64 映射、导入、线程和 Windows 运行环境。`fex/unity.hpp` 负责 IL2CPP 导出、回调与 Unity 内部调用。`fex/unwind.hpp` 处理本构建需要的 Win64 托管异常。`fex/nativeroots.hpp` 在进入托管代码时将活跃的 ARM64 栈和寄存器保存到受扫描的 Win64 栈。FEX 与游戏共享进程地址空间，仅使用可信原包。
+
+~~~powershell
+python -B tests/plugin_isolation.py pvzfusion
+python -B tests/pvzfusion.py --game $game
+python -B tests/pvzfusion_archive.py
+python -B tests/pvzfusion_archive.py --bundle dist/local/fusion42 --game $game
+~~~
+
+连接测试设备后设置 `ANDROID_SERIAL`，运行 `python -B tests/pvzfusion.py --game $game --init`。它使用独立临时目录检查 Windows 目录枚举、IL2CPP 域、75 个程序集、原生线程退出、原生栈引用的保留与回收、元数据快捷读取和正常关闭。它也会按实际方法签名核对 Unity 内部调用的浮点参数位置，包括 `ParticleSystem/MainModule` 等嵌套类，并通过 ARM64 调用验证粒子播放速度。只有独立探针在此运行，图形、触控及存档仍需在宿主中实测。
+
+`--bundle` 直接读取交付的 APK、插件 ZIP 和 PC 原包，检查 ARM64 入口、Unity 版本、清单和许可。它从交付文件重建缓存，核对已验证版本的 SHA-256，不使用桌面转换缓存。
+
+`python -B tests/pvzfusion_archive.py --full` 需要解压到 `build/pvzfusion/fixture/data/` 的原包，以及在默认工作目录生成的 `fusion.obb` 和 `fusion42.dat`。测试以 40 MiB Java 堆复原整个缓存，验证与桌面参考文件逐字节一致，并检查损坏输入、缓存修复和失败更新。
+
+以下 Cpp2IL、Remill 和 IDA 路径仅作离线研究，不参与上述安卓运行流程。
 
 ## 定制 Cpp2IL 离线分析
 
@@ -47,9 +87,9 @@ python -m pip install --target build/pvzfusion/vendor unicorn==2.1.4
 python -B tests/pvzfusion_cpp2il.py --mode all
 ~~~
 
-## 安卓宿主启动测试
+## 独立 NativeLoader 与 FEX 对照测试
 
-使用与 Windows 原包完全匹配的 [Unity 中国 2022.3.62f1c1 Android 支持模块](https://download.unitychina.cn/download_unity/b0109b07edb8/TargetSupportInstaller/UnitySetup-Android-Support-for-Editor-2022.3.62f1c1.exe)。准备好本项目调试签名、host_libs 和 Flutter 离线缓存后执行以下命令。脚本校验安装包与三个文件的摘要，只在临时测试工程编入 Java 入口和 Player，输出 `build/pvzfusion/fex/ocha-local-test.apk`。这是 dev.ocha 的本地调试构建，仅用于空白测试设备，勿覆盖日常使用的宿主。
+使用与 Windows 原包完全匹配的 [Unity 中国 2022.3.62f1c1 Android 支持模块](https://download.unitychina.cn/download_unity/b0109b07edb8/TargetSupportInstaller/UnitySetup-Android-Support-for-Editor-2022.3.62f1c1.exe)。准备好本项目调试签名、host_libs 和 Flutter 离线缓存后执行以下命令。脚本校验安装包与四个文件的摘要，只在临时测试工程编入 Java 入口和 Player，输出 `build/pvzfusion/fex/ocha-local-test.apk`。这是 dev.ocha 的本地调试构建，仅用于空白测试设备，勿覆盖日常使用的宿主。
 
 ~~~powershell
 python -B tests/pvzfusion_player.py "C:\Tools\UnitySetup-Android-Support-for-Editor-2022.3.62f1c1.exe"
@@ -59,7 +99,7 @@ python -B tests/pvzfusion_player.py "C:\Tools\UnitySetup-Android-Support-for-Edi
 
 `tests/pvzfusion_device.dart` 是供隔离测试实例使用的 Flutter 入口。用同一套 OchaChan Android 宿主构建，测试安装插件、预览和导入原包，再通过 `Engine.start` 请求原生会话。每次运行使用独立临时目录，结束后保留输入和 `files/pvzfusion-results.jsonl`。只有收到原生会话后才会记录 `session-opened`，还需要在设备上另外验证游戏画面和操作。
 
-在临时安卓实例安装以该入口构建的调试版，首次启动前将插件 ZIP 和未修改的游戏 ZIP 放到应用私有目录 `files/pvzfusion.zip` 和 `files/fusion.zip`。通过 `adb -s <设备序列号> shell run-as dev.ocha cat files/pvzfusion-results.jsonl` 读取结果。当前版本会记录 `playable=no` 和启动错误。
+在临时安卓实例安装以该入口构建的调试版，首次启动前将插件 ZIP 和未修改的游戏 ZIP 放到应用私有目录 `files/pvzfusion.zip` 和 `files/fusion.zip`。通过 `adb -s <设备序列号> shell run-as dev.ocha cat files/pvzfusion-results.jsonl` 读取结果。这个探针故意使用不含本地转换数据的基础包，也没有注册游戏 Activity，预期会记录 `playable=no` 和启动被拒。实际关卡验收使用上面的配套 APK 和本地 ZIP。
 
 ## 可选的 Remill 指令语义流程
 
@@ -120,7 +160,7 @@ python -B plugins/pvzfusion/tools/report.py --accelerate
 
 同一版本中断后可重跑该命令。若改动了导出原型、编译配置或 IDA 版本，先把本地工作目录另存到其他位置，再重新生成。请使用自己持有的游戏文件，仅在本机保留导出物。
 
-## 本地产物
+## 离线分析产物
 
 所有提取数据和编译中间文件都位于仓库忽略的 build/pvzfusion 下。插件 ZIP 不携带游戏、反编译源码、IDA 数据库或不完整的动态库。
 
@@ -150,7 +190,7 @@ python -B plugins/pvzfusion/tools/report.py --accelerate
 | typed/mapped/link.log | 按签名编译的那批目标文件单独链接的诊断 |
 | libpvzfusion_native.so、native-symbols.txt | 可独立链接的验证库及实际导出清单 |
 
-## 验证
+## 直编原型的验证
 
 ~~~powershell
 python -B tools/build.py --plugin pvzfusion

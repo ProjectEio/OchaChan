@@ -247,8 +247,7 @@ void main() {
     await tester.runAsync(() async {
       final canvas = await GameCanvas.open('g-1', [plugin], fail);
       try {
-        canvas.webEntry = 'index.html';
-        canvas.connectWeb(42);
+        canvas.connectWeb(42, () {});
         for (final phase in ['hover', 'down', 'move', 'move', 'up']) {
           canvas.input({'kind': 'pointer', 'phase': phase, 'x': .5, 'y': .25});
         }

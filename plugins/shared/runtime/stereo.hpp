@@ -74,6 +74,15 @@ template <class Mixer> class StereoOutput {
     StereoOutput(const StereoOutput &) = delete;
     StereoOutput &operator=(const StereoOutput &) = delete;
     ~StereoOutput() { close(); }
+    // Queried by the owning thread when auto advance waits for a voice.
+    // A queued track cannot finish while there is no output consumer.
+    bool active() const {
+#ifdef __ANDROID__
+        return running && !failed && !stopping;
+#else
+        return false;
+#endif
+    }
     void close() {
 #ifdef __ANDROID__
         stopping = true;

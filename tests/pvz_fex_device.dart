@@ -24,7 +24,7 @@ Future<void> main() async {
     final info = await Engine.inspect(
       '${store.base}/${real ? 'game' : 'fex-test'}.zip',
     );
-    if (info == null || info['engine_id'] != 'pvz') {
+    if (info == null || info.engine?.id != 'pvz') {
       throw StateError('Preview $info');
     }
     final game = await Engine.importGame(info, (_, _, _) {});

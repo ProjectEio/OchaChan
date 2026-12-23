@@ -55,8 +55,9 @@ def source(archive, offline):
 
 
 def compile_tool(source_dir, toolkit, output, jobs):
-    flags = ['-I' + str(source_dir / p)
-             for p in ('.', 'include', 'src', 'src/cbstring', 'src/internal_includes')]
+    flags = [
+        '-I' + str(source_dir / p) for p in ('.', 'include', 'src', 'src/cbstring', 'src/internal_includes')
+    ]
     flags.extend(['-w', '-O2', '-DNDEBUG', '-D_CRT_SECURE_NO_WARNINGS'])
     wrapper = toolkit / 'tools/hlslcc/pmhlslcc.cpp'
     if os.name == 'nt':
@@ -68,8 +69,10 @@ def compile_tool(source_dir, toolkit, output, jobs):
             raise ValueError('Unexpected pmhlslcc source')
         binary_stdio = '\n_setmode(_fileno(stdin),_O_BINARY);\n_setmode(_fileno(stdout),_O_BINARY);\n'
         wrapper = source_dir.parent / 'pmhlslcc.cpp'
-        wrapper.write_text('#include <io.h>\n#include <fcntl.h>\n' +
-                           text.replace(marker, marker + binary_stdio), encoding='utf8')
+        wrapper.write_text(
+            '#include <io.h>\n#include <fcntl.h>\n' + text.replace(marker, marker + binary_stdio),
+            encoding='utf8',
+        )
 
     def compile_one(file):
         obj = source_dir.parent / (file.name + '.o')

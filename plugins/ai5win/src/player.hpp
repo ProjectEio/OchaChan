@@ -94,12 +94,9 @@ struct Machine : Program {
     }
     bool restore(const Resources &files, const string &entry, const Bookmark &saved) {
         arc = &files;
-        if (!saved.page || saved.page > 50000 || saved.count || !enter(entry, false))
+        if (!saved.valid(50000, 0) || !enter(entry, false))
             return false;
-        while (mark.page < saved.page)
-            if (!step())
-                return false;
-        return true;
+        return saved.replayLinear(*this);
     }
 };
 struct Runtime : Reader<Machine> {
@@ -142,9 +139,7 @@ struct Runtime : Reader<Machine> {
             arc.fingerprint =
                 (arc.fingerprint ^ ocha::runtime::fnv1a(data.data(), u32(data.size()))) * 16777619u;
         }
-        title = ocha_get(env, OCHA_FIELD_TITLE);
-        ocha_set(env, OCHA_FIELD_RUNTIME, "AI5WIN MES");
-        return OCHA_READY;
+        return ready(env, "AI5WIN MES");
     }
 };
 } // namespace ai5win

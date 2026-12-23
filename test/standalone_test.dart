@@ -8,7 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:ocha_engine/core/storage.dart';
 
 void main() {
-  test('Direct game import preserves original files and compound extensions', () {
+  test('Direct game import preserves original files and compound extensions', () async {
     final tmp = Directory.systemTemp.createTempSync('ocha-files-');
     final port = ReceivePort();
     addTearDown(() {
@@ -18,7 +18,7 @@ void main() {
     final storage = Storage(tmp.path, developerMode: true);
     storage.install('build/plugins/pico8-win.zip');
     for (final ext in Storage.gameExtensions.skip(1)) {
-      final name = '原版游戏.$ext';
+      final name = '原版游戏.${ext.toUpperCase()}';
       final source = File(tmp.path + '/$name');
       final data = Uint8List(ext == 'pck' ? (2 << 20) + 33 : 123);
       data.last = 53;
@@ -28,11 +28,11 @@ void main() {
         data.setAll(0, header.codeUnits);
       }
       source.writeAsBytesSync(data);
-      final info = storage.inspect(source.path);
-      expect(info['name'], '原版游戏');
-      expect(info['totalBytes'], data.length);
-      expect(info['fileCount'], 1);
-      final report = storage.importGame(info, port.sendPort);
+      final info = await storage.inspect(source.path);
+      expect(info.name, '原版游戏');
+      expect(info.totalBytes, data.length);
+      expect(info.fileCount, 1);
+      final report = await storage.importGame(info, port.sendPort);
       if (ext == 'p8') expect(report['engine_id'], 'pico8');
       final game = storage.game(report['id']!);
       final stored = File('$game/data/$name').readAsBytesSync();
@@ -43,12 +43,17 @@ void main() {
         data.length.toString() + '\t$name\n',
       );
     }
-    expect(Storage.standaloneSuffix('A.P8.PNG'), '.p8.png');
-    expect(Storage.standaloneSuffix('game.zip'), isNull);
-    final empty = File(tmp.path + '/empty.tic')..createSync();
-    expect(() => storage.inspect(empty.path), throwsFormatException);
+    final archive = zip.Archive()
+      ..addFile(zip.ArchiveFile.string('info.txt', 'game'));
+    final zipped = File('${tmp.path}/Game.ZIP')
+      ..writeAsBytesSync(zip.ZipEncoder().encode(archive));
+    final preview = await storage.inspect(zipped.path);
+    expect(preview.name, 'Game');
+    expect(preview.totalBytes, 4);
+    final empty = File('${tmp.path}/empty.tic')..createSync();
+    await expectLater(storage.inspect(empty.path), throwsFormatException);
   });
-  test('Standalone story files use the enabled plugin declarations', () {
+  test('Standalone story files use the enabled plugin declarations', () async {
     final tmp = Directory.systemTemp.createTempSync('ocha-scenarios-');
     final port = ReceivePort();
     addTearDown(() {
@@ -70,9 +75,9 @@ void main() {
       expect(storage.importExtensions, contains(ext));
       final name = 'First.$ext';
       final original = File('$base/$name')..writeAsStringSync(script);
-      final info = storage.inspect(original.path);
-      expect(info['name'], 'First');
-      final result = storage.importGame(info, port.sendPort);
+      final info = await storage.inspect(original.path);
+      expect(info.name, 'First');
+      final result = await storage.importGame(info, port.sendPort);
       expect(result['engine_id'], id);
       expect(result['playable'], 'yes', reason: result['reason']);
       final dir = storage.game(result['id']!);
@@ -80,7 +85,7 @@ void main() {
     }
   });
 
-  test('Plugin-declared original files and ZIP project containers', () {
+  test('Plugin-declared original files and ZIP project containers', () async {
     final tmp = Directory.systemTemp.createTempSync('ocha-extensions-');
     final port = ReceivePort();
     addTearDown(() {
@@ -106,9 +111,9 @@ while True:
     pygame.draw.rect(screen, (255, 0, 0), (x, 10, 4, 4))
     pygame.display.flip()
 ''');
-    final info = storage.inspect(script.path);
-    expect(info['name'], 'One');
-    final game = storage.importGame(info, port.sendPort);
+    final info = await storage.inspect(script.path);
+    expect(info.name, 'One');
+    final game = await storage.importGame(info, port.sendPort);
     expect(game['engine_id'], 'pygame');
     expect(game['entry'], 'One.PY');
     expect(game['playable'], 'yes', reason: game['reason']);
@@ -134,10 +139,10 @@ while True:
     );
     final file = File(tmp.path + '/Two.c3p')
       ..writeAsBytesSync(zip.ZipEncoder().encode(project));
-    final preview = storage.inspect(file.path);
-    expect(preview['name'], 'Two');
-    expect(preview['fileCount'], 4);
-    final report = storage.importGame(preview, port.sendPort);
+    final preview = await storage.inspect(file.path);
+    expect(preview.name, 'Two');
+    expect(preview.fileCount, 4);
+    final report = await storage.importGame(preview, port.sendPort);
     expect(report['engine_id'], 'construct');
     expect(report['entry'], 'project.c3proj');
     expect(report['playable'], 'yes', reason: report['reason']);

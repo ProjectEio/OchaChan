@@ -108,6 +108,21 @@ enum ScreenDirection {
   final String label;
 }
 
+typedef ButtonPositions = Map<String, Map<String, List<double>>>;
+
+ButtonPositions readPositions(Object? raw) {
+  if (raw is! Map) return {};
+  return {
+    for (final preset in TouchPreset.values)
+      if (raw[preset.name] case final Map layout)
+        preset.name: {
+          for (final entry in layout.entries)
+            if (entry.value case [final num x, final num y] when x.isFinite && y.isFinite)
+              entry.key: [x.toDouble().clamp(0, 1), y.toDouble().clamp(0, 1)],
+        },
+  };
+}
+
 /// Per-container overrides. A null preset keeps the entire global layout live.
 class ContainerProfile {
   InputMode inputMode = InputMode.direct;
@@ -141,7 +156,7 @@ class ContainerProfile {
   TouchPreset? preset;
   double opacity = .72;
   double buttonScale = 1;
-  Map<String, dynamic> positions = {};
+  ButtonPositions positions = {};
 
   ContainerProfile();
 
@@ -175,49 +190,27 @@ class ContainerProfile {
   factory ContainerProfile.fromJson(Object? value) {
     final profile = ContainerProfile();
     if (value is! Map) return profile;
-    void readNumber(
-      String key,
-      double min,
-      double max,
-      void Function(double) set,
-    ) {
-      if (value[key] case final num number when number.isFinite) {
-        set(number.toDouble().clamp(min, max));
-      }
-    }
-
-    void readChoice<T extends Enum>(
-      String key,
-      List<T> options,
-      void Function(T) set,
-    ) {
-      for (final option in options) {
-        if (option.name == value[key]) return set(option);
-      }
+    double number(String key, double initial, double min, double max) {
+      final n = value[key];
+      return n is num && n.isFinite ? n.toDouble().clamp(min, max) : initial;
     }
 
     if (value['recordHistory'] case final bool v) profile.recordHistory = v;
     if (value['confirmExit'] case final bool v) profile.confirmExit = v;
     if (value['showTitle'] case final bool v) profile.showTitle = v;
     if (value['haptics'] case final bool v) profile.haptics = v;
-    profile.scene = BootSceneTheme.values
-        .where((v) => v.id == value['scene'])
-        .firstOrNull;
-    readChoice(
-      'direction',
-      ScreenDirection.values,
-      (v) => profile.direction = v,
-    );
-    readChoice('ratio', ViewRatio.values, (v) => profile.ratio = v);
-    readChoice('preset', TouchPreset.values, (v) => profile.preset = v);
-    readChoice('pointer', SurfaceMode.values, (v) => profile.pointer = v);
-    readChoice('inputMode', InputMode.values, (v) => profile.inputMode = v);
-    readNumber('speed', 0, 2, (v) => profile.speed = v);
-    readNumber('intensity', .5, 2, (v) => profile.intensity = v);
-    readNumber('dim', 0, .7, (v) => profile.dim = v);
-    readNumber('opacity', .25, 1, (v) => profile.opacity = v);
-    readNumber('buttonScale', .65, 1.4, (v) => profile.buttonScale = v);
-    readNumber('pointerSpeed', .5, 2.5, (v) => profile.pointerSpeed = v);
+    profile.scene = BootSceneTheme.fromId(value['scene']);
+    profile.direction = ScreenDirection.values.named(value['direction']) ?? profile.direction;
+    profile.ratio = ViewRatio.values.named(value['ratio']) ?? profile.ratio;
+    profile.preset = TouchPreset.values.named(value['preset']);
+    profile.pointer = SurfaceMode.values.named(value['pointer']) ?? profile.pointer;
+    profile.inputMode = InputMode.values.named(value['inputMode']) ?? profile.inputMode;
+    profile.speed = number('speed', profile.speed, 0, 2);
+    profile.intensity = number('intensity', profile.intensity, .5, 2);
+    profile.dim = number('dim', profile.dim, 0, .7);
+    profile.opacity = number('opacity', profile.opacity, .25, 1);
+    profile.buttonScale = number('buttonScale', profile.buttonScale, .65, 1.4);
+    profile.pointerSpeed = number('pointerSpeed', profile.pointerSpeed, .5, 2.5);
     final delay = value['fadeDelay'];
     if (delay is num && const [0, 3, 5, 10].contains(delay)) {
       profile.fadeDelay = delay.toInt();
@@ -232,21 +225,15 @@ class ContainerProfile {
         profile.customKeys = const [];
       }
     }
-    if (value['shortcuts'] != null) {
-      try {
-        profile.shortcuts = InputSpec.chord(value['shortcuts']);
-      } on FormatException {
-        profile.shortcuts = const [];
-      }
+    if (value['shortcuts'] case final shortcuts?) {
+      profile.shortcuts = InputSpec.tryChord(shortcuts) ?? const [];
     }
     if (value['bindings'] case final Map bindings) {
       for (final entry in bindings.entries) {
         if (profile.bindings.length >= InputSpec.maxBindings) break;
         if (!InputSpec.validKey(entry.key)) continue;
-        try {
-          profile.bindings[entry.key] = InputSpec.chord(entry.value);
-        } on FormatException {
-          continue;
+        if (InputSpec.tryChord(entry.value) case final keys?) {
+          profile.bindings[entry.key] = keys;
         }
       }
     }
@@ -260,20 +247,7 @@ class ContainerProfile {
         }
       }
     }
-    final layouts = value['positions'];
-    if (layouts is Map) {
-      for (final preset in TouchPreset.values) {
-        final layout = layouts[preset.name];
-        if (layout is! Map) continue;
-        profile.positions[preset.name] = {
-          for (final entry in layout.entries)
-            if (entry.value is List &&
-                entry.value.length == 2 &&
-                entry.value.every((v) => v is num && v.isFinite))
-              entry.key: List<num>.from(entry.value),
-        };
-      }
-    }
+    profile.positions = readPositions(value['positions']);
     return profile;
   }
 }

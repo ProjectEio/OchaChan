@@ -322,12 +322,31 @@ static void deepControls(Game &game) {
     game.action(Pc::PhoneSettings);
     game.action(OCHA_ACT_CONFIRM);
     assert(game.tab == Game::Wallpaper && game.pc.phone == Pc::Off);
+    game.action(OCHA_ACT_DOWN);
+    game.action(OCHA_ACT_CONFIRM);
+    assert(game.pc.phonePopup == Pc::PickWallpaper && game.detail == -1);
+    game.action(OCHA_ACT_CONFIRM);
+    assert(game.detail == 1 && game.collection.wallpaper == 0);
+    game.action(OCHA_ACT_BACK);
+    assert(game.detail == -1 && game.pc.phonePopup == Pc::PickWallpaper);
+    game.action(OCHA_ACT_BACK);
+    assert(game.tab == Game::Wallpaper && game.pc.phonePopup == Pc::NoPopup && game.pc.mobileFocus == 1);
     game.action(OCHA_ACT_BACK);
     assert(game.pc.phone == Pc::SettingsPage && game.tab == Game::Closed);
     game.action(Pc::DeviceRow + 2);
     assert(game.tab == Game::Ringtone && game.pc.sms);
     game.action(OCHA_ACT_DOWN);
     game.action(OCHA_ACT_CONFIRM);
+    assert(game.pc.phonePopup == Pc::PickTone && game.pc.settings.smsTone() == 0);
+    game.action(OCHA_ACT_CONFIRM);
+    assert(game.pc.ringtoneBus >= 2 && game.pc.settings.smsTone() == 0 && game.detail==1);
+    game.action(OCHA_ACT_BACK);
+    assert(game.pc.ringtoneBus == -1 && game.detail==-1 && game.pc.phonePopup==Pc::NoPopup);
+    game.action(OCHA_ACT_CONFIRM);
+    game.action(OCHA_ACT_DOWN);
+    game.action(OCHA_ACT_CONFIRM);
+    assert(game.tab == Game::Ringtone && game.pc.ringtoneBus == -1 && game.pc.phonePopup == Pc::NoPopup);
+    game.action(OCHA_ACT_BACK);
     assert(game.pc.phone == Pc::SettingsPage && game.pc.settings.smsTone() == 1 && game.collection.tone == 0);
     game.action(Pc::DeviceRow + 3);
     game.action(Pc::DeviceRow + 2);
@@ -335,6 +354,18 @@ static void deepControls(Game &game) {
     game.action(Pc::DeviceRow + 4);
     game.action(Pc::DeviceRow + 3);
     assert(game.pc.settings.vibration(true) == 3 && game.pc.settings.vibration(false) == 2 && game.pc.settings.smsTone() == 1);
+    game.action(Pc::DeviceRow + 1);
+    assert(game.rows.front() == Settings::silentTone && game.pc.mobileFocus==1);
+    game.action(OCHA_ACT_UP);
+    game.action(OCHA_ACT_CONFIRM);
+    assert(game.collection.tone == Settings::silentTone && game.pc.settings.smsTone()==1);
+    game.ringPhone(false);
+    assert(game.pc.ringtoneBus == -1);
+    game.action(OCHA_ACT_DOWN);
+    game.action(OCHA_ACT_CONFIRM);
+    game.action(OCHA_ACT_DOWN);
+    game.action(OCHA_ACT_CONFIRM);
+    assert(game.collection.tone == 0);
     game.action(Pc::Handset);
     assert(game.pc.phone == Pc::Off && game.tab == Game::Closed);
     game.open(beforePhone);
@@ -359,10 +390,19 @@ static void deepControls(Game &game) {
     assert(game.fileIndex == 1 && !game.pages.empty());
     game.action(Game::BackToMail);
     assert(game.fileIndex == -1 && game.detail == 442 && !game.pages.empty());
+    game.select(17);
+    game.action(Game::Explore);
+    assert(!game.canUseFile(*game.attachment()));
+    game.action(Game::BackToMail);
     game.select(508);
     game.action(Game::Explore);
     game.action(Game::NextFile);
-    game.action(Game::UseFile);
+    game.action(OCHA_ACT_CONFIRM);
+    assert(game.fileMenu && game.collection.wallpaper!=14);
+    game.action(Pc::PhoneReturn);
+    assert(!game.fileMenu && game.fileIndex==1);
+    game.action(Pc::PhoneApply);
+    game.action(OCHA_ACT_CONFIRM);
     assert(game.collection.wallpaper == 14);
     game.action(Game::BackToMail);
     game.select(607);
@@ -399,19 +439,28 @@ static void deepControls(Game &game) {
     assert(Game::albumIndex(207) == 0 && Game::albumIndex(331) == 10 &&
            Game::albumIndex(333) == 76 && Game::albumIndex(527) == 82);
     game.list(Game::Closed);
+    game.forumPages(0);
+    assert(game.pages.size()==2 && game.postPages==vector<int>({0,1}));
+    assert(book.threadInk[0][0].size()==2 && book.threadInk[0][0][0].index==14);
+    assert(book.threadInk[0][8][0].index==12 && book.threadInk[0][12][0].index==32);
     game.forumPages(24);
-    assert(game.postPages.size() == 9);
+    assert(game.postPages.size() == 9 && game.pages.size()==68);
     game.list(Game::Forum);
     game.select(24);
     auto savedPage = p.mark.page;
+    game.action(OCHA_ACT_RIGHT);
+    assert(game.sheet==17);
+    game.action(OCHA_ACT_LEFT);
+    assert(game.sheet==0);
     game.action(Game::ScrollPosts);
     for (int i = 0; i < 16; ++i)
         game.tickPost(.25f);
-    assert(game.scrolling && game.postOffset > 0);
+    assert(game.scrolling && game.sheet>0 && game.postOffset<Game::postStride);
     game.action(Game::ScrollPosts);
     auto offset = game.postOffset;
+    auto row = game.sheet;
     game.tickPost(.25f);
-    assert(!game.scrolling && game.postOffset == offset);
+    assert(!game.scrolling && game.postOffset == offset && game.sheet==row);
     game.action(Game::ScrollPosts);
     for (int i = 0; i < 100000 && game.scrolling; ++i)
         game.tickPost(.25f);
@@ -426,11 +475,21 @@ static void interfaceTest(Game &game) {
     auto &p = game.player;
     assert(p.restore(game.arc, "", Bookmark{1}));
     game.atTitle = false;
+    bool sawDraft=false;
     while (p.menu != Player::Menu::Timer) {
+        if (p.script==12 && p.currentLine==512 && !p.text.empty()) {
+            assert(p.handset.screen==22 && p.handset.draft==8 && p.phone.draft==8);
+            assert(p.holds.size()==6 && p.waitTicks()==720);
+            for (unsigned i=0; i<6; ++i) {
+                assert(p.holds[i].pose.draft==2+i && p.holds[i].until==120*(i+1));
+                assert(!p.phone.has(2+i,0));
+            }
+            sawDraft=true;
+        }
         assert(p.script <= 15);
         assert(p.step(p.choices.empty() ? -1 : 0));
     }
-    assert(game.buttons().size() == 12);
+    assert(sawDraft && game.buttons().size() == 12);
     for (int trial = 0; trial < 10; ++trial) {
         for (int k : {11, 0, 1, 10})
             game.action(Game::Pad + k);
@@ -463,6 +522,31 @@ static void interfaceTest(Game &game) {
     game.select(game.rows.front());
     assert(!game.pages.empty());
     game.list(Game::Closed);
+
+    // The second keyword in message 473 spans two lines. Each hit
+    // rectangle needs a distinct ID and must select the same response.
+    assert(p.restore(game.arc, "", Bookmark{1}));
+    while (p.menu!=Player::Menu::Reply || p.target!=473) {
+        assert(p.script<=20 && p.mark.page<2000);
+        assert(p.step(p.choices.empty()?-1:0));
+    }
+    game.onPage();
+    assert(p.replies.size()==3);
+    set<int> controls;
+    int fragment=-1;
+    for (const auto &button:game.buttons()) {
+        assert(controls.insert(button.command).second);
+        if (button.command>=Pc::MailFragment && button.command<Pc::MailFragment+3*Game::mailLines)
+            fragment=button.command;
+    }
+    assert(controls.contains(Option+1) && fragment>=0);
+    auto original=p.mark;
+    for (int command:{Option+1,fragment}) {
+        game.action(command);
+        assert(game.composing==1 && !p.phone.has(p.replies[1],0));
+        game.action(Game::Edit);
+        assert(game.composing<0 && p.mark.page==original.page && p.mark.count==original.count);
+    }
 }
 
 // Run every collectible chain from fresh data through the same menus used

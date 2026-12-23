@@ -320,8 +320,8 @@ void main() {
       await Engine.initialize(temp, true);
       final storage = Engine.storage;
       storage.install('build/plugins/ink-win.zip');
-      final info = storage.importGame(
-        storage.inspect('build/engine-fixtures/ink-valid.zip'),
+      final info = await storage.importGame(
+        await storage.inspect('build/engine-fixtures/ink-valid.zip'),
         port.sendPort,
       );
       final game = container(id: info['id']!);

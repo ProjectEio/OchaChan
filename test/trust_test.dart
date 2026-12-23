@@ -7,6 +7,22 @@ import 'package:cryptography/cryptography.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ocha_engine/core/storage.dart';
 import 'package:ocha_engine/core/trust.dart';
+import 'package:ocha_engine/core/updates.dart';
+
+class _UnavailableClient extends Fake implements HttpClient {
+  final hosts = <String>[];
+  Object failure = const SocketException('offline');
+  @override
+  Duration? connectionTimeout;
+  @override
+  Future<HttpClientRequest> getUrl(Uri url) async {
+    hosts.add(url.host);
+    throw failure;
+  }
+
+  @override
+  void close({bool force = false}) {}
+}
 
 void main() {
   final algorithm = Ed25519();
@@ -123,8 +139,7 @@ void main() {
         ..createSync(recursive: true);
       File('${dir.path}/ocha.ini').writeAsStringSync('abi=8\nid=ink');
       storage.active.writeAsStringSync('ink');
-      await storage.audit();
-      expect(storage.catalog(), isEmpty);
+      expect(await storage.catalog(), isEmpty);
       await expectLater(storage.sessionPlugins(['ink']), throwsFormatException);
       await expectLater(
         storage.sessionPlugins(['/tmp/test.so']),
@@ -136,7 +151,7 @@ void main() {
       );
       expect(() => PackageProof.split(Uint8List(12)), throwsFormatException);
       final fake = File('${tmp.path}/raw.zip')..writeAsBytesSync(payload);
-      storage.developerMode = true;
+      final developer = Storage(tmp.path, developerMode: true);
       final listing = Listing({
         'kind': 'engine',
         'name': 'demo',
@@ -149,9 +164,38 @@ void main() {
         'serial': serial,
       });
       await expectLater(
-        storage.installFile(fake.path, download: listing),
+        developer.installFile(fake.path, download: listing),
         throwsFormatException,
       );
     },
   );
+
+  test('Only transport failures use the mirror and only fresh caches survive', () async {
+    final tmp = Directory.systemTemp.createTempSync('ocha-updates-');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    final cache = File('${tmp.path}/channel.json')..createSync();
+    final live = await channel(now);
+    final service = Updates(tmp.path)..channel = live;
+    final client = _UnavailableClient();
+    await HttpOverrides.runZoned(() async {
+      final first = service.refresh();
+      expect(identical(first, service.refresh()), isTrue);
+      await first;
+      expect(client.hosts, ['raw.githubusercontent.com', 'cdn.jsdelivr.net']);
+      expect(service.channel, same(live));
+      expect(service.error, contains('7 天'));
+
+      client.hosts.clear();
+      client.failure = const FormatException('invalid metadata');
+      cache.setLastModifiedSync(DateTime.now().subtract(const Duration(days: 8)));
+      await service.refresh();
+      expect(client.hosts, ['raw.githubusercontent.com']);
+      expect(service.channel, isNull);
+
+      cache.deleteSync();
+      service.channel = live;
+      await service.refresh();
+      expect(service.channel, isNull);
+    }, createHttpClient: (_) => client);
+  });
 }

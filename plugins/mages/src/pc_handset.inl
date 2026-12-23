@@ -51,6 +51,8 @@ void phonePage() {
     stopRingtone();
     pc.mobileRaised = false;
     pc.mobileToast = -1;
+    pc.phonePopup = Pc::NoPopup;
+    pc.videoReturn=0;
     pc.mobileFirst = pc.mobileFocus = pc.phoneChoice = pc.mailOffset = 0;
     pc.toastTime = 0;
     if (player.menu == Player::Menu::Phone && (player.flag == 46 || player.flag == 47))
@@ -68,12 +70,14 @@ void phonePage() {
 }
 void openPhone(Pc::PhonePage page, int position = 0) {
     pc.phone = page;
+    pc.phonePopup = Pc::NoPopup;
     automatic = 0;
     pc.mobileFocus = pc.mobileFirst = pc.mailOffset = 0;
     focus = position;
 }
 void phoneTabOpen(Tab target) {
     pc.phone = Pc::Off;
+    pc.phonePopup = Pc::NoPopup;
     list(target);
     pc.mobileFirst = pc.mobileFocus = pc.mailOffset = 0;
     if (target == Ringtone || target == Wallpaper) {
@@ -88,6 +92,7 @@ void closePhone() {
     stopRingtone();
     if (phoneTab()) list(Closed);
     pc.phone = Pc::Off;
+    pc.phonePopup = Pc::NoPopup;
     pc.mobileRaised = false;
     pc.mobileToast = -1;
     pc.toastTime = 0;
@@ -97,9 +102,8 @@ void closePhone() {
 void setPhoneChoice(int value) {
     int count = int(rows.size());
     pc.mobileFocus = clamp(value, 0, max(0, count - 1));
-    int lines = tab == Inbox || tab == Sent ? 6 : 10;
-    pc.mobileFirst = clamp(pc.mobileFirst, max(0, pc.mobileFocus - lines + 1), pc.mobileFocus);
-    pc.mobileFirst = min(pc.mobileFirst, max(0, count - lines));
+    int lines = tab == Ringtone ? 12 : 6;
+    pc.mobileFirst = pc.mobileFocus / lines * lines;
 }
 bool mobileMenuAction(int cmd) {
     bool back = cmd == OCHA_ACT_BACK || cmd == Pc::PhoneReturn || cmd == Close;
@@ -108,6 +112,10 @@ bool mobileMenuAction(int cmd) {
     int delta = cmd == OCHA_ACT_UP || cmd == OCHA_ACT_LEFT || cmd == Prev ? -1 : 1;
     if (cmd == Pc::Handset) {
         closePhone();
+        return true;
+    }
+    if (cmd == Pc::PhoneMenu && pc.phone == Pc::Home) {
+        openPhone(Pc::MailPage);
         return true;
     }
     if (cmd == Tabs || cmd == Tabs + int(Sent)) {
@@ -132,7 +140,9 @@ bool mobileMenuAction(int cmd) {
         if (pc.phone == Pc::ContactDetails)
             openPhone(Pc::Contacts, pc.address);
         else if (pc.phone == Pc::Vibrate)
-            openPhone(Pc::SettingsPage, pc.sms ? 4 : 3);
+            openPhone(Pc::SettingsPage, pc.sms ? 2 : 1);
+        else if (pc.phone == Pc::MailPage)
+            openPhone(Pc::Home);
         else if (pc.phone == Pc::Contacts || pc.phone == Pc::SettingsPage)
             openPhone(Pc::Home, pc.phone == Pc::Contacts ? 1 : 3);
         else if (pc.phone == Pc::Home && player.handset.scripted)
@@ -142,7 +152,7 @@ bool mobileMenuAction(int cmd) {
         return true;
     }
     if (pc.phone == Pc::Standby) {
-        if (ok || cmd == Pc::PhoneMenu || direction)
+        if (ok || cmd == Pc::PhoneMenu)
             openPhone(Pc::Home);
     } else if (pc.phone == Pc::Home) {
         if (direction) {
@@ -151,9 +161,12 @@ bool mobileMenuAction(int cmd) {
                 option = focus == 0 ? 3 : 0;
             focus = option;
         } else if (ok) {
-            const int ids[] = {Tabs, Pc::BookList, Tabs + int(Forum), Pc::PhoneSettings};
+            const int ids[] = {Pc::PhoneMenu, Pc::BookList, Tabs + int(Forum), Pc::PhoneSettings};
             return mobileMenuAction(ids[clamp(focus,0,3)]);
         }
+    } else if (pc.phone == Pc::MailPage) {
+        if (direction) focus ^= 1;
+        if (ok) phoneTabOpen(focus==0 ? Inbox : Sent);
     } else if (pc.phone == Pc::Contacts || pc.phone == Pc::ContactDetails) {
         int n = int(visibleContacts().size());
         if (!n) return true;
@@ -168,8 +181,8 @@ bool mobileMenuAction(int cmd) {
             openPhone(pc.phone == Pc::Contacts ? Pc::ContactDetails : Pc::Contacts, pc.address);
         }
     } else if (pc.phone == Pc::SettingsPage) {
-        if (direction)
-            focus = (focus + 5 + delta) % 5;
+        if (cmd==Pc::PhoneVibration && focus>0) cmd=Pc::DeviceRow+2+focus;
+        if (direction) focus = (focus+3+delta)%3;
         if (cmd >= Pc::DeviceRow && cmd < Pc::DeviceRow + 5) {
             focus = cmd - Pc::DeviceRow;
             ok = true;
@@ -194,7 +207,7 @@ bool mobileMenuAction(int cmd) {
             pc.settings.vibration(pc.sms, focus);
             storeSettings();
             vibratePhone(pc.sms);
-            openPhone(Pc::SettingsPage, pc.sms ? 4 : 3);
+            openPhone(Pc::SettingsPage, pc.sms ? 2 : 1);
             phoneToast(pc.sms ? 53 : 52);
         }
     }
@@ -282,7 +295,37 @@ bool phoneListInput(int cmd) {
         closePhone();
         return true;
     }
-    if (cmd == OCHA_ACT_BACK || cmd == Pc::PhoneReturn || cmd == ReturnList) {
+    bool back=cmd==OCHA_ACT_BACK || cmd==Pc::PhoneReturn || cmd==ReturnList;
+    if (tab==Ringtone && detail>=0) {
+        if(back || cmd==OCHA_ACT_CONFIRM || cmd==Pc::PhonePreview) {
+            stopRingtone();
+            detail=-1;
+            pc.phonePopup=Pc::NoPopup;
+        }
+        return true;
+    }
+    if (tab==Wallpaper && detail>=0) {
+        if (back || cmd==OCHA_ACT_CONFIRM || cmd==Pc::PhonePreview) {
+            detail=-1;
+            pc.phonePopup=Pc::PickWallpaper;
+            return true;
+        }
+        if (cmd!=Pc::PhoneApply) return true;
+    }
+    if (pc.phonePopup==Pc::PickWallpaper || pc.phonePopup==Pc::PickTone) {
+        if (back) {
+            stopRingtone();
+            pc.phonePopup=Pc::NoPopup;
+            return true;
+        }
+        if (cmd==OCHA_ACT_UP || cmd==OCHA_ACT_DOWN) {
+            pc.phoneChoice^=1;
+            return true;
+        }
+        if (cmd==OCHA_ACT_CONFIRM) cmd=pc.phoneChoice?Pc::PhoneApply:Pc::PhonePreview;
+        if (cmd!=Pc::PhonePreview && cmd!=Pc::PhoneApply) return true;
+    }
+    if (back) {
         stopRingtone();
         if (detail >= 0) {
             detail = -1;
@@ -290,9 +333,9 @@ bool phoneListInput(int cmd) {
             sheet = focus = 0;
             pages.clear();
         } else {
-            int position = inbox ? 0 : tab == Wallpaper ? 0 : pc.sms ? 2 : 1;
+            int position = inbox ? int(tab==Sent) : tab == Wallpaper ? 0 : pc.sms ? 2 : 1;
             list(Closed);
-            openPhone(inbox ? Pc::Home : Pc::SettingsPage, position);
+            openPhone(inbox ? Pc::MailPage : Pc::SettingsPage, position);
         }
         return true;
     }
@@ -324,30 +367,44 @@ bool phoneListInput(int cmd) {
     if (cmd == OCHA_ACT_UP || cmd == OCHA_ACT_DOWN || cmd == Pc::PageEarlier ||
         cmd == Pc::PageLater || cmd == OCHA_ACT_LEFT || cmd == OCHA_ACT_RIGHT) {
         bool up = cmd == OCHA_ACT_UP || cmd == Pc::PageEarlier || cmd == OCHA_ACT_LEFT;
-        int delta = cmd == OCHA_ACT_UP || cmd == OCHA_ACT_DOWN ? 1 : inbox ? 6 : 10;
+        int delta = cmd == OCHA_ACT_UP || cmd == OCHA_ACT_DOWN ? 1 : tab==Ringtone ? 12 : 6;
         setPhoneChoice(pc.mobileFocus + (up ? -delta : delta));
         if (tab == Wallpaper && detail >= 0)
             detail = int(rows[pc.mobileFocus]);
         return true;
     }
-    if (cmd >= Pc::DeviceRow && cmd < Pc::DeviceRow + 10) {
+    if (cmd >= Pc::DeviceRow && cmd < Pc::DeviceRow + (tab==Ringtone ? 12 : 6)) {
         setPhoneChoice(pc.mobileFirst + cmd - Pc::DeviceRow);
         cmd = OCHA_ACT_CONFIRM;
     }
     if (size_t(pc.mobileFocus) >= rows.size())
         return true;
     u32 id = rows[pc.mobileFocus];
-    if (cmd == Pc::PhonePreview && tab == Ringtone) {
-        ringPhone(pc.sms, true, int(id));
+    if (!inbox && cmd==Pc::PhonePreview) {
+        pc.phoneChoice=0;
+        if (tab==Wallpaper) select(id);
+        else if(id<arc.tones.size()) {
+            pc.phonePopup=Pc::NoPopup;
+            pc.previewSeconds=0;
+            detail=int(id);
+            ringPhone(pc.sms,true,int(id));
+        }
+        return true;
+    }
+    if(tab==Ringtone && id==Settings::silentTone && cmd==OCHA_ACT_CONFIRM) cmd=Pc::PhoneApply;
+    if (!inbox && cmd==OCHA_ACT_CONFIRM) {
+        pc.phoneChoice=0;
+        pc.phonePopup=tab==Wallpaper?Pc::PickWallpaper:Pc::PickTone;
         return true;
     }
     if (cmd == OCHA_ACT_CONFIRM || cmd == Pc::PhoneApply) {
-        if (inbox || (tab == Wallpaper && detail < 0)) {
+        if (inbox) {
             pc.mailOffset = 0;
             select(id);
         } else {
             int message = tab == Wallpaper ? 75 : pc.sms ? 51 : 34;
-            int setting = tab == Wallpaper ? 0 : pc.sms ? 2 : 1;
+            pc.phonePopup=Pc::NoPopup;
+            detail=-1;
             stopRingtone();
             if (tab == Wallpaper) {
                 if (collection.wallpaper != id) records.give(28);
@@ -362,8 +419,6 @@ bool phoneListInput(int cmd) {
             }
             syncRecords();
             saveCollection();
-            list(Closed);
-            openPhone(Pc::SettingsPage, setting);
             phoneToast(message);
         }
         return true;
@@ -371,6 +426,26 @@ bool phoneListInput(int cmd) {
     return false;
 }
 bool mobileAction(int cmd) {
+    if (player.menu==Player::Menu::Reply && pc.phonePopup==Pc::NoPopup && composing<0 &&
+        cmd>=Pc::MailFragment && cmd<Pc::MailFragment+mailLines*int(player.replies.size())) {
+        action(Option+(cmd-Pc::MailFragment)/mailLines);
+        return true;
+    }
+    if (pc.phonePopup==Pc::OpenAttachment) {
+        if (cmd==OCHA_ACT_BACK || cmd==Pc::PhoneReturn) pc.phonePopup=Pc::NoPopup;
+        else if (cmd==OCHA_ACT_CONFIRM || cmd==Explore || cmd==Pc::PhoneFiles) {
+            pc.phonePopup=Pc::NoPopup;
+            viewFile(0);
+        }
+        return true;
+    }
+    if (cmd==Pc::PhoneFiles || (cmd==OCHA_ACT_CONFIRM &&
+        ((phoneTab() && detail>=0 && (tab==Inbox||tab==Sent)) || readingMail))) {
+        if (composing<0 && attachment()) {
+            pc.phonePopup=Pc::OpenAttachment;
+            return true;
+        }
+    }
     if (pc.phone != Pc::Off)
         return mobileMenuAction(cmd);
     if (phoneTab())
@@ -458,6 +533,15 @@ bool mobileAction(int cmd) {
     return false;
 }
 void tickPhone(float dt, bool &playing) {
+    if (pc.videoReturn>0) {
+        pc.videoReturn=max(0.f,pc.videoReturn-dt*60);
+        playing=true;
+    }
+    if ((tab==Ringtone && detail>=0) || fileIndex>=0) {
+        pc.previewSeconds+=dt;
+        if(tab==Ringtone || pc.ringtoneBus>=2 || (videoLine==0 && pc.previewSeconds<.25f))
+            playing=true;
+    }
     if (pc.toastTime > 0) {
         pc.toastTime = max(0.f, pc.toastTime - dt);
         if (!pc.toastTime) pc.mobileToast = -1;
@@ -501,10 +585,13 @@ void phoneButtons(vector<Button> &b) const {
         hit(Tabs,"邮件",{1356,781,100,110});
         hit(Pc::BookList,"通讯录",{1572,781,100,110});
     } else if (pc.phone == Pc::Home) {
-        row(Tabs,"邮件",2);
+        row(Pc::PhoneMenu,"邮件",2);
         row(Pc::BookList,"通讯录",3);
         if (hasForum()) hit(Tabs+int(Forum),"@channel",{1445,416,88,88});
         row(Pc::PhoneSettings,"设置",4);
+    } else if (pc.phone == Pc::MailPage) {
+        row(Tabs,"收件箱",5);
+        row(Tabs+int(Sent),"发件箱",6);
     } else if (pc.phone == Pc::Contacts) {
         int start = addressFirst(), count = int(visibleContacts().size());
         for (int i = 0; i < 12 && i+start < count; ++i)
@@ -515,22 +602,38 @@ void phoneButtons(vector<Button> &b) const {
         row(Pc::PhoneBookDetail,"通讯录",1);
     } else if (pc.phone == Pc::SettingsPage) {
         static constexpr const char *settings[] = {"更改壁纸","来电铃声","短信铃声","来电振动","短信振动"};
-        for (int i=0;i<5;++i) row(Pc::DeviceRow+i,settings[i],5+i);
+        for (int i=0;i<3;++i) row(Pc::DeviceRow+i,settings[i],5+i);
+        // The PC list has three items. The two Android-only vibration
+        // controls use the spare soft keys, outside that list.
+        hit(Pc::DeviceRow+3,settings[3],{1350,781,142,105});
+        hit(Pc::DeviceRow+4,settings[4],{1500,781,146,105});
     } else if (pc.phone == Pc::Vibrate) {
         for (int i = 0; i < 4; ++i)
             row(Pc::DeviceRow+i,i ? "类型 " + to_string(i) : "关闭",5+i);
     } else if (auto letter = mobileLetter()) {
         auto lines = letterLayout(*letter);
+        if (pc.phonePopup==Pc::OpenAttachment) {
+            row(Explore,"打开附件",10);
+            hit(Pc::PhoneReturn,"返回邮件",{1650,771,151,128});
+            hit(OCHA_ACT_CONFIRM,"确认",{1450,902,231,160});
+            return;
+        }
         if (attachment() && composing < 0)
-            hit(Explore,"打开附件",{1360,260,414,43});
+            hit(Pc::PhoneFiles,"打开附件",{1360,260,414,43});
         if (pc.mailOffset) row(Pc::PhoneTop,"上页",46);
         if (pc.mailOffset+mailLines < int(lines.size())) row(Pc::PhoneBottom,"下页",47);
         if (player.menu == Player::Menu::Reply && composing < 0 && tab == Closed) {
+            // A keyword can wrap. Give every visible fragment its own
+            // hit rectangle and control ID, preserving a single reply.
+            int last=-1;
             for (int i = 0; i < mailLines && i + pc.mailOffset < int(lines.size()); ++i)
                 for (auto &span : lines[i+pc.mailOffset])
-                    if (span.key >= 0 && size_t(span.key) < player.replies.size())
-                        hit(Option+span.key, "回复 "+to_string(span.key+1),
+                    if (span.key >= 0 && size_t(span.key) < player.replies.size()) {
+                        int command=last==span.key?Pc::MailFragment+span.key*mailLines+i:Option+span.key;
+                        hit(command,"回复 "+to_string(span.key+1),
                             {1369+span.left, 373+36*i, span.width+6,36});
+                        last=span.key;
+                    }
         }
         if (composing >= 0) {
             hit(Send,"发送",{1360,217,207,43});
@@ -544,12 +647,18 @@ void phoneButtons(vector<Button> &b) const {
         row(Tabs+int(Sent),"发件箱",25);
         for (int i=0; i<6 && i+pc.mobileFirst < int(rows.size()); ++i)
             row(Pc::DeviceRow+i, "邮件 "+to_string(i+pc.mobileFirst+1), 28+i);
-    } else if (tab == Wallpaper && detail >= 0)
-        row(Pc::PhoneApply,"设为壁纸",1);
+    } else if (tab == Ringtone && detail >= 0)
+        row(Pc::PhonePreview,"停止试听",1);
+    else if (tab == Wallpaper && detail >= 0)
+        row(Pc::PhonePreview,"返回预览菜单",1);
     else if (tab == Ringtone || tab == Wallpaper) {
-        for (int i=0; i<10 && i+pc.mobileFirst < int(rows.size()); ++i)
-            hit(Pc::DeviceRow+i,"选择 "+to_string(i+pc.mobileFirst+1),{1360,300+i*36,414,36});
-        if (tab == Ringtone) hit(Pc::PhonePreview,"试听",{1360,660,414,33});
+        if (pc.phonePopup!=Pc::NoPopup) {
+            row(Pc::PhonePreview,tab==Ringtone?"试听":"预览",10);
+            row(Pc::PhoneApply,"设置",11);
+        } else {
+            for (int i=0; i<(tab==Ringtone?12:6) && i+pc.mobileFirst < int(rows.size()); ++i)
+                row(Pc::DeviceRow+i,"选择 "+to_string(i+pc.mobileFirst+1),(tab==Ringtone?12:28)+i);
+        }
     } else if (phoneEvent()) {
         for (int i=0;i<int(player.choices.size());++i) {
             int count = int(player.choices.size());

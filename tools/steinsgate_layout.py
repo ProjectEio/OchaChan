@@ -4,6 +4,7 @@ Only reads numeric layout, media indices and glyph advances. Does not load the e
 access installed software. The generated header is sufficient for Android.
 """
 import argparse
+from itertools import batched
 from pathlib import Path
 from struct import Struct
 
@@ -86,8 +87,7 @@ def generate(data):
         if min(indices) < 0 or max(indices) >= upper or len(set(indices)) != len(indices):
             raise ValueError(f"Invalid PC table {label}")
         lines.append(f"inline constexpr unsigned char {label}[] = {{")
-        for row in range(0, len(indices), 12):
-            lines.append("    " + ", ".join(map(str, indices[row:row+12])) + ",")
+        lines.extend("    " + ", ".join(map(str, row)) + "," for row in batched(indices, 12))
         lines.append("};")
     # Latin and punctuation widths, in 1/32 em. The CJK range is uniformly full width.
     sig = bytes([32] + [17] * 127 + [22, 14, 20, 20, 21])
@@ -98,8 +98,7 @@ def generate(data):
     if len(widths) != 384 or min(widths) <= 0 or max(widths) > 32:
         raise ValueError("Invalid PC font metrics")
     lines.append("inline constexpr unsigned char advance[] = {")
-    for offset in range(0, len(widths), 16):
-        lines.append("    " + ", ".join(f"{width:2}" for width in widths[offset:offset+16]) + ",")
+    lines.extend("    " + ", ".join(f"{width:2}" for width in row) + "," for row in batched(widths, 16))
     lines.append("};")
     lines.extend(["// clang-format on", "} // namespace ocha::mages::layout", ""])
     return "\n".join(lines)

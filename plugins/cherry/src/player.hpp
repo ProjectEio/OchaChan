@@ -7,10 +7,7 @@ namespace cherry {
 struct Runtime : Reader<Player, Script> {
     Runtime() : Reader("cherry") {}
     int onParse(ocha_session env) {
-        stop();
-        path = ocha_data_dir(env);
-        entry = ocha_get(env, OCHA_FIELD_ENTRY);
-        if (!ocha_valid_path(entry.c_str()))
+        if (!beginParse(env, entry))
             return OCHA_API_ERROR;
         const auto folder = entry.substr(0, entry.rfind('/') + 1);
         const auto full = path + "/" + entry;
@@ -95,9 +92,7 @@ struct Runtime : Reader<Player, Script> {
         }
         if (!arc.parse(scene.read(32u << 20)))
             return ocha_index_only(env, "GsWin 5 指令、参数、索引或媒体不受支持");
-        title = ocha_get(env, OCHA_FIELD_TITLE);
-        ocha_set(env, OCHA_FIELD_RUNTIME, "GsWin Scw5.x");
-        return OCHA_READY;
+        return ready(env, "GsWin Scw5.x");
     }
 };
 } // namespace cherry

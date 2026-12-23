@@ -210,14 +210,11 @@ struct Machine {
         return false;
     }
     bool restore(const Script &book, const string &, const Bookmark &saved) {
-        if (!saved.page || saved.count || saved.page > book.nodes.size())
+        if (!saved.valid(book.nodes.size(), 0))
             return false;
         script = &book;
         next = book.first;
-        while (mark.page < saved.page)
-            if (!step())
-                return false;
-        return true;
+        return saved.replayLinear(*this);
     }
 };
 struct Runtime : Reader<Machine, Script> {
@@ -267,9 +264,7 @@ struct Runtime : Reader<Machine, Script> {
         }
         if (!check.ended)
             return ocha_index_only(env, "ADVSCRIPT2 场景不完整");
-        title = ocha_get(env, OCHA_FIELD_TITLE);
-        ocha_set(env, OCHA_FIELD_RUNTIME, "NekoSDK ADVSCRIPT2");
-        return OCHA_READY;
+        return ready(env, "NekoSDK ADVSCRIPT2");
     }
 };
 } // namespace nekosdk

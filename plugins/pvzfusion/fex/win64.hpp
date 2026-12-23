@@ -233,13 +233,33 @@ public:
     }
     bool enter() {
         if(current) return current->machine.user==this;
-        static thread_local std::unique_ptr<WinThread> aux;
-        if(aux) return false;
-        auto t=std::make_unique<WinThread>();
-        if(!t->machine.attach(main.machine)) return false;
+        // Unity creates native threads outside CreateThread. Give the Windows
+        // runtime its normal notifications while the TEB and guest stack are
+        // still present. DllMain removes the thread from IL2CPP's live list.
+        struct NativeThread {
+            std::unique_ptr<WinThread> state;
+            ~NativeThread() {
+                if (!state) return;
+                auto &cpu = state->machine;
+                auto &owner = *static_cast<WinRuntime *>(cpu.user);
+                if (!cpu.call(owner.image.entry(), {owner.image.base(), 3})) {
+                    guestNote("DLL_THREAD_DETACH failed");
+                    owner.workerFailed = true;
+                }
+                WinRuntime::current = nullptr;
+            }
+        };
+        static thread_local NativeThread attached;
+        if (attached.state) return false;
+        auto t = std::make_unique<WinThread>();
+        if (!t->machine.attach(main.machine)) return false;
         t->start(uintptr_t(peb));
-        current=t.get();
-        aux=std::move(t);
+        current = t.get();
+        if (!t->machine.call(image.entry(), {image.base(), 2})) {
+            current = nullptr;
+            return false;
+        }
+        attached.state = std::move(t);
         return true;
     }
     bool failed() const { return workerFailed; }
@@ -286,10 +306,23 @@ public:
         guestNote("DLL_PROCESS_ATTACH complete");
         return true;
     }
+    // Refresh host roots before entering managed code or allocating a
+    // managed object. Leaf metadata lookups can retain the previous frame.
+    static bool needsRoots(std::string_view api) {
+        if (api == "il2cpp_gc_wbarrier_set_field") return false;
+        if (api.starts_with("il2cpp_")) api.remove_prefix(7);
+        return api.starts_with("runtime_") || api.starts_with("object_new") ||
+               api.starts_with("string_new") || api.starts_with("array_new") ||
+               api.starts_with("gc_collect") || api.starts_with("gc_start_") ||
+               api.starts_with("gchandle_new") || api.starts_with("exception_") ||
+               api.ends_with("_object") || api=="value_box" || api=="init" ||
+               api=="init_utf16" || api=="thread_attach" || api=="gc_enable" ||
+               api=="gc_alloc_fixed" || api=="thread_detach" || api=="shutdown";
+    }
     bool invoke(std::string_view key,const Args &args, uintptr_t &value) {
         if (!current || current->machine.user!=this) return false;
         Machine &m = current->machine;
-        if (!m.call(image.symbol(key),args)) return false;
+        if (!m.call(image.symbol(key),args,needsRoots(key))) return false;
         value = m.rax;
         return true;
     }

@@ -10,6 +10,8 @@ import '../widgets/groups.dart';
 import 'container_settings.dart';
 import 'importer.dart';
 
+enum _LibraryAction { groups, manage }
+
 typedef _Entry = ({String? group, List<OchaContainer> items});
 
 class LibraryScreen extends StatefulWidget {
@@ -30,11 +32,12 @@ class LibraryScreen extends StatefulWidget {
 }
 
 class _LibraryScreenState extends State<LibraryScreen> {
-  final _search = TextEditingController();
   final _activeGroup = GlobalKey();
-  bool _searching = false;
-  bool _managing = false;
-  final Set<String> _selected = {};
+  TextEditingController? _search;
+  Set<String>? _selection;
+  bool get _searching => _search != null;
+  bool get _managing => _selection != null;
+  bool get _browsing => !_searching && !_managing;
   OchaStore get store => widget.store;
 
   double _swipeDistance = 0;
@@ -50,7 +53,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   @override
   void dispose() {
-    _search.dispose();
+    _search?.dispose();
     super.dispose();
   }
 
@@ -80,7 +83,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   void _swipe(DragEndDetails details) {
-    if (_searching || _managing) return;
+    if (!_browsing) return;
     final speed = details.primaryVelocity ?? 0;
     if (_swipeDistance.abs() < 42 && speed.abs() < 350) return;
     final delta = _swipeDistance.abs() >= 42 ? _swipeDistance : speed;
@@ -92,26 +95,19 @@ class _LibraryScreenState extends State<LibraryScreen> {
   void _closeMode() {
     FocusScope.of(context).unfocus();
     setState(() {
-      if (_managing) {
-        _selected.clear();
-        _managing = false;
-      } else {
-        _searching = false;
-        _search.clear();
-      }
+      _search?.dispose();
+      _search = null;
+      _selection = null;
     });
-    if (!_searching && !_managing) {
-      widget.onHideDock(false);
-      _revealGroup(animate: false);
-    }
+    widget.onHideDock(false);
+    _revealGroup(animate: false);
   }
 
   void _toggle(String id) {
-    widget.onHideDock(true);
+    final selected = _selection!;
     store.selectionHaptic();
     setState(() {
-      _managing = true;
-      if (!_selected.add(id)) _selected.remove(id);
+      if (!selected.add(id)) selected.remove(id);
     });
   }
 
@@ -123,34 +119,17 @@ class _LibraryScreenState extends State<LibraryScreen> {
     if (result == null || !mounted) return;
     store.addContainer(result);
     _toTop();
-    final r = result.metadata['recognition'] as Map?;
-    final status = r?['engine_id'] == null
-        ? '未识别引擎'
-        : r?['playable'] == 'yes'
-        ? '${r?['engine']} · 入口已验证'
-        : '${r?['engine']} · 仅索引';
-    _notice('已导入 ${result.name} · $status');
+    _notice('已导入 ${result.name} · ${result.importStatus}');
   }
 
-  void _notice(String message) {
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          margin: const EdgeInsets.fromLTRB(20, 0, 20, 92),
-          content: Text(message, maxLines: 2, overflow: TextOverflow.ellipsis),
-        ),
-      );
-  }
+  void _notice(String message) => showNotice(context, message, aboveDock: true);
 
-  Future<void> _groups({bool move = false}) async {
-    final group = await chooseGroup(context, store, moving: move);
-    if (!mounted) return;
-    if (group == null) return;
-    if (move) {
-      store.moveItems(_selected, group);
+  Future<void> _groups({Set<String>? move}) async {
+    final group = await chooseGroup(context, store, moving: move != null);
+    if (!mounted || group == null) return;
+    if (move != null) {
+      store.moveItems(move, group);
       _closeMode();
-      if (_searching) _closeMode();
       _notice('已移至「$group」');
     } else {
       store.showGroup(group);
@@ -176,12 +155,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 contentPadding: EdgeInsets.zero,
                 secondary: SizedBox(
                   width: 32,
-                  child: ContainerCover(
-                    item.bootTheme,
-                    id: item.id,
-                    coverPath: item.coverPath,
-                    radius: 6,
-                  ),
+                  child: ContainerCover(item, radius: 6),
                 ),
                 title: Text(item.name, style: titleStyle),
                 subtitle: Text(
@@ -209,24 +183,21 @@ class _LibraryScreenState extends State<LibraryScreen> {
     if (mounted && accepted == true) store.moveItems(selected, target);
   }
 
-  Future<void> _remove() async {
+  Future<void> _remove(Set<String> selected) async {
     final ok = await confirmRemoval(
       context,
-      '移除 ${_selected.length} 个容器？',
-      '移除本地记录和整个沙盒（包括程序写入的文件），保留导入时的原文件。',
+      '移除 ${selected.length} 个容器？',
+      '将删除所选容器及其存档，保留导入时的原文件。',
       '移除',
     );
     if (!ok || !mounted) return;
-    store.removeItems(_selected);
+    store.removeItems(selected);
     _closeMode();
   }
 
   // In edit/search mode expose individual containers, even inside folders.
   List<_Entry> _entries(List<OchaContainer> items) {
-    if (_managing ||
-        _searching ||
-        store.inGroup ||
-        store.scope == OchaStore.favorites) {
+    if (!_browsing || store.inGroup || store.scope == OchaStore.favorites) {
       return [
         for (final item in items) (group: null, items: [item]),
       ];
@@ -255,31 +226,99 @@ class _LibraryScreenState extends State<LibraryScreen> {
     return entries;
   }
 
+  Widget _header(List<OchaContainer> items, bool inlineAdd) {
+    if (_selection case final selected?) {
+      final allSelected = selected.length == items.length;
+      return Row(
+        children: [
+          TextButton(
+            onPressed: () => setState(() {
+              if (allSelected) {
+                selected.clear();
+              } else {
+                selected.addAll(items.map((item) => item.id));
+              }
+            }),
+            child: Text(allSelected ? '取消全选' : '全选'),
+          ),
+          Expanded(
+            child: Text(
+              '已选 ${selected.length}',
+              style: sectionStyle,
+              textAlign: TextAlign.center,
+            ),
+          ),
+          TextButton(onPressed: _closeMode, child: const Text('完成')),
+        ],
+      );
+    }
+    if (_search case final search?) {
+      return SearchBox(
+        hint: '搜索全部容器',
+        controller: search,
+        onChanged: (_) {
+          setState(() {});
+          _toTop();
+        },
+        onCancel: _closeMode,
+      );
+    }
+    return Row(
+      children: [
+        if (store.inGroup)
+          IconButton(
+            tooltip: '返回容器列表',
+            onPressed: () => _show(store.groupParent),
+            icon: const Icon(Icons.arrow_back_rounded),
+          ),
+        Expanded(
+          child: Text('容器', style: Theme.of(context).textTheme.headlineMedium),
+        ),
+        IconButton(
+          tooltip: '搜索',
+          icon: const Icon(Icons.search_rounded, size: 26),
+          onPressed: () {
+            widget.onHideDock(true);
+            setState(() => _search = TextEditingController());
+            _toTop();
+          },
+        ),
+        if (!inlineAdd)
+          IconButton(
+            tooltip: '导入容器',
+            icon: Icon(
+              Icons.add_circle_rounded,
+              size: 27,
+              color: store.accent.primary,
+            ),
+            onPressed: _add,
+          ),
+        _options(items.isNotEmpty),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final items = store.visibleItems(search: _searching ? _search.text : null);
+    final items = store.visibleItems(search: _search?.text);
+    final selected = _selection;
     final entries = _entries(items);
     final wideCovers =
         store.allContainers.length <= 4 &&
         store.scope != OchaStore.folders &&
         store.groups.isEmpty;
     final inlineAdd =
-        !_managing &&
-        !_searching &&
+        _browsing &&
         !store.listMode &&
         store.scope == OchaStore.all &&
         wideCovers &&
         entries.length.isOdd;
     final safeBottom = MediaQuery.paddingOf(context).bottom;
-    final allSelected = _selected.length == items.length;
-    final allFavorite =
-        _selected.isNotEmpty &&
-        items.where((c) => _selected.contains(c.id)).every((c) => c.favorite);
     return PopScope(
-      canPop: !widget.active || (!_managing && !_searching && !store.inGroup),
+      canPop: !widget.active || (_browsing && !store.inGroup),
       onPopInvokedWithResult: (popped, _) {
         if (popped || !widget.active) return;
-        if (_managing || _searching) {
+        if (!_browsing) {
           _closeMode();
         } else if (store.inGroup) {
           _show(store.groupParent);
@@ -295,91 +334,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
               children: [
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: _managing
-                      ? Row(
-                          children: [
-                            TextButton(
-                              onPressed: () => setState(() {
-                                if (allSelected) {
-                                  _selected.clear();
-                                } else {
-                                  _selected.addAll(items.map((c) => c.id));
-                                }
-                              }),
-                              child: Text(allSelected ? '取消全选' : '全选'),
-                            ),
-                            Expanded(
-                              child: Text(
-                                '已选 ${_selected.length}',
-                                style: sectionStyle,
-                                textAlign: TextAlign.center,
-                              ),
-                            ),
-                            TextButton(
-                              onPressed: _closeMode,
-                              child: const Text('完成'),
-                            ),
-                          ],
-                        )
-                      : _searching
-                      ? Row(
-                          children: [
-                            Expanded(
-                              child: SearchBox(
-                                hint: '搜索全部容器',
-                                controller: _search,
-                                onChanged: (_) {
-                                  setState(() {});
-                                  _toTop();
-                                },
-                              ),
-                            ),
-                            TextButton(
-                              onPressed: _closeMode,
-                              child: const Text('取消'),
-                            ),
-                          ],
-                        )
-                      : Row(
-                          children: [
-                            if (store.inGroup)
-                              IconButton(
-                                tooltip: '返回容器列表',
-                                onPressed: () => _show(store.groupParent),
-                                icon: const Icon(Icons.arrow_back_rounded),
-                              ),
-                            Expanded(
-                              child: Text(
-                                '容器',
-                                style: Theme.of(context)
-                                    .textTheme
-                                    .headlineMedium,
-                              ),
-                            ),
-                            IconButton(
-                              tooltip: '搜索',
-                              icon: const Icon(Icons.search_rounded, size: 26),
-                              onPressed: () {
-                                widget.onHideDock(true);
-                                setState(() => _searching = true);
-                                _toTop();
-                              },
-                            ),
-                            if (!inlineAdd)
-                              IconButton(
-                                tooltip: '导入容器',
-                                icon: Icon(
-                                  Icons.add_circle_rounded,
-                                  size: 27,
-                                  color: store.accent.primary,
-                                ),
-                                onPressed: _add,
-                              ),
-                            _options(items.isNotEmpty),
-                          ],
-                        ),
+                  child: _header(items, inlineAdd),
                 ),
-                if (!_searching && !_managing)
+                if (_browsing)
                   Padding(
                     padding: const EdgeInsets.fromLTRB(18, 4, 16, 12),
                     child: Row(
@@ -442,12 +399,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
               ],
             ),
           ),
-          if (_managing && MediaQuery.viewInsetsOf(context).bottom == 0)
+          if (selected != null && MediaQuery.viewInsetsOf(context).bottom == 0)
             Positioned(
               left: 20,
               right: 20,
               bottom: safeBottom + 6,
-              child: _batchBar(allFavorite),
+              child: _batchBar(selected, items),
             ),
         ],
       ),
@@ -559,26 +516,27 @@ class _LibraryScreenState extends State<LibraryScreen> {
     ),
   );
 
-  Widget _options(bool hasItems) => PopupMenuButton<Object>(
+  Widget _options(bool hasItems) => PopupMenuButton<Enum>(
     tooltip: '更多选项',
     position: PopupMenuPosition.under,
     icon: const Icon(Icons.more_horiz_rounded, size: 26),
     color: OchaPalette.card,
     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
     onSelected: (choice) {
-      if (choice is ShelfSort) {
-        store.setSort(choice);
-        _toTop();
-      } else if (choice == 'groups') {
-        _groups();
-      } else if (choice == 'manage') {
-        widget.onHideDock(true);
-        setState(() => _managing = true);
+      switch (choice) {
+        case ShelfSort sort:
+          store.setSort(sort);
+          _toTop();
+        case _LibraryAction.groups:
+          _groups();
+        case _LibraryAction.manage:
+          widget.onHideDock(true);
+          setState(() => _selection = {});
       }
     },
     itemBuilder: (_) => [
       const PopupMenuItem(
-        value: 'groups',
+        value: _LibraryAction.groups,
         child: Row(
           children: [
             Icon(Icons.create_new_folder_outlined, size: 21),
@@ -589,7 +547,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       ),
       if (hasItems)
         const PopupMenuItem(
-          value: 'manage',
+          value: _LibraryAction.manage,
           child: Row(
             children: [
               Icon(Icons.checklist_rounded, size: 21),
@@ -618,10 +576,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
       }
       store.changeCover(item, path);
       _closeMode();
-    } on FormatException catch (error) {
-      if (mounted) _notice(error.message);
-    } catch (_) {
-      if (mounted) _notice('图片读取失败');
+    } catch (error) {
+      if (mounted) _notice(errorMessage(error, '无法读取图片'));
     }
   }
 
@@ -684,73 +640,82 @@ class _LibraryScreenState extends State<LibraryScreen> {
             ),
             onPressed: () => _folderActions(group),
           );
-    final cover = FolderCover(items: entry.items);
-    final title = Text(
-      group,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: titleStyle.copyWith(fontSize: list ? 16 : 14),
-    );
-    final count = Text(
-      '共 ${entry.items.length} 个',
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: noteStyle.copyWith(fontSize: 12, color: OchaPalette.muted),
-    );
     return Pressable(
       key: ValueKey('group:$group'),
       onTap: () => _show(group),
       onLongPress: menu == null ? null : () => _folderActions(group),
-      child: list
-          ? SurfaceCard(
-              radius: 22,
-              padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 14),
-              child: Row(
-                children: [
-                  SizedBox(width: 50, child: cover),
-                  const SizedBox(width: 16),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [title, const SizedBox(height: 5), count],
-                    ),
-                  ),
-                  ?menu,
-                ],
-              ),
-            )
-          : Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                cover,
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [title, const SizedBox(height: 2), count],
-                      ),
-                    ),
-                    ?menu,
-                  ],
-                ),
-              ],
-            ),
+      child: _card(
+        list: list,
+        cover: FolderCover(items: entry.items),
+        title: group,
+        subtitle: '共 ${entry.items.length} 个',
+        trailing: menu,
+      ),
+    );
+  }
+
+  Widget _card({
+    required bool list,
+    required Widget cover,
+    required String title,
+    required String subtitle,
+    Widget? trailing,
+  }) {
+    final details = Expanded(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            title,
+            maxLines: list ? 2 : 1,
+            overflow: TextOverflow.ellipsis,
+            style: titleStyle.copyWith(fontSize: list ? 16 : 14),
+          ),
+          SizedBox(height: list ? 5 : 2),
+          Text(
+            subtitle,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: noteStyle.copyWith(fontSize: 12, color: OchaPalette.muted),
+          ),
+        ],
+      ),
+    );
+    if (list) {
+      return SurfaceCard(
+        radius: 22,
+        padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 14),
+        child: Row(
+          children: [
+            SizedBox(width: 50, child: cover),
+            const SizedBox(width: 16),
+            details,
+            ?trailing,
+          ],
+        ),
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        cover,
+        const SizedBox(height: 8),
+        Row(children: [details, ?trailing]),
+      ],
     );
   }
 
   Widget _tile(OchaContainer item, {bool list = false}) {
-    final selected = _selected.contains(item.id);
+    final selected = _selection?.contains(item.id);
+    final badge = switch (selected) {
+      true => Icons.check_rounded,
+      false => null,
+      null => Icons.favorite_rounded,
+    };
     final cover = Stack(
       children: [
-        ContainerCover(
-          item.bootTheme,
-          id: item.id,
-          coverPath: item.coverPath,
-          radius: list ? 9 : 13,
-        ),
-        if (selected)
+        ContainerCover(item, radius: list ? 9 : 13),
+        if (selected == true)
           Positioned.fill(
             child: DecoratedBox(
               decoration: BoxDecoration(
@@ -759,7 +724,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
               ),
             ),
           ),
-        if (_managing || item.favorite)
+        if (selected != null || item.favorite)
           Positioned(
             right: 5,
             top: 5,
@@ -767,37 +732,25 @@ class _LibraryScreenState extends State<LibraryScreen> {
               padding: const EdgeInsets.all(3),
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                color: selected ? store.accent.primary : Colors.white,
+                color: selected == true ? store.accent.primary : Colors.white,
               ),
               child: Icon(
-                _managing ? Icons.check_rounded : Icons.favorite_rounded,
+                badge,
                 size: 15,
-                color: _managing
-                    ? selected
-                          ? Colors.white
-                          : Colors.transparent
-                    : const Color(0xffe04f68),
+                color: item.favorite && selected == null
+                    ? const Color(0xffe04f68)
+                    : Colors.white,
               ),
             ),
           ),
       ],
     );
-    final title = Text(
-      item.name,
-      maxLines: list ? 2 : 1,
-      overflow: TextOverflow.ellipsis,
-      style: titleStyle.copyWith(fontSize: list ? 16 : 14),
-    );
-    final opened = item.lastOpened > 0;
-    final status = Text(
-      opened ? _lastVisit(item.lastOpened) : '未打开',
-      style: noteStyle.copyWith(fontSize: 12, color: OchaPalette.muted),
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-    );
+    final subtitle = list
+        ? item.group ?? OchaStore.ungrouped
+        : _lastVisit(item.lastOpened);
     return Pressable(
       key: ValueKey(item.id),
-      selected: _managing ? selected : null,
+      selected: selected,
       onTap: () => _managing ? _toggle(item.id) : widget.onOpen(item),
       onLongPress: () async {
         FocusScope.of(context).unfocus();
@@ -813,46 +766,20 @@ class _LibraryScreenState extends State<LibraryScreen> {
         );
         if (mounted && saved == true) _notice('设置已保存');
       },
-      child: list
-          ? SurfaceCard(
-              radius: 22,
-              padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 14),
-              child: Row(
-                children: [
-                  SizedBox(width: 50, child: cover),
-                  const SizedBox(width: 16),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        title,
-                        const SizedBox(height: 5),
-                        Text(
-                          item.group ?? OchaStore.ungrouped,
-                          style: noteStyle,
-                        ),
-                      ],
-                    ),
-                  ),
-                  if (!_managing)
-                    Icon(Icons.play_arrow_rounded, color: store.accent.primary),
-                ],
-              ),
-            )
-          : Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                cover,
-                const SizedBox(height: 9),
-                title,
-                const SizedBox(height: 2),
-                status,
-              ],
-            ),
+      child: _card(
+        list: list,
+        cover: cover,
+        title: item.name,
+        subtitle: subtitle,
+        trailing: list && !_managing
+            ? Icon(Icons.play_arrow_rounded, color: store.accent.primary)
+            : null,
+      ),
     );
   }
 
   String _lastVisit(int time) {
+    if (time <= 0) return '未打开';
     final date = DateTime.fromMillisecondsSinceEpoch(time);
     final now = DateTime.now();
     if (DateUtils.isSameDay(now, date)) {
@@ -901,8 +828,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
     ),
   );
 
-  Widget _batchBar(bool favorites) {
-    final enabled = _selected.isNotEmpty;
+  Widget _batchBar(Set<String> selected, List<OchaContainer> items) {
+    final enabled = selected.isNotEmpty;
+    final favorites =
+        enabled &&
+        items
+            .where((item) => selected.contains(item.id))
+            .every((item) => item.favorite);
     Widget action(
       String text,
       IconData icon,
@@ -939,26 +871,31 @@ class _LibraryScreenState extends State<LibraryScreen> {
             favorites ? '取消收藏' : '收藏',
             favorites ? Icons.favorite_rounded : Icons.favorite_outline_rounded,
             () {
-              store.favoriteItems(_selected, !favorites);
+              store.favoriteItems(selected, !favorites);
               _closeMode();
             },
           ),
           action(
             '移至分组',
             Icons.drive_file_move_outlined,
-            () => _groups(move: true),
+            () => _groups(move: selected),
           ),
-          if (_selected.length == 1)
+          if (selected.length == 1)
             action(
               '换封面',
               Icons.image_outlined,
               () => _pickCover(
                 store.allContainers.firstWhere(
-                  (item) => item.id == _selected.first,
+                  (item) => item.id == selected.first,
                 ),
               ),
             ),
-          action('移除', Icons.delete_outline_rounded, _remove, remove: true),
+          action(
+            '移除',
+            Icons.delete_outline_rounded,
+            () => _remove(selected),
+            remove: true,
+          ),
         ],
       ),
     );

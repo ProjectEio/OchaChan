@@ -10,10 +10,7 @@ struct Runtime : Reader<Player, Program> {
         return Reader::onStart(env, event);
     }
     int onParse(ocha_session env) {
-        stop();
-        path = ocha_data_dir(env);
-        entry = ocha_get(env, OCHA_FIELD_ENTRY);
-        if (!ocha_valid_path(entry.c_str()))
+        if (!beginParse(env, entry))
             return OCHA_API_ERROR;
         auto full = path + "/" + entry;
         using namespace ocha::pack;

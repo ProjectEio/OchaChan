@@ -112,7 +112,7 @@ struct Book : Package, Directory {
         int x, top, bottom;
     };
     bool bitmapText(string_view run, Image &out, vector<Edge> *edges = nullptr,
-                    int wrapPixels = 0, int pitch = 54, int surface = 0, bool handset = false) const;
+                    int wrapPixels = 0, int pitch = 54, int surface = 0, bool handset = false, bool centered = false) const;
     bool character(u32 id, u32 face, Image &out, u32 mouth = 0) const;
     u32 mouth(u32 voice, u32 tick) const {
         if (lip.size() < 4)

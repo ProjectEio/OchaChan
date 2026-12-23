@@ -14,7 +14,8 @@ cd out-ffmpeg
 bash ../ffmpeg/configure --prefix="$stage" --enable-cross-compile "${target[@]}" \
     --disable-everything --disable-autodetect --disable-network --disable-programs --disable-doc --disable-debug \
     --disable-avdevice --disable-avfilter --disable-postproc --enable-static --disable-shared --enable-pic --enable-small \
-    --enable-protocol=file --enable-demuxer=bink,smacker,adx,hca,usm \
-    --enable-parser=mpegvideo,adx --enable-decoder=bink,binkaudio_dct,binkaudio_rdft,smacker,smackaud,pcm_s16le,pcm_u8,adpcm_adx,hca,mpeg1video,mpeg2video
-make -j8
+    --enable-protocol=file --enable-demuxer="${3:-bink,smacker,adx,hca,usm}" \
+    --enable-parser="${4:-mpegvideo,adx}" \
+    --enable-decoder="${5:-bink,binkaudio_dct,binkaudio_rdft,smacker,smackaud,pcm_s16le,pcm_u8,adpcm_adx,hca,mpeg1video,mpeg2video}"
+make -j"${2:-8}"
 make install

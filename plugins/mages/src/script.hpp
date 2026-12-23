@@ -135,6 +135,7 @@ enum class Op {
     VisualMacro,
     Wait,
     ColorField,
+    Defocus,
     Camera,
     Transition,
     Swap,
@@ -176,6 +177,9 @@ struct Chapter {
     u64 completion = 0;
     u32 addContacts=0,removeContacts=0;
     vector<Cue> cues;
+    // The PC checks an outgoing phone trigger at the end of each
+    // eligible line. Repeated tests all lead to the same branch.
+    map<u32,vector<u32>> phoneTests;
     vector<string> lines;
 };
 
@@ -339,7 +343,7 @@ inline bool compile(const Sc3 &s, Chapter &part) {
     // the return-address table, or the string heap as VM instructions.
     vector<u32> addresses(cues.size(), s.code);
     set<u32> joins;
-    set<u32> windows;
+    map<u32,u32> windows;
     set<u32> labels;
     for (u32 off = 12; off < s.code; off += 4)
         labels.insert(le(&s.bytes[off]));
@@ -397,7 +401,7 @@ inline bool compile(const Sc3 &s, Chapter &part) {
                 cues.push_back({Op::Movie, 36});
             else if (s.bytes[i + 2] == 0x87 &&
                      (macro == 9 || macro == 12 || (macro >= 14 && macro <= 18) || macro == 51 ||
-                      (macro >= 55 && macro <= 59) || macro == 61 || macro == 62 || macro == 65 || macro == 66 || macro == 109 || macro == 117 || macro == 212 ||
+                      (macro >= 55 && macro <= 59) || macro == 61 || macro == 62 || macro == 65 || macro == 66 || macro == 109 || macro == 110 || macro == 117 || macro == 212 || macro == 213 ||
                       macro == 121 || macro == 129 || macro == 130 ||
                       macro == 132 || macro == 140 || macro == 210 ||
                       (macro >= 241 && macro <= 286) || (macro >= 303 && macro <= 323) ||
@@ -505,6 +509,11 @@ inline bool compile(const Sc3 &s, Chapter &part) {
             // also occurs when the story returns to the station.
             cues.push_back({Op::LensFade, a, 340});
             lens = bright = false;
+        } else if (s.at(i, "\xfe\x28\x0a\xa5\x8e\x14\x14\0\x28\x1e\xc0\xa1\x1a\x28\x03\x1b\x81\x1b\0")) {
+            // Work[1422] = Work[6817] + 1. Some conversations advance
+            // through a multi-part draft one field at a time.
+            cues.push_back({Op::MailWork, 1422, UINT32_MAX});
+            p = i+19;
         } else if (s.at(i, "\xfe\x28\x0a\xa5") && s.at(i + 5, "\x14\x14\0") &&
                    s.number(p += 6, b)) {
             a = s.bytes[i + 4] + 1280;
@@ -527,7 +536,10 @@ inline bool compile(const Sc3 &s, Chapter &part) {
                 cues.push_back({Op::Camera, a - 4500, b});
             if (a >= 4400 && a <= 4422 && a % 10 <= 2)
                 cues.push_back({Op::ColorField, a - 4400, b});
-            if (((a == 6802 || a == 6842 || a==6812 || a==6815 || a==6821 || a==6803) && b < 256) || (a==6851 && b<=256))
+            if (a==6302 || a==6303)
+                cues.push_back({Op::Defocus,a,b});
+            if (((a == 6802 || a == 6842 || a==6812 || a==6815 || a==6821 || a==6803) && b < 256) || (a==6851 && b<=256) ||
+                (a==6856 && b<=4))
                 cues.push_back({Op::Handset, a, b});
             if (a == 6817)
                 cues.push_back({Op::MailWork, a, b});
@@ -554,11 +566,15 @@ inline bool compile(const Sc3 &s, Chapter &part) {
             u32 flag = s.bytes[i + 4];
             u32 dest = s.label(le16(&s.bytes[i + 7]));
             p = i + 9;
-            if ((flag == 46 || flag == 47 || flag == 54 || flag == 55) && dest > p &&
-                windows.insert(dest).second) {
-                cues.push_back({Op::Phone, dest, flag});
-                if (s.at(dest - 4, "\0\7"))
-                    joins.insert(dest - 4);
+            if ((flag == 46 || flag == 47 || flag == 54 || flag == 55) && dest > p) {
+                auto [request,first]=windows.try_emplace(dest,u32(cues.size()));
+                if (first) {
+                    cues.push_back({Op::Phone, dest, flag});
+                    if (s.at(dest - 4, "\0\7"))
+                        joins.insert(dest - 4);
+                }
+                if (line && flag>=54)
+                    part.phoneTests[line-1].push_back(request->second);
             }
         } else if (s.at(i, "\0\7") && s.strings - i >= 4) {
             p = i + 4;

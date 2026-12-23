@@ -175,7 +175,7 @@ struct UnityBridge {
         else if(name=="il2cpp_unity_liveness_allocate_struct") { handle(2); handle(4); }
         Args args{p[0],p[1],p[2],p[3]};
         args.more={&p[4],1};
-        if(!cpu.call(found->second,args) || game.failed()) {
+        if(!cpu.call(found->second,args,WinRuntime::needsRoots(name)) || game.failed()) {
             auto &exception=WinRuntime::current->managedException;
             if(exception && name=="il2cpp_runtime_invoke" && p[3]) {
                 *reinterpret_cast<uintptr_t *>(p[3])=exception;

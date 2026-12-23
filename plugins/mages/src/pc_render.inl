@@ -10,6 +10,13 @@ void chip(const char *sheet, int sx, int sy, int sw, int sh, float x, float y, f
         stage.drawQuad(t.id, x, y, w, h, tint, false);
 }
 void pcChip(const char *sheet, int sx, int sy, int w, int h, float x, float y, u32 tint = white) {
+    if (string_view(sheet)=="phone") {
+        // The later chapters swap the complete telephone atlas, including
+        // its LCD frame, icons, mail colors and the fold-out keypad.
+        static constexpr const char *models[]={"phone","phone_b","phone_c","phone_d","phone_e"};
+        u32 model=currentPhone().model;
+        if (model<std::size(models)) sheet=models[model];
+    }
     chip(sheet, sx, sy, w, h, layout::px(x), layout::px(y), layout::px(w), layout::px(h), tint);
 }
 void highlight(float x, float y, float width, int color = 0) {
@@ -91,6 +98,20 @@ float pcText(const string &run, float x, float y, float size, float w, u32 color
              bool center = false, bool outline = true, float h = 1080) {
     if (!stage.ready || run.empty() || w <= 0 || h <= 0)
         return 0;
+    int surface=clamp(int(stage.surfaceW),640,1920);
+    float ppd=surface/1920.f, unit=1280.f/surface;
+    int pixels=int(roundf(size*ppd));
+    if(pixels>=8 && pixels<=48) {
+        int pad=(pixels+31)/32;
+        auto glyphs=stage.texture(arc,"face/"+to_string(pixels)+"/"+run);
+        if(!glyphs.id || glyphs.w<=u32(2*pad) || glyphs.h<=u32(2*pad)) return 0;
+        float fit=min({1.f,w*ppd/(glyphs.w-2*pad),h*ppd/(glyphs.h-2*pad)});
+        float width=(glyphs.w-2*pad)*fit;
+        float left=x*ppd+(center?(w*ppd-width)*.5f:0.f);
+        glyphQuad(glyphs,(roundf(left)-pad)*unit,(roundf(y*ppd)-pad)*unit,
+                  glyphs.w*fit*unit,glyphs.h*fit*unit,color,outline);
+        return width/ppd;
+    }
     auto t = stage.texture(arc, "text/" + run);
     if (!t.id || !t.w || !t.h)
         return 0;
@@ -186,30 +207,36 @@ void drawDialogue() {
     drawWords();
 }
 void drawWords() {
-    if (!stage.ready || hidden || player.text.empty())
+    // Holding Ctrl keeps the scene and new TIP ticker visible between
+    // fast steps. The dialogue layer reappears when the key is released.
+    if (!stage.ready || hidden || player.text.empty() || (pc.force && automatic==2))
         return;
-    stage.picture(arc, "dialogue", 0, 501, 1280, 220);
-    if (!pc.speaker.empty()) {
-        float width = pcText(pc.speaker, 480, 998, 31.5f, 960, white, true);
+    drawMessageText(pc.speaker,pc.body,white,true);
+}
+void drawMessageText(const string &speaker, const string &body, u32 tint, bool story) {
+    auto box=stage.texture(arc,"dialogue");
+    if(box.id) stage.drawQuad(box.id,0,501,1280,220,tint,false);
+    if (!speaker.empty()) {
+        float width = pcText(speaker, 480, 998, 31.5f, 960, tint, true);
         float margin = (1920 - width) / 2 - 9;
-        pcChip("data01", 1152, 1182, 294, 18, margin - 294, 1011);
-        pcChip("data01", 1450, 1182, 294, 18, 1920 - margin, 1011);
+        pcChip("data01", 1152, 1182, 294, 18, margin - 294, 1011,tint);
+        pcChip("data01", 1450, 1182, 294, 18, 1920 - margin, 1011,tint);
     }
-    if (pc.body.empty())
+    if (body.empty())
         return;
     int surface = clamp(int(stage.surfaceW), 640, 1920);
-    auto tex = stage.texture(arc, "adv/" + to_string(surface) + "/" + pc.body);
+    auto tex = stage.texture(arc, "adv/" + to_string(surface) + "/" + body);
     if (!tex.id)
         return;
     constexpr float x = 160, y = 521;
     float scale = min(1280.f / surface, layout::px(212) / tex.h);
     float grid = scale * surface / 1920.f;
     auto paint = [&] {
-        glyphQuad(tex, x, y, tex.w * scale, tex.h * scale, white, true);
+        glyphQuad(tex, x, y, tex.w * scale, tex.h * scale, tint, true);
     };
-    if (!isTyping() || pc.edges.empty()) {
+    if (!story || !isTyping() || pc.edges.empty()) {
         paint();
-        if (isReading() && !automatic) {
+        if (story && isReading() && !automatic) {
             if (pc.edges.empty()) {
                 Image dummy;
                 arc.bitmapText(pc.body, dummy, &pc.edges, Pc::dialogueWidth, Pc::dialoguePitch);
@@ -265,6 +292,10 @@ bool desktopScreen() {
     }
     if (pc.intro != Pc::Ready) {
         startupScreen();
+        return true;
+    }
+    if (forumPanel()) {
+        boardScreen();
         return true;
     }
     if (mobilePanel()) {
@@ -330,7 +361,7 @@ bool desktopButton(const Button &b, bool selected) {
     if (pc.help >= 0)
         return true;
     int id = b.command;
-    if (mobilePanel())
+    if (mobilePanel() || forumPanel() || fileIndex>=0)
         return true;
     if (panel == Panel::Load || panel == Panel::Save || panel == Panel::Settings)
         return true;
@@ -372,6 +403,7 @@ bool desktopButton(const Button &b, bool selected) {
     if (!player.choices.empty())
         return false;
     if (id == OCHA_ACT_AUTO || id == OCHA_ACT_SKIP) {
+        if (pc.force && automatic==2) return true;
         auto r = layout::dialogue[id == OCHA_ACT_AUTO ? 1 : 2];
         pcChip("data01", id == OCHA_ACT_AUTO ? 0 : 110, selected ? 764 : 720, 110, 44, r.x, r.y);
         return true;

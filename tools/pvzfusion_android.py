@@ -26,7 +26,9 @@ BOOT = (
 INSTALLER_SHA = '84d06c87b494e70509f0577e273e992bd737efab260884b9190e6b7c7117e9e3'
 PAYLOADS = {
     'unity default resources': (
-        370506, 1121184, 'a9a74ab363888de3ea14ef01e780f851a395d4c6f5d5bcebad74a2a3e4785d16',
+        370506,
+        1121184,
+        'a9a74ab363888de3ea14ef01e780f851a395d4c6f5d5bcebad74a2a3e4785d16',
     ),
     'classes.jar': (342935816, 160368, '0c3bebf73d081fbfa0653e76405b018f41db49772875ff27c5f17b8a8a5931a0'),
     'libmain.so': (343075092, 6736, '651ae221c6e14b37e5688d73fdca2e1d1c6609e026e8aa7fba12633005f7ef26'),
@@ -72,21 +74,42 @@ def stage(installer, output):
     for name in ('libmain.so', 'libunity.so'):
         (dest / name).write_bytes(runtime[name])
     (assets / 'fusion.default').write_bytes(runtime['unity default resources'])
-    subprocess.run([
-        LLVM / 'clang++.exe', '--target=aarch64-linux-android34', '-std=c++20', '-O2',
-        '-fno-exceptions', '-fno-rtti', '-fvisibility=hidden', '-fPIC', '-shared', '-static-libstdc++',
-        '-Wl,-soname,libil2cpp.so,--exclude-libs,ALL,--no-undefined,-z,max-page-size=16384,-z,relro,-z,now',
-        '-Wl,-s', ROOT / 'plugins/pvzfusion/fex/loader.cpp', '-o', dest / 'libil2cpp.so', '-llog', '-ldl',
-    ], check=True)
+    subprocess.run(
+        [
+            LLVM / 'clang++.exe',
+            '--target=aarch64-linux-android34',
+            '-std=c++20',
+            '-O2',
+            '-fno-exceptions',
+            '-fno-rtti',
+            '-fvisibility=hidden',
+            '-fPIC',
+            '-shared',
+            '-static-libstdc++',
+            '-Wl,-soname,libil2cpp.so,--exclude-libs,ALL,--no-undefined,-z,max-page-size=16384,-z,relro,-z,now',
+            '-Wl,-s',
+            ROOT / 'plugins/pvzfusion/fex/loader.cpp',
+            '-o',
+            dest / 'libil2cpp.so',
+            '-llog',
+            '-ldl',
+        ],
+        check=True,
+    )
     with zipfile.ZipFile(output / (output.name + '.aar'), 'w', zipfile.ZIP_DEFLATED) as aar:
         aar.writestr('classes.jar', runtime['classes.jar'])
-        aar.writestr('AndroidManifest.xml', (
-            '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.ocha.fusion">'
-            f'<application><meta-data android:name="unity.build-id" android:value="{GUID}"/></application>'
-            '</manifest>'
-        ))
-        aar.writestr('res/values/strings.xml',
-                     '<resources><string name="game_view_content_description">融合版游戏画面</string></resources>')
+        aar.writestr(
+            'AndroidManifest.xml',
+            (
+                '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.ocha.fusion">'
+                f'<application><meta-data android:name="unity.build-id" android:value="{GUID}"/></application>'
+                '</manifest>'
+            ),
+        )
+        aar.writestr(
+            'res/values/strings.xml',
+            '<resources><string name="game_view_content_description">融合版游戏画面</string></resources>',
+        )
         aar.writestr('R.txt', 'int string game_view_content_description 0x0\n')
     print('Staged Android Unity Player in', output)
 

@@ -17,6 +17,7 @@
 #include <mutex>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 
@@ -152,28 +153,22 @@ struct Session : enable_shared_from_this<Session> {
         // only changed overlays, notices, panels and modal/back navigation.
         if (delivery == Update && !out.length && !((previous ^ state) & Modal)) return;
         int visible = flags & 0xff;
-        if (delivery == Opened && delay) visible |= 0x100;
         if (delivery == Update) visible &= ~Animating;
         auto packet = exchange(out, FrameBuffer{});
         sink(id, delivery, visible, events, packet.data, packet.length);
     }
 
     bool dispatch(const Command &c) {
-        if (c.type == OCHA_INPUT && !c.action)
-            return engine->dispatchInput(c.code, c.phase, c.x, c.y, c.device);
-        if (c.type == OCHA_INPUT || c.type == OCHA_CONFIG) {
-            if ((c.type == OCHA_CONFIG) != (c.phase == 0)) return false;
-            return engine->dispatchControl(c.action, c.phase, c.value, c.revision, c.device);
-        }
         OchaEvent e{};
         e.type = c.type;
-        e.phase = c.phase;
-        e.device = c.device;
-        e.width = static_cast<float>(engine->viewWidth());
-        e.height = static_cast<float>(engine->viewHeight());
-        e.x = c.x * 1280.f;
-        e.y = c.y * 720.f;
         switch (c.type) {
+        case OCHA_INPUT:
+            if (!c.action) return engine->dispatchInput(c.code, c.phase, c.x, c.y, c.device);
+            if (!c.phase) return false;
+            return engine->dispatchControl(c.action, c.phase, c.value, c.revision, c.device);
+        case OCHA_CONFIG:
+            if (c.phase) return false;
+            return engine->dispatchControl(c.action, 0, c.value, c.revision, c.device);
         case OCHA_BACK:
             if (c.device != OCHA_DEV_SYSTEM || c.phase != OCHA_PHASE_UP) return false;
             e.code = "Back";
@@ -184,6 +179,12 @@ struct Session : enable_shared_from_this<Session> {
         case OCHA_TIMER: case OCHA_PAUSE: case OCHA_RESUME: break;
         default: throw runtime_error("无效的运行事件");
         }
+        e.phase = c.phase;
+        e.device = c.device;
+        e.width = static_cast<float>(engine->viewWidth());
+        e.height = static_cast<float>(engine->viewHeight());
+        e.x = c.x * 1280.f;
+        e.y = c.y * 720.f;
         return engine->dispatch(e);
     }
 
@@ -281,6 +282,17 @@ struct Session : enable_shared_from_this<Session> {
         }
     }
 };
+
+// All catalog and import queries use the explicit selection verified by Dart.
+string query(string_view op, const string &code, const string &root, const string &active) {
+    if (op == "inspect") return "{\"data\":" + quoteJson(Engine::inspectPlugin(root)) + "}";
+    if (op != "catalog_selected" && op != "index_selected" && op != "formats")
+        throw runtime_error("未知控制指令 " + string(op));
+    Engine engine(code, &active);
+    if (op == "formats") return "{\"formats\":" + engine.formatsJson() + "}";
+    auto data = op == "catalog_selected" ? engine.catalog() : engine.analyze(root, false);
+    return "{\"data\":" + quoteJson(data) + "}";
+}
 } // namespace
 
 namespace ocha {
@@ -333,22 +345,10 @@ int ocha_submit(int64_t id, int type, int phase, int device, int action, int val
 }
 
 // Synchronous cold-path queries run outside live sessions.
-const char *ocha_call(const char *op, const char *code, const char *root, const char *active) {
+char *ocha_call(const char *op, const char *code, const char *root, const char *active) {
     string data;
     try {
-        const string name = op ? op : "";
-        const string path = root ? root : "";
-        if (name == "inspect") {
-            data = "{\"data\":" + quoteJson(Engine::inspectPlugin(path)) + "}";
-        } else {
-            const bool catalog = name == "catalog" || name == "catalog_selected";
-            if (!catalog && name != "index_selected" && name != "formats")
-                throw runtime_error("未知控制指令: " + name);
-            const string selected = active ? active : "";
-            Engine engine(code ? code : "", name == "catalog" ? nullptr : &selected);
-            if (name == "formats") data = "{\"formats\":" + engine.formatsJson() + "}";
-            else data = "{\"data\":" + quoteJson(catalog ? engine.catalog() : engine.analyze(path, false)) + "}";
-        }
+        data = query(op ? op : "", code ? code : "", root ? root : "", active ? active : "");
     } catch (const exception &e) {
         data = "{\"error\":" + quoteJson(e.what()) + "}";
     }

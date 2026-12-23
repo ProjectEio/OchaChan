@@ -2,6 +2,7 @@
 import 'dart:io';
 
 import 'package:archive/archive.dart';
+import 'package:ocha_engine/core/archive_path.dart';
 import 'package:ocha_engine/core/trust.dart';
 
 Future<void> main(List<String> args) async {
@@ -22,10 +23,7 @@ Future<void> main(List<String> args) async {
     try {
       for (final entry in ZipDecoder().decodeBytes(payload, verify: true)) {
         if (!entry.isFile) continue;
-        if (entry.name.contains(RegExp(r'[:\\]')) ||
-            entry.name
-                .split('/')
-                .any((p) => p.isEmpty || p == '.' || p == '..')) {
+        if (!validArchivePath(entry.name)) {
           throw FormatException('Unsafe entry ${entry.name}');
         }
         final file = File('${directory.path}/${entry.name}');

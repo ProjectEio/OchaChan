@@ -173,10 +173,21 @@ def stage_majiro_fixture(tmp, fixture):
     container = tmp / "majiro-fixture"
     folder = container / "data/nested"
     folder.mkdir(parents=True)
+
+    def destination(path):
+        if not path.name or ":" in path.name or "\\" in path.name:
+            return None
+        ext = path.suffix.lower()
+        if ext in (".arc", ".ttf"):
+            return folder / path.name
+        if ext in (".avi", ".wmv", ".asf", ".mpg", ".mpeg"):
+            (folder / "movie").mkdir(exist_ok=True)
+            return folder / "movie" / path.name
+        return None
+
     if fixture.is_dir():
         for source in fixture.rglob("*"):
-            if source.is_file() and source.suffix.lower() in (".arc", ".ttf"):
-                target = folder / source.name
+            if source.is_file() and (target := destination(source)):
                 if target.exists():
                     raise ValueError(f"Duplicate resource: {source.name}")
                 try:
@@ -187,10 +198,11 @@ def stage_majiro_fixture(tmp, fixture):
         with zipfile.ZipFile(fixture) as z:
             for member in z.infolist():
                 file = Path(member.filename)
-                if file.suffix.lower() in (".arc", ".ttf") and ":" not in file.name:
-                    with z.open(member) as source, (folder / file.name).open("xb") as target:
+                if not member.is_dir() and (out := destination(file)):
+                    with z.open(member) as source, out.open("xb") as target:
                         shutil.copyfileobj(source, target, 1024 * 1024)
-    index = "".join(f"{p.stat().st_size}\tnested/{p.name}\n" for p in folder.iterdir())
+    index = "".join(f"{p.stat().st_size}\tnested/{p.relative_to(folder).as_posix()}\n"
+                    for p in sorted(folder.rglob("*")) if p.is_file())
     (container / "index.tsv").write_text(index, encoding="utf-8")
     (container / "title.txt").write_text(fixture.stem, encoding="utf-8")
     return container

@@ -502,6 +502,8 @@ bool desktopAction(int cmd) {
         return true;
     if (cmd == Pc::ZoomIn || cmd == Pc::ZoomOut)
         cmd = Pc::Handset;
+    if (fileIndex>=0 && panel==Panel::None && !hidden) return fileAction(cmd);
+    if (forumPanel() && forumAction(cmd)) return true;
     if (mobilePanel() && mobileAction(cmd))
         return true;
     if (cmd == Pc::Handset) {
@@ -720,6 +722,10 @@ bool desktopButtons(vector<Button> &b) const {
     }
     if (tab == Records && !pc.achievements) {
         b = {{Leave, "返回", 19, 654, 141, 56}, {Pc::Achievements, "本地成就", 19, 12, 272, 68}};
+        return true;
+    }
+    if (forumPanel()) {
+        forumButtons(b);
         return true;
     }
     if (mobilePanel()) {

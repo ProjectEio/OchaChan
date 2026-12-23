@@ -14,7 +14,7 @@
 namespace ocha {
 using Fields = std::map<std::string, std::string, std::less<>>;
 struct Module;
-namespace detection { struct Plan; struct Match; }
+namespace detection { struct Plan; struct Match; class Scan; }
 class ElfModule;
 
 struct InputBindingEntry {
@@ -53,12 +53,7 @@ struct Notification {
     std::string value;
 };
 
-// Minimal zero-copy GPU container host:
-// - Uses the platform dynamic linker for plugins and runtime dependencies
-// - Passes direct data/save/plugin paths
-// - Hands ANativeWindow* / HWND straight to the plugin via OCHA_SURFACE
-// - Owns native SDK input bindings and forwards control/notifications
-// - ZERO pixel copying, ZERO framebuffer/cache ownership in the host.
+// Plugins render to the platform surface. The host sends only UI deltas to Flutter.
 class Engine {
     std::vector<std::unique_ptr<Module>> modules;
     std::vector<Module *> effects;
@@ -106,7 +101,10 @@ class Engine {
     unsigned viewH_ = 720;
 
     OchaHost *sessionFor(Module *);
+    void loadModules(const std::string &code, const std::string *enabled);
+    void notify(OchaNotice notice, const char *value);
     bool tryEntry(Module *, const detection::Match &, const Fields &);
+    Module *selectCandidate(const detection::Scan &, const Fields &);
     void selectRunner(const std::string &path, bool rescan);
     void releaseSession() noexcept;
     [[noreturn]] void moduleError(const Module &, const char *stage) const;

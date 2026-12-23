@@ -1,8 +1,30 @@
+import 'dart:io';
+
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/models.dart';
 import '../core/store.dart';
 import '../core/theme.dart';
+
+String errorMessage(Object error, String action) => switch (error) {
+  FormatException(:final message) || StateError(:final message) => message,
+  PlatformException(:final message?) => message,
+  SocketException() || HttpException() => '网络连接失败，请稍后重试',
+  FileSystemException() => '无法读写文件，请检查文件权限和剩余空间',
+  _ => action,
+};
+
+void showNotice(BuildContext context, String text, {bool aboveDock = false}) {
+  ScaffoldMessenger.of(context)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(
+      SnackBar(
+        margin: aboveDock ? const EdgeInsets.fromLTRB(20, 0, 20, 94) : null,
+        content: Text(text),
+      ),
+    );
+}
 
 class RoundAction extends StatelessWidget {
   const RoundAction(this.icon, this.label, this.onTap, {super.key});
@@ -340,32 +362,43 @@ class SearchBox extends StatelessWidget {
     required this.hint,
     required this.controller,
     required this.onChanged,
+    this.onCancel,
   });
   final String hint;
   final TextEditingController controller;
   final ValueChanged<String> onChanged;
+  final VoidCallback? onCancel;
 
   @override
-  Widget build(BuildContext context) => TextField(
-    controller: controller,
-    autofocus: true,
-    onChanged: onChanged,
-    textInputAction: TextInputAction.search,
-    onTapOutside: (_) => FocusScope.of(context).unfocus(),
-    decoration: InputDecoration(
-      prefixIcon: const Icon(Icons.search_rounded),
-      hintText: hint,
-      fillColor: OchaPalette.card,
-      suffixIcon: controller.text.isEmpty
-          ? null
-          : IconButton(
-              tooltip: '清空搜索',
-              icon: const Icon(Icons.close_rounded),
-              onPressed: () {
-                controller.clear();
-                onChanged('');
-              },
-            ),
-    ),
-  );
+  Widget build(BuildContext context) {
+    final field = TextField(
+      controller: controller,
+      autofocus: true,
+      onChanged: onChanged,
+      textInputAction: TextInputAction.search,
+      onTapOutside: (_) => FocusScope.of(context).unfocus(),
+      decoration: InputDecoration(
+        prefixIcon: const Icon(Icons.search_rounded),
+        hintText: hint,
+        fillColor: OchaPalette.card,
+        suffixIcon: controller.text.isEmpty
+            ? null
+            : IconButton(
+                tooltip: '清空搜索',
+                icon: const Icon(Icons.close_rounded),
+                onPressed: () {
+                  controller.clear();
+                  onChanged('');
+                },
+              ),
+      ),
+    );
+    if (onCancel == null) return field;
+    return Row(
+      children: [
+        Expanded(child: field),
+        TextButton(onPressed: onCancel, child: const Text('取消')),
+      ],
+    );
+  }
 }

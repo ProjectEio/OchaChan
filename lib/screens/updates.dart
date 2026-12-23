@@ -7,13 +7,6 @@ import '../core/theme.dart';
 import '../core/trust.dart';
 import '../widgets/components.dart';
 
-String _message(Object error) =>
-    error is FormatException ? error.message : '操作失败，请检查网络、存储空间和插件版本。';
-
-void _notice(BuildContext context, String text) {
-  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
-}
-
 Future<void> showAppUpdate(BuildContext context) => showDialog<void>(
   context: context,
   barrierDismissible: false,
@@ -43,10 +36,10 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
       if (opened) {
         Navigator.pop(context);
       } else {
-        setState(() => error = '允许从 Ocha Chan 安装应用后，返回此处重试。');
+        setState(() => error = '请在系统设置中允许 $appName 安装应用，再返回重试。');
       }
     } catch (e) {
-      if (mounted) setState(() => error = _message(e));
+      if (mounted) setState(() => error = errorMessage(e, '更新失败，请稍后重试'));
     } finally {
       if (mounted) setState(() => progress = null);
     }
@@ -67,7 +60,7 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
               '当前版本 $appVersion · 下载 ${(app.size / 1048576).toStringAsFixed(1)} MB',
             ),
             const SizedBox(height: 12),
-            Text(error ?? '更新清单已验签。下载并校验安装包后，将打开 Android 系统安装器。'),
+            Text(error ?? '更新清单已验证。下载并校验安装包后，将打开系统安装器。'),
             if (progress != null) ...[
               const SizedBox(height: 16),
               LinearProgressIndicator(value: progress),
@@ -108,11 +101,11 @@ class _UpdateSettingsState extends State<UpdateSettings> {
       final updates = Engine.updates!;
       if (updates.available) {
         await showAppUpdate(context);
-      } else if (mounted) {
-        _notice(context, updates.error ?? '当前已是最新版本，吊销列表已更新');
+      } else {
+        showNotice(context, updates.error ?? '已是最新版本，证书吊销列表已更新');
       }
     } catch (e) {
-      if (mounted) _notice(context, _message(e));
+      if (mounted) showNotice(context, errorMessage(e, '检查更新失败'));
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -125,7 +118,7 @@ class _UpdateSettingsState extends State<UpdateSettings> {
         builder: (ctx) => AlertDialog(
           title: const Text('开启开发者模式？'),
           content: const Text(
-            '本地 ZIP 和动态库将跳过签名检查，可能读写应用内的全部数据。请只测试自己信任的文件。商店下载仍然必须验签。',
+            '未签名的本地插件可以读写应用内的全部数据。请只加载可信文件。商店插件仍需验证签名。',
           ),
           actions: [
             TextButton(
@@ -145,7 +138,7 @@ class _UpdateSettingsState extends State<UpdateSettings> {
     try {
       await widget.store.setDeveloperMode(enabled);
     } catch (e) {
-      if (mounted) _notice(context, _message(e));
+      if (mounted) showNotice(context, errorMessage(e, '无法切换开发者模式'));
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -204,25 +197,27 @@ class PluginMarket extends StatefulWidget {
 }
 
 class _PluginMarketState extends State<PluginMarket> {
-  String query = '';
-  String kind = 'engine';
-  String? busy;
+  final _search = TextEditingController();
+  PluginKind kind = PluginKind.engines;
+  bool refreshing = false;
+  String? downloading;
   double progress = 0;
+  bool get busy => refreshing || downloading != null;
 
   Future<void> _refresh() async {
-    setState(() => busy = '');
+    setState(() => refreshing = true);
     try {
       await widget.store.checkUpdates();
     } catch (e) {
-      if (mounted) _notice(context, _message(e));
+      if (mounted) showNotice(context, errorMessage(e, '无法刷新插件商店'));
     } finally {
-      if (mounted) setState(() => busy = null);
+      if (mounted) setState(() => refreshing = false);
     }
   }
 
   Future<void> _download(Listing listing) async {
     setState(() {
-      busy = listing.id;
+      downloading = listing.id;
       progress = 0;
     });
     try {
@@ -232,44 +227,84 @@ class _PluginMarketState extends State<PluginMarket> {
         if (mounted) setState(() => progress = value);
       });
       await store.reloadPlugins(installed: had ? null : id);
-      if (mounted) _notice(context, '${listing.name} 已验证并安装');
+      if (mounted) showNotice(context, '${listing.name} 已验证并安装');
     } catch (e) {
-      if (mounted) _notice(context, _message(e));
+      if (mounted) showNotice(context, errorMessage(e, '插件安装失败'));
     } finally {
-      if (mounted) setState(() => busy = null);
+      if (mounted) setState(() => downloading = null);
     }
+  }
+
+  Widget _listing(Listing item, String? installedVersion) {
+    final current = installedVersion == item.version;
+    final loading = downloading == item.id;
+    final label = switch (installedVersion) {
+      _ when loading => '${(progress * 100).floor()}%',
+      null => '安装',
+      _ when current => '已安装',
+      _ => '更新',
+    };
+    return SurfaceCard(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(item.name, style: titleStyle),
+                    const SizedBox(height: 4),
+                    Text(
+                      'v${item.version} · ${(item.size / 1024).ceil()} KB',
+                      style: noteStyle,
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              FilledButton.tonal(
+                onPressed: current || busy ? null : () => _download(item),
+                child: Text(label),
+              ),
+            ],
+          ),
+          if (item.description.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text(item.description, style: noteStyle),
+          ],
+          if (loading) LinearProgressIndicator(value: progress),
+        ],
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final service = Engine.updates;
     final channel = service?.channel;
-    final entries = channel?.available.toList() ?? <Listing>[];
-    final selected = entries
-        .where(
-          (item) =>
-              item.kind == kind &&
-              '${item.id} ${item.name} ${item.description}'
-                  .toLowerCase()
-                  .contains(query),
-        )
-        .toList();
+    final query = _search.text.trim().toLowerCase();
+    final counts = <String, int>{};
+    final selected = <Listing>[];
+    for (final item in channel?.available ?? const <Listing>[]) {
+      counts.update(item.kind, (count) => count + 1, ifAbsent: () => 1);
+      if (item.kind == kind.id && matchesPlugin(query, item.id, item.name, item.description)) {
+        selected.add(item);
+      }
+    }
     final installed = {
       for (final p in widget.store.available) p.name: p.version,
     };
-    Widget category(String id, String label) => ChoiceChip(
-      label: Text('$label  ${entries.where((e) => e.kind == id).length}'),
-      selected: kind == id,
-      onSelected: (_) => setState(() => kind = id),
-    );
     return PopScope(
-      canPop: busy == null,
+      canPop: !busy,
       child: Scaffold(
         appBar: AppBar(
           title: const Text('插件商店'),
           actions: [
             IconButton(
-              onPressed: busy == null ? _refresh : null,
+              onPressed: busy ? null : _refresh,
               tooltip: '刷新商店与证书',
               icon: const Icon(Icons.refresh_rounded),
             ),
@@ -289,17 +324,19 @@ class _PluginMarketState extends State<PluginMarket> {
                       children: [
                         SearchBox(
                           hint: '搜索名称、引擎或格式',
-                          onChanged: (value) => setState(
-                            () => query = value.trim().toLowerCase(),
-                          ),
+                          onChanged: (_) => setState(() {}),
                           controller: _search,
                         ),
                         const SizedBox(height: 12),
                         Wrap(
                           spacing: 8,
                           children: [
-                            category('engine', '引擎插件'),
-                            category('plugin', '功能插件'),
+                            for (final option in PluginKind.values)
+                              ChoiceChip(
+                                label: Text('${option.label}  ${counts[option.id] ?? 0}'),
+                                selected: kind == option,
+                                onSelected: (_) => setState(() => kind = option),
+                              ),
                           ],
                         ),
                         const SizedBox(height: 8),
@@ -307,7 +344,7 @@ class _PluginMarketState extends State<PluginMarket> {
                           service?.error ?? '安装前自动验证签名、证书及吊销状态',
                           style: noteStyle,
                         ),
-                        if (busy == '') const LinearProgressIndicator(),
+                        if (refreshing) const LinearProgressIndicator(),
                       ],
                     ),
                   ),
@@ -315,11 +352,11 @@ class _PluginMarketState extends State<PluginMarket> {
                     child: selected.isEmpty
                         ? Center(
                             child: Text(
-                              channel == null
-                                  ? '请联网刷新插件商店'
-                                  : query.isEmpty
-                                  ? '暂无此类插件'
-                                  : '没有匹配的插件',
+                              switch (channel) {
+                                null => '请联网刷新插件商店',
+                                _ when query.isEmpty => '暂无此类插件',
+                                _ => '没有匹配的插件',
+                              },
                               style: noteStyle,
                             ),
                           )
@@ -329,56 +366,8 @@ class _PluginMarketState extends State<PluginMarket> {
                             separatorBuilder: (_, _) =>
                                 const SizedBox(height: 10),
                             itemBuilder: (_, i) {
-                              final p = selected[i];
-                              final version = installed[p.id];
-                              final current = version == p.version;
-                              return SurfaceCard(
-                                padding: const EdgeInsets.all(16),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Row(
-                                      children: [
-                                        Expanded(
-                                          child: Column(
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.start,
-                                            children: [
-                                              Text(p.name, style: titleStyle),
-                                              const SizedBox(height: 4),
-                                              Text(
-                                                'v${p.version} · ${(p.size / 1024).ceil()} KB',
-                                                style: noteStyle,
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                        const SizedBox(width: 8),
-                                        FilledButton.tonal(
-                                          onPressed: current || busy != null
-                                              ? null
-                                              : () => _download(p),
-                                          child: Text(
-                                            busy == p.id
-                                                ? '${(progress * 100).floor()}%'
-                                                : current
-                                                ? '已安装'
-                                                : version == null
-                                                ? '安装'
-                                                : '更新',
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                    if (p.description.isNotEmpty) ...[
-                                      const SizedBox(height: 8),
-                                      Text(p.description, style: noteStyle),
-                                    ],
-                                    if (busy == p.id)
-                                      LinearProgressIndicator(value: progress),
-                                  ],
-                                ),
-                              );
+                              final item = selected[i];
+                              return _listing(item, installed[item.id]);
                             },
                           ),
                   ),
@@ -391,7 +380,6 @@ class _PluginMarketState extends State<PluginMarket> {
     );
   }
 
-  final _search = TextEditingController();
   @override
   void dispose() {
     _search.dispose();

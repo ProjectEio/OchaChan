@@ -10,6 +10,27 @@ struct Package : Resources {
     map<string, string> movies;
     string error;
 
+    // Background sizes belong to the MPK members. Wide pans and tall
+    // scrolls must not be squeezed into one screen. Cache the PNG IHDR on
+    // first use, including during the deterministic bookmark replay.
+    mutable map<u32,pair<int,int>> dimensions;
+    pair<int,int> plateSize(u32 id) const {
+        if (auto it=dimensions.find(id); it!=dimensions.end()) return it->second;
+        auto *f=find("bg/"+to_string(id));
+        u8 header[24]{};
+        int w=1920, h=1080;
+        if (f && f->size>=sizeof header &&
+            runtime::readFileAt(f->path.c_str(),f->offset,header,sizeof header)==sizeof header &&
+            !memcmp(header,"\x89PNG\r\n\x1a\n",8) && !memcmp(header+12,"IHDR",4)) {
+            auto read32=[](const u8 *p) {return u32(p[0])<<24|u32(p[1])<<16|u32(p[2])<<8|p[3];};
+            u32 x=read32(header+16),y=read32(header+20);
+            if (x && y && x<=4096 && y<=4096 && u64(x)*y<=12*1024*1024) {
+                w=int(x); h=int(y);
+            }
+        }
+        return dimensions.emplace(id,pair{w,h}).first->second;
+    }
+
     // MPK v2 stores three 64-bit fields. Entry uses 32-bit ranges, so reject
     // unrepresentable records instead of narrowing a high offset into the TOC.
     bool mount(const string &path, const string &kind) {

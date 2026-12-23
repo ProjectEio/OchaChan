@@ -36,7 +36,7 @@ Future<void> main() async {
       ),
     ),
   );
-  await Engine.refresh();
+  await Engine.updates!.refresh();
   List<OchaPlugin> plugins = const [];
   try {
     plugins = await Engine.plugins();
@@ -79,7 +79,7 @@ class _OchaAppState extends State<OchaApp> {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Ocha-Chan',
+      title: appName,
       debugShowCheckedModeBanner: false,
       supportedLocales: const [Locale('zh', 'CN')],
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
@@ -110,8 +110,7 @@ class _OchaShellState extends State<OchaShell> {
       if (updates?.available == true) {
         showAppUpdate(context);
       } else if (updates?.error case final String message) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(message)));
+        showNotice(context, message, aboveDock: true);
       }
     });
   }
@@ -164,7 +163,7 @@ class _OchaShellState extends State<OchaShell> {
         onHideDock: _setDockHidden,
       ),
       PluginsScreen(store: store, onHideDock: _setDockHidden),
-      CatalogScreen(store: store, onOpen: _open, onHideDock: _setDockHidden),
+      CatalogScreen(store: store),
       SettingsScreen(store: store),
     ];
     return AnnotatedRegion<SystemUiOverlayStyle>(

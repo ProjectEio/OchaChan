@@ -4,12 +4,10 @@
 #include "detector.h"
 
 static inline int ocha_valid_module_env(ocha_module_env env) {
-    const size_t min_size = offsetof(OchaModuleEnv, add_detector) + sizeof(env->add_detector);
-    return env && env->abi == OCHA_ABI && env->size >= min_size && env->add_detector;
+    return env && env->abi == OCHA_ABI && env->size >= sizeof(OchaModuleEnv) && env->add_detector;
 }
 static inline int ocha_valid_exports(ocha_exports exports) {
-    const size_t min_size = sizeof(OchaPlugin);
-    return exports && exports->abi == OCHA_ABI && exports->size >= min_size;
+    return exports && exports->abi == OCHA_ABI && exports->size >= sizeof(OchaPlugin);
 }
 
 static inline int ocha_on_parse(ocha_exports out, const char *runtime, ocha_stage_fn parse) {
@@ -74,9 +72,7 @@ static inline int ocha_on_prepare(ocha_exports out, ocha_stage_fn prepare) {
 }
 static inline int ocha_on_lifecycle(ocha_exports out, void *(*create)(const OchaHost *),
                                     void (*destroy)(void *)) {
-    const size_t need = offsetof(OchaPlugin, destroy) + sizeof(out->destroy);
-    if (!ocha_valid_exports(out) || out->size < need || out->create || out->destroy ||
-        !create || !destroy)
+    if (!ocha_valid_exports(out) || out->create || out->destroy || !create || !destroy)
         return OCHA_API_ERROR;
     out->create = create;
     out->destroy = destroy;

@@ -178,22 +178,16 @@ struct Machine {
         return true;
     }
     bool restore(const Scenario &src, const string &, const Bookmark &saved) {
-        if (saved.count || !saved.page || saved.page > src.code.size())
+        if (!saved.valid(src.code.size(), 0))
             return false;
         script = &src;
-        while (mark.page < saved.page)
-            if (!step())
-                return false;
-        return true;
+        return saved.replayLinear(*this);
     }
 };
 struct Runtime : Reader<Machine, Scenario> {
     Runtime() : Reader("malie") {}
     int onParse(ocha_session env) {
-        stop();
-        path = ocha_data_dir(env);
-        entry = ocha_get(env, OCHA_FIELD_ENTRY);
-        if (!ocha_valid_path(entry.c_str()))
+        if (!beginParse(env, entry))
             return OCHA_API_ERROR;
         if (!lower(entry).ends_with(".mls"))
             return ocha_index_only(env, "Malie 需要独立的 MalieScenario 剧本");
@@ -213,9 +207,7 @@ struct Runtime : Reader<Machine, Scenario> {
         }
         if (!test.ended || !test.mark.page)
             return ocha_index_only(env, "MLS 分页过长或场景为空");
-        title = ocha_get(env, OCHA_FIELD_TITLE);
-        ocha_set(env, OCHA_FIELD_RUNTIME, "MalieScenario MLS");
-        return OCHA_READY;
+        return ready(env, "MalieScenario MLS");
     }
 };
 } // namespace malie

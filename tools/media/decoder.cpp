@@ -26,7 +26,7 @@ struct Decoder {
     std::vector<uint32_t> pixels;
     std::vector<int16_t> samples;
     int videoId = -1, audioId = -1;
-    bool draining = false;
+    bool draining = false, started = false;
     double nextVideo = 0, nextAudio = 0, duration = 1.0 / 30;
     ~Decoder() {
         sws_freeContext(colors);
@@ -86,9 +86,9 @@ struct Decoder {
             w, h, AV_PIX_FMT_RGBA, SWS_BILINEAR, nullptr, nullptr, nullptr);
         if (!colors) return -1;
 #ifdef OCHA_BINK2
-        // The PC renderer treats composited Bink effects as full-range. The
-        // opaque prologue and ending reels use the ordinary video range.
-        if (frame->format == AV_PIX_FMT_YUVA420P) {
+        // The PC renderer uses full-range YCbCr for opaque reels (IMV005,
+        // prologue02) as well as composited effects (IMV001).
+        if (frame->format == AV_PIX_FMT_YUVA420P || frame->format == AV_PIX_FMT_YUV420P) {
             const int *matrix = sws_getCoefficients(SWS_CS_ITU601);
             if (sws_setColorspaceDetails(colors, matrix, 1, matrix, 1, 0, 65536, 65536) < 0)
                 return -1;
@@ -162,6 +162,7 @@ struct Decoder {
         return 1;
     }
     int next(OchaMediaFrame &out) {
+        started = true;
         out = {};
         for (int packets = 0; packets < 10000; ++packets) {
             if (active) {
@@ -207,6 +208,25 @@ OCHA_MEDIA_EXPORT void *ocha_media_open(const char *path, const char *format) {
     if (path && format && player->open(path, format)) return player;
     delete player;
     return nullptr;
+}
+OCHA_MEDIA_EXPORT unsigned ocha_media_select(void *p, unsigned stream) {
+    auto *d = static_cast<Decoder *>(p);
+    if (!d || d->started) return 0;
+    unsigned streams = (d->video ? OCHA_MEDIA_VIDEO : 0) | (d->audio ? OCHA_MEDIA_AUDIO : 0);
+    // Never classify a movie containing unsupported audio as a silent file.
+    if (!d->audio) {
+        for (unsigned i = 0; i < d->container->nb_streams; ++i)
+            if (d->container->streams[i]->codecpar->codec_type == AVMEDIA_TYPE_AUDIO) return 0;
+    }
+    if (stream == OCHA_MEDIA_VIDEO && d->video) {
+        d->audioId = -1;
+        avcodec_free_context(&d->audio);
+    } else if (stream == OCHA_MEDIA_AUDIO && d->audio) {
+        d->videoId = -1;
+        avcodec_free_context(&d->video);
+    } else return 0;
+    d->started = true;
+    return streams;
 }
 OCHA_MEDIA_EXPORT int ocha_media_next(void *p, OchaMediaFrame *frame) {
     if (!p || !frame) return -1;

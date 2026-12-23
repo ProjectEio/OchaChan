@@ -46,7 +46,7 @@ string clean(string s) {
     return s;
 }
 
-bool valid(const string &name) {
+bool validPluginId(string_view name) {
     return !name.empty() && name.size() <= 60 && name[0] >= 'a' && name[0] <= 'z' &&
            name.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_-") == string::npos &&
            name != "auto" && name != "direct";
@@ -189,7 +189,7 @@ struct Module {
         name = m["name"];
         version = m["version"];
         description = m["description"];
-        require(m["abi"] == to_string(OCHA_ABI) && valid(m["id"]) &&
+        require(m["abi"] == to_string(OCHA_ABI) && validPluginId(m["id"]) &&
                     (m["kind"] == "engine" || m["kind"] == "plugin") &&
                     !name.empty() && !version.empty(),
                 "无效清单 " + path);
@@ -206,11 +206,11 @@ struct Module {
         if (init(&env, &api) != 0) throw runtime_error(soPath + " 注册失败");
         require(ocha_valid_exports(&api) && api.id,
                 "插件 ABI 版本不匹配 (需要 v" + to_string(OCHA_ABI) + ") " + soPath);
-        require(valid(api.id), "插件导出 ID 无效 " + string(api.id));
+        require(validPluginId(api.id), "插件导出 ID 无效 " + string(api.id));
         if (!expectedId.empty())
             require(expectedId == api.id, "插件 ID 不匹配 " + expectedId);
         id = api.id;
-        require(bool(api.create) == bool(api.destroy), id + " invalid lifecycle");
+        require(bool(api.create) == bool(api.destroy), id + " 必须同时注册创建和销毁回调");
         for (int type = 1; type < OCHA_EVENT_COUNT; ++type)
             hasEvents |= api.events[type] != nullptr;
         if (api.kind == OCHA_ENGINE && api.runtime && *api.runtime && api.parse && !detectors.empty())
@@ -224,7 +224,7 @@ struct Module {
     }
 
     Module(const string &base, const string &key) : dir(base + "/plugins/" + key), id(key) {
-        require(valid(id), "无效插件 ID");
+        require(validPluginId(id), "无效插件 ID");
         auto m = readManifest(dir + "/ocha.ini");
         require(m["id"] == id, "清单 ID 不匹配 " + id);
         const string explicitPath = m["path"];
@@ -233,9 +233,7 @@ struct Module {
             require(hasAllowedBinaryExt(explicitPath), "插件路径必须是动态库: " + explicitPath);
             soPath = explicitPath;
         } else {
-            require(hasAllowedBinaryExt(entry) &&
-                        entry.find("..") == string::npos &&
-                        entry.find_first_of(":\\") == string::npos && entry[0] != '/',
+            require(hasAllowedBinaryExt(entry) && ocha_valid_path_n(entry.data(), entry.size()),
                     "无效插件入口 " + id);
             soPath = dir + "/" + entry;
         }
@@ -277,7 +275,7 @@ OchaHost *Engine::sessionFor(Module *m) {
             s.instance = m->api.create(&s);
             if (!s.instance) {
                 s = {};
-                throw runtime_error(m->id + " session creation failed");
+                throw runtime_error(m->id + " 创建会话失败");
             }
         }
     }
@@ -296,17 +294,16 @@ void Engine::setSurface(void *window, unsigned width, unsigned height) {
     host.window = window_;
     host.view_width = viewW_;
     host.view_height = viewH_;
-    if (runner) {
-        if (runner->session.context) sessionFor(runner);
-        for (auto *m : effects)
-            if (m->session.context) sessionFor(m);
-        OchaEvent ev{};
-        ev.type = OCHA_SURFACE;
-        ev.window = window_;
-        ev.width = static_cast<float>(viewW_);
-        ev.height = static_cast<float>(viewH_);
-        dispatch(ev);
-    }
+    if (!runner) return;
+    if (runner->session.context) sessionFor(runner);
+    for (auto *m : effects)
+        if (m->session.context) sessionFor(m);
+    OchaEvent ev{};
+    ev.type = OCHA_SURFACE;
+    ev.window = window_;
+    ev.width = static_cast<float>(viewW_);
+    ev.height = static_cast<float>(viewH_);
+    dispatch(ev);
 }
 
 void Engine::clearBindings() {
@@ -471,20 +468,27 @@ bool Engine::dispatchControl(int id, int phase, int value, unsigned revision, in
             return false;
         event.type = OCHA_CONFIG;
         event.value = value;
-    } else {
-        const auto key = pair{id, device};
-        if (phase == OCHA_PHASE_DOWN) {
-            if (revision != revision_ || !hasAction(id) ||
-                std::find(heldActions_.begin(), heldActions_.end(), key) != heldActions_.end())
-                return false;
-            heldActions_.push_back(key);
-        } else if (phase == OCHA_PHASE_UP || phase == OCHA_PHASE_CANCEL) {
-            if (!erase(heldActions_, key)) return false;
-            if (revision != revision_ || !hasAction(id)) phase = OCHA_PHASE_CANCEL;
-        } else return false;
-        event.type = OCHA_INPUT;
-        event.phase = phase;
+        return dispatch(event);
     }
+
+    const auto key = pair{id, device};
+    switch (phase) {
+    case OCHA_PHASE_DOWN:
+        if (revision != revision_ || !hasAction(id) ||
+            find(heldActions_.begin(), heldActions_.end(), key) != heldActions_.end())
+            return false;
+        heldActions_.push_back(key);
+        break;
+    case OCHA_PHASE_UP:
+    case OCHA_PHASE_CANCEL:
+        if (!erase(heldActions_, key)) return false;
+        if (revision != revision_ || !hasAction(id)) phase = OCHA_PHASE_CANCEL;
+        break;
+    default:
+        return false;
+    }
+    event.type = OCHA_INPUT;
+    event.phase = phase;
     return dispatch(event);
 }
 
@@ -710,7 +714,7 @@ void Engine::closeLib(void *handle) noexcept {
     libHandles_.erase(handle);
 }
 
-Engine::Engine(const string &code, const string *enabled) : libDir_(detectBuiltinLibDir()) {
+void Engine::loadModules(const string &code, const string *enabled) {
     unordered_set<string> selected, loaded;
     vector<string> directPaths;
     if (enabled) {
@@ -739,7 +743,37 @@ Engine::Engine(const string &code, const string *enabled) : libDir_(detectBuilti
         for (int i = 1; i < OCHA_EVENT_COUNT; ++i)
             if (m->api.events[i]) listeners_[i].push_back(m);
     }
+}
 
+void Engine::notify(OchaNotice notice, const char *value) {
+    if (!ocha_notice_name(notice)) return;
+    const char *text = value ? value : "";
+    switch (notice) {
+    case OCHA_NOTICE_ANIMATING:
+        animation_ = string_view(text) == "1";
+        return;
+    case OCHA_NOTICE_MODAL:
+        modal_ = true;
+        return;
+    case OCHA_NOTICE_TIMER: {
+        int ms;
+        const char *end = text + strlen(text);
+        auto [pos, error] = from_chars(text, end, ms);
+        timerMs_ = error == errc{} && pos == end ? clamp(ms, 50, 30000) : 0;
+        return;
+    }
+    case OCHA_NOTICE_OPEN_PLAYER:
+        // Only the selected engine may request its own platform player.
+        if (!startingRunner_ || !ocha_valid_path(text)) return;
+        break;
+    default:
+        break;
+    }
+    notifications_.push_back({notice, text});
+}
+
+Engine::Engine(const string &code, const string *enabled) : libDir_(detectBuiltinLibDir()) {
+    loadModules(code, enabled);
     host.abi = OCHA_ABI;
     host.size = sizeof(host);
     host.context = this;
@@ -800,24 +834,7 @@ Engine::Engine(const string &code, const string *enabled) : libDir_(detectBuilti
         return 0;
     };
     host.notify = [](void *p, OchaNotice notice, const char *value) {
-        auto &e = *static_cast<Engine *>(p);
-        if (!ocha_notice_name(notice))
-            return;
-        // Only the selected engine may request its own platform player.
-        if (notice == OCHA_NOTICE_OPEN_PLAYER && (!e.startingRunner_ || !ocha_valid_path(value)))
-            return;
-        const char *v = value ? value : "";
-        if (notice == OCHA_NOTICE_ANIMATING)
-            e.animation_ = v[0] == '1' && !v[1];
-        else if (notice == OCHA_NOTICE_MODAL)
-            e.modal_ = true;
-        else if (notice == OCHA_NOTICE_TIMER) {
-            int ms;
-            const char *end = v + strlen(v);
-            auto parsed = from_chars(v, end, ms);
-            e.timerMs_ = parsed.ec == errc{} && parsed.ptr == end ? clamp(ms, 50, 30000) : 0;
-        } else
-            e.notifications_.push_back({notice, v});
+        static_cast<Engine *>(p)->notify(notice, value);
     };
     host.set_font = [](void *p, const char *absFile, unsigned long long offset, unsigned length) {
         auto &e = *static_cast<Engine *>(p);
@@ -951,8 +968,6 @@ int Engine::call(Module *m, ocha_stage_fn fn) {
     return result;
 }
 
-// Only an explicit decline permits a later candidate. An index-only result
-// owns its metadata and its reason even when there is no playable session.
 bool Engine::tryEntry(Module *m, const detection::Match &match, const Fields &initial) {
     const auto &rule = *match.rule;
     auto setEntry = [&] {
@@ -997,6 +1012,21 @@ bool Engine::tryEntry(Module *m, const detection::Match &match, const Fields &in
     return true;
 }
 
+// A module's native entry takes precedence over its local HTML exports.
+// OCHA_INDEX_ONLY is a selection too. Only a decline tries the next candidate.
+Module *Engine::selectCandidate(const detection::Scan &scan, const Fields &initial) {
+    for (size_t i = 0; i < modules.size(); ++i) {
+        auto *module = modules[i].get();
+        const auto &match = scan.matches[i];
+        if (match.rule && tryEntry(module, match, initial)) return module;
+        const auto pages = scan.pageCandidates.find(i);
+        if (pages == scan.pageCandidates.end()) continue;
+        for (const auto &page : pages->second)
+            if (tryEntry(module, page, initial)) return module;
+    }
+    return nullptr;
+}
+
 void Engine::selectRunner(const string &path, bool rescan) {
     releaseSession();
     root = path;
@@ -1011,26 +1041,9 @@ void Engine::selectRunner(const string &path, bool rescan) {
     hasHtml_ = scan.hasHtml;
     fileIndex_ = std::move(scan.fileIndex);
 
-    // Each engine gets its original first, then local pages in priority order.
-    Module *selected = nullptr;
-    for (size_t i = 0; i < modules.size(); ++i) {
-        auto *m = modules[i].get();
-        const auto &match = scan.matches[i];
-        if (match.rule && tryEntry(m, match, initial)) {
-            selected = m;
-            break;
-        }
-        const auto pages = scan.pageCandidates.find(i);
-        if (pages == scan.pageCandidates.end()) continue;
-        for (const auto &page : pages->second) {
-            if (!tryEntry(m, page, initial)) continue;
-            selected = m;
-            break;
-        }
-        if (selected) break;
-    }
+    auto *selected = selectCandidate(scan, initial);
     if (!selected) fields = initial;
-    if (selected && !runner) {
+    if (!runner) {
         controls_.clear();
         clearBindings();
     }
@@ -1051,7 +1064,7 @@ string Engine::analyze(const string &path, bool rescan) {
 void Engine::open(const string &path) {
     try {
         selectRunner(path, true);
-        require(!fields["engine_id"].empty(), "请为此容器启用匹配的加载器");
+        require(!fields["engine_id"].empty(), "请为此容器启用匹配的引擎");
         require(runner != nullptr,
                 fields["reason"].empty()
                     ? fields["engine"] + " 已识别游戏，但暂不支持此格式或场景"

@@ -7,10 +7,7 @@ namespace giga {
 struct Runtime : Reader<Player, Script> {
     Runtime() : Reader("giga") {}
     int onParse(ocha_session env) {
-        stop();
-        path = ocha_data_dir(env);
-        entry = ocha_get(env, OCHA_FIELD_ENTRY);
-        if (!ocha_valid_path(entry.c_str()))
+        if (!beginParse(env, entry))
             return OCHA_API_ERROR;
         auto full = path + "/" + entry;
         Entry script{};
@@ -46,9 +43,7 @@ struct Runtime : Reader<Player, Script> {
         }
         if (!arc.parse(script.read(32u << 20)))
             return ocha_index_only(env, "ZMOA 版本、命令、参数或文本块不支持");
-        title = ocha_get(env, OCHA_FIELD_TITLE);
-        ocha_set(env, OCHA_FIELD_RUNTIME, "AVGEngine V2 ZMOA");
-        return OCHA_READY;
+        return ready(env, "AVGEngine V2 ZMOA");
     }
 };
 } // namespace giga

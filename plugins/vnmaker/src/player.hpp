@@ -225,15 +225,9 @@ struct Machine {
     }
     bool restore(const Resources &arc, const string &entry, const Bookmark &saved) {
         files = &arc;
-        if (!saved.page || saved.page > 100000 || saved.count > saved.answers.size() || !enter(entry))
+        if (!saved.valid(100000) || !enter(entry))
             return false;
-        while (mark.page < saved.page) {
-            if (!choices.empty() && mark.count >= saved.count)
-                return false;
-            if (!step(choices.empty() ? -1 : saved.answers[mark.count]))
-                return false;
-        }
-        return mark.count == saved.count;
+        return saved.replayChoices(*this);
     }
 };
 

@@ -133,7 +133,7 @@ void drawQuestion() {
     float left = 957 - w / 2;
     chip("data01", 0, 1270, 795, 259, layout::px(left), 228, layout::px(w), 174);
     for (int i = 0; i < count; ++i)
-        pcText(arc.words.get(pc.question + i, true), left + 48, 354 + 50 * i, 48, w - 64);
+        pcText(arc.words.get(pc.question + i, true), left + 48, 354 + 51 * i, 48, w - 64);
     if (information())
         return;
     for (int choice = 0; choice < 2; ++choice) {

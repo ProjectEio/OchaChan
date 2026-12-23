@@ -48,6 +48,8 @@ void main() {
     final encoded = zip.ZipEncoder().encode(archive);
     await t.runAsync(() => gameZip.writeAsBytes(encoded));
 
+    final originalPicker = Engine.pick;
+    addTearDown(() => Engine.pick = originalPicker);
     Engine.pick = (isPlugin) async => isPlugin ? pluginBin.path : gameZip.path;
 
     // Directly verify FFI Storage: direct path loading does not copy external binary.
@@ -67,9 +69,75 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('暂无容器'), findsOneWidget);
 
+    Future<void> waitFor(Finder target) async {
+      for (var i = 0; i < 150 && target.evaluate().isEmpty; i++) {
+        await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+        await t.pump(const Duration(milliseconds: 16));
+      }
+      expect(target, findsWidgets);
+    }
+
+    await t.tap(find.byTooltip('导入容器'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('输入路径'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('读取'));
+    await t.pump();
+    expect(find.text('请输入文件路径'), findsOneWidget);
+    await t.tap(find.text('选择文件'));
+    await waitFor(find.text('确认导入'));
+    expect(find.text('请输入文件路径'), findsNothing);
+    expect(find.text('sample_game'), findsOneWidget);
+    await t.tap(find.text('确认导入'));
+    await waitFor(find.textContaining('已导入 '));
+    await t.pumpAndSettle();
+    expect(find.text('暂无容器'), findsNothing);
+    final library = Directory('${tempDir.path}/library');
+    final imported = library.listSync().whereType<Directory>().single;
+    expect(File('${imported.path}/data/sub/Player_Data/app.info').readAsStringSync(),
+        'Company\nExampleGame');
+    expect(gameZip.existsSync(), isTrue);
+
+    final tile = find.byKey(ValueKey(imported.uri.pathSegments.where((p) => p.isNotEmpty).last));
+    expect(tile, findsOneWidget);
+    await t.tap(find.byTooltip('搜索'));
+    await t.pumpAndSettle();
+    expect(find.byType(OchaDock), findsNothing);
+    await t.enterText(find.byType(TextField), 'unknown-title');
+    await t.pump();
+    expect(tile, findsNothing);
+    await t.tap(find.byTooltip('清空搜索'));
+    await t.pumpAndSettle();
+    expect(tile, findsOneWidget);
+    await t.tap(find.text('取消'));
+    await t.pumpAndSettle();
+    expect(find.byType(OchaDock), findsOneWidget);
+    await t.tap(find.byTooltip('更多选项'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('批量管理'));
+    await t.pumpAndSettle();
+    expect(find.text('已选 0'), findsOneWidget);
+    await t.tap(find.text('全选'));
+    await t.pumpAndSettle();
+    expect(find.text('已选 1'), findsOneWidget);
+    await t.tap(find.text('取消全选'));
+    await t.pumpAndSettle();
+    expect(find.text('已选 0'), findsOneWidget);
+    await t.tap(find.text('完成'));
+    await t.pumpAndSettle();
+
     await t.tap(tab('插件'));
     await t.pumpAndSettle();
     expect(find.text(loadedPlugins.first.label), findsOneWidget);
+
+    await t.tap(find.byTooltip('搜索插件'));
+    await t.pumpAndSettle();
+    await t.enterText(find.byType(TextField), 'UNitY');
+    await t.pump();
+    expect(find.text(loadedPlugins.first.label), findsOneWidget);
+    await t.binding.handlePopRoute();
+    await t.pumpAndSettle();
+    expect(find.byType(OchaDock), findsOneWidget);
 
     // Open plugin dialog and verify direct SO path field exists.
     await t.tap(find.byTooltip('安装插件'));

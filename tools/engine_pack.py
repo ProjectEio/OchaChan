@@ -38,20 +38,24 @@ def native_player(key):
         (PLUGINS / key / "src" / name).is_file() for name in ("script.hpp", "player.hpp"))
 
 
-def android_builder(key):
-    name = recipe(key).get("android_builder")
+def platform_builder(key, android):
+    platform = "android" if android else "windows"
+    name = recipe(key).get(platform + "_builder")
     if name is not None and (not re.fullmatch("[a-z][a-z0-9_]*", name)
                              or not (ROOT / "tools" / (name + ".py")).is_file()):
-        raise ValueError(f"Invalid Android builder for {key}")
+        raise ValueError(f"Invalid {platform} builder for {key}")
     return name
 
 
 CATALOG = tuple(key for key in ALL_ENGINES if recipe(key).get("matrix", True))
 
 
-def runtime_files(key):
-    for name, source in recipe(key).get("runtime_files", {}).items():
-        if not re.fullmatch(r"lib[\w-]+\.so|assets/licenses/[\w.-]+\.txt", name):
+def runtime_files(key, android=True):
+    section = "runtime_files" if android else "windows_runtime_files"
+    library = r"lib[\w-]+\.so" if android else r"[\w-]+\.dll"
+    for name, source in recipe(key).get(section, {}).items():
+        if (not re.fullmatch(library + r"|assets/licenses/[\w.-]+\.txt", name) or
+                name.casefold() == key + (".so" if android else ".dll")):
             raise ValueError(f"{key}: invalid runtime entry {name}")
         base = ROOT / "build" / key
         path = (base / source).resolve()
@@ -131,9 +135,8 @@ def package_module(key, dest, android, *, licenses=()):
     with zipfile.ZipFile(dest / zip_name, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("ocha.ini", manifest)
         z.write(dest / binary, binary)
-        if android:
-            for name, path in runtime_files(key):
-                z.write(path, name)
+        for name, path in runtime_files(key, android):
+            z.write(path, name)
         for asset in sorted((folder / "assets").rglob("*")):
             if asset.is_file():
                 z.write(asset, asset.relative_to(folder).as_posix())
@@ -167,9 +170,14 @@ def build_modules(tmp, dest, toolchain, run, android, keys):
 
     def build(key):
         folder = PLUGINS / key
-        if android and (builder := android_builder(key)):
+        if builder := platform_builder(key, android):
             tool = importlib.import_module("." + builder, __package__) if __package__ else importlib.import_module(builder)
-            if recipe(key).get("runtime_files"):
+            if not android:
+                tool.stage(6, "windows")
+                for name, source in runtime_files(key, android):
+                    if name.endswith(".dll"):
+                        shutil.copy2(source, dest / name)
+            elif recipe(key).get("runtime_files"):
                 tool.stage(6)
             else:
                 tool.build(os.environ.get("OCHA_OFFLINE") == "1", 6, dest)

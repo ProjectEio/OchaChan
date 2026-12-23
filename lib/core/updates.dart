@@ -17,77 +17,90 @@ class Updates {
   Channel? channel;
   String? error;
   Future<void>? _checking;
-  bool get available =>
-      channel != null && channel!.current && channel!.build > appBuild;
+  Channel? get _update {
+    final current = channel;
+    if (current == null || !current.current || current.build <= appBuild) {
+      return null;
+    }
+    return current;
+  }
+
+  bool get available => _update != null;
   File get _file => File('$base/channel.json');
 
-  // Both endpoints deliver the same root-signed bytes. No network response
-  // can choose the repository, package ID or file path.
   Future<void> refresh() =>
       _checking ??= _refresh().whenComplete(() => _checking = null);
 
-  Future<void> _refresh() async {
-    Channel? previous = channel;
-    if (previous == null && _file.existsSync()) {
-      try {
-        previous = await Channel.decode(await _file.readAsBytes());
-      } catch (_) {
-        // Ignore corrupt cache. Never use an unverified revocation list.
-      }
-    }
-    error = null;
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 4);
+  Future<Channel?> _readCache() async {
+    if (!await _file.exists()) return null;
     try {
-      Future<(Channel, Uint8List)> check(String url) async {
-        final response = await _get(client, url);
-        final bytes = BytesBuilder(copy: false);
-        await for (final part in response) {
-          requireTrust(bytes.length + part.length <= 2 << 20, '更新清单过大');
-          bytes.add(part);
-        }
-        final raw = bytes.takeBytes();
-        final next = await Channel.decode(raw);
-        next.validate(previous);
-        requireTrust(next.build >= appBuild, '更新源版本过旧');
-        return (next, raw);
-      }
-
-      final sources = [
-        'https://raw.githubusercontent.com/$repository/main/channel.json',
-        'https://cdn.jsdelivr.net/gh/$repository@main/channel.json',
-      ];
-      // Prefer the origin over a potentially older cached mirror.
-      Future<(Channel, Uint8List)> resolve() async {
-        try {
-          return await check(sources.first).timeout(const Duration(seconds: 4));
-        } on FormatException {
-          rethrow;
-        } on Exception {
-          return check(sources.last).timeout(const Duration(seconds: 3));
-        }
-      }
-
-      final (next, raw) = await resolve();
-      channel = next;
-      final tmp = File('${_file.path}.next');
-      await tmp.writeAsBytes(raw, flush: true);
-      await tmp.rename(_file.path);
+      return await Channel.decode(await _file.readAsBytes());
     } catch (_) {
-      if (channel != null && channel != previous) {
-        error = '已检查，但未能保存更新清单';
-      } else {
-        final fresh =
-            previous != null &&
-            previous.current &&
-            previous.build >= appBuild &&
-            _file.existsSync() &&
-            DateTime.now().difference(_file.lastModifiedSync()).abs() <
-                const Duration(days: 7);
-        channel = fresh ? previous : null;
-        error = fresh ? '本次检查失败，使用最近 7 天内验证的吊销列表' : '无法验证吊销列表，已暂停加载插件。请联网重试';
-      }
+      // A corrupt or unsigned cache must never authorize plugins.
+      return null;
+    }
+  }
+
+  Future<bool> _canReuse(Channel? previous) async {
+    if (previous == null || !previous.current || previous.build < appBuild) {
+      return false;
+    }
+    final stat = await _file.stat();
+    return stat.type == FileSystemEntityType.file &&
+        DateTime.now().difference(stat.modified).abs() < const Duration(days: 7);
+  }
+
+  Future<Uint8List> _fetch(HttpClient client, String url) async {
+    final response = await _get(client, url);
+    final bytes = BytesBuilder(copy: false);
+    await for (final part in response) {
+      requireTrust(bytes.length + part.length <= 2 << 20, '更新清单过大');
+      bytes.add(part);
+    }
+    return bytes.takeBytes();
+  }
+
+  // Retry transport failures only. Both endpoints must pass the same checks.
+  Future<Uint8List> _readChannel() async {
+    const origin = 'https://raw.githubusercontent.com/$repository/main/channel.json';
+    const mirror = 'https://cdn.jsdelivr.net/gh/$repository@main/channel.json';
+    const timeout = Duration(seconds: 4);
+    final client = HttpClient()..connectionTimeout = timeout;
+    try {
+      return await _fetch(client, origin).timeout(timeout);
+    } catch (error) {
+      if (error is! IOException && error is! TimeoutException) rethrow;
+      return await _fetch(client, mirror).timeout(const Duration(seconds: 3));
     } finally {
       client.close(force: true);
+    }
+  }
+
+  Future<void> _refresh() async {
+    final previous = channel ?? await _readCache();
+    final Uint8List raw;
+    try {
+      raw = await _readChannel();
+      final next = await Channel.decode(raw);
+      next.validate(previous);
+      requireTrust(next.build >= appBuild, '更新源版本过旧');
+      channel = next;
+    } catch (_) {
+      final fresh = await _canReuse(previous);
+      channel = fresh ? previous : null;
+      error = fresh
+          ? '检查失败，暂用最近 7 天内验证的吊销列表'
+          : '无法验证吊销列表，已暂停加载签名插件。请联网重试。';
+      return;
+    }
+
+    error = null;
+    final tmp = File('${_file.path}.next');
+    try {
+      await tmp.writeAsBytes(raw, flush: true);
+      await tmp.rename(_file.path);
+    } on FileSystemException {
+      error = '已检查更新，无法保存更新清单';
     }
   }
 
@@ -113,10 +126,10 @@ class Updates {
     File file,
     void Function(double) progress,
   ) async {
+    await file.parent.create(recursive: true);
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 12);
     final part = File('${file.path}.part');
-    await file.parent.create(recursive: true);
     try {
       final response = await _get(
         client,
@@ -168,8 +181,8 @@ class Updates {
   }
 
   Future<bool> installUpdate(void Function(double) progress) async {
-    final current = channel;
-    if (!available || current == null) throw const FormatException('没有可安装的更新');
+    final current = _update;
+    if (current == null) throw const FormatException('没有可安装的更新');
     final dir = await getTemporaryDirectory();
     final file = File('${dir.path}/ocha-updates/Ocha.apk');
     final app = current.app;

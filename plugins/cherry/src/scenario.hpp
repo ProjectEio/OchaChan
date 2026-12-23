@@ -188,7 +188,7 @@ struct Player {
         return true;
     }
     bool restore(const Script &source, const string &, const Bookmark &save) {
-        if (!save.page || save.count || save.page > source.dialogue.size())
+        if (!save.valid(source.dialogue.size(), 0))
             return false;
         program = &source;
         mark.page = save.page - 1;

@@ -178,11 +178,7 @@ class _ContainerSettingsScreenState extends State<ContainerSettingsScreen> {
       setState(() => draft.coverPath = path);
       if (old != widget.item.coverPath) await CoverFiles.discard(old);
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(e is FormatException ? e.message : '无法读取图片')),
-        );
-      }
+      if (mounted) showNotice(context, errorMessage(e, '无法读取图片'));
     }
   }
 
@@ -314,12 +310,7 @@ class _ContainerSettingsScreenState extends State<ContainerSettingsScreen> {
                     contentPadding: EdgeInsets.zero,
                     leading: SizedBox(
                       width: 32,
-                      child: ContainerCover(
-                        item.bootTheme,
-                        id: item.id,
-                        coverPath: item.coverPath,
-                        radius: 6,
-                      ),
+                      child: ContainerCover(item, radius: 6),
                     ),
                     title: Text(item.name, style: titleStyle),
                     trailing: const Icon(Icons.content_copy_rounded, size: 19),
@@ -592,12 +583,7 @@ class _ContainerSettingsScreenState extends State<ContainerSettingsScreen> {
                 width: 64,
                 child: Stack(
                   children: [
-                    ContainerCover(
-                      draft.bootTheme,
-                      id: draft.id,
-                      coverPath: draft.coverPath,
-                      radius: 11,
-                    ),
+                    ContainerCover(draft, radius: 11),
                     const Positioned(
                       bottom: 4,
                       right: 4,
@@ -674,7 +660,7 @@ class _ContainerSettingsScreenState extends State<ContainerSettingsScreen> {
   ]);
 
   void _info() {
-    final r = draft.metadata['recognition'];
+    final r = draft.recognition;
     showOchaSheet<void>(
       context,
       Column(
@@ -685,13 +671,13 @@ class _ContainerSettingsScreenState extends State<ContainerSettingsScreen> {
           for (final (label, value) in [
             ('标识', draft.id),
             ('入口文件', draft.entry),
-            if (r is Map) ...[
-              ('导入引擎', '${r['engine'] ?? '未识别'}'),
+            if (r.isNotEmpty) ...[
+              ('导入引擎', r['engine'] ?? '未识别'),
               if (r['format'] case final String format) ('格式', format),
               if (r['metadata'] case final String entry) ('入口信息', entry),
               (
                 '导入检查',
-                r['playable'] == 'yes' ? '入口已验证' : '${r['reason'] ?? '仅索引'}',
+                r['playable'] == 'yes' ? '入口已验证' : r['reason'] ?? '仅索引',
               ),
             ],
             ('原始场景', draft.bootTheme.label),

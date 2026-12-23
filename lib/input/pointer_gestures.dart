@@ -7,6 +7,8 @@ import 'package:flutter/services.dart' show Size;
 import '../core/models.dart';
 import 'runtime_input.dart';
 
+enum _Gesture { tap, pair, drag, hover, consumed }
+
 /// Converts only fingers on the content viewport. Hardware mice, pens, native
 /// multi-touch and the controls layered above it keep independent routes.
 class PointerGestures {
@@ -18,9 +20,9 @@ class PointerGestures {
   final _contacts = <int, Offset>{};
   Timer? _hold, _idle;
   Offset _position = const Offset(.5, .5);
-  Offset _origin = Offset.zero, _last = Offset.zero;
+  late Offset _anchor;
   double _scrollMotion = 0;
-  bool _pair = false, _consumed = false, _drag = false, _moving = false;
+  _Gesture _gesture = _Gesture.consumed;
   static const _slop = 5.0;
   static const _delay = Duration(milliseconds: 420);
 
@@ -49,100 +51,111 @@ class PointerGestures {
   }
 
   void _beginDrag() {
-    _drag = true;
+    _gesture = _Gesture.drag;
     _send('down', buttons: kPrimaryMouseButton);
-  }
-
-  void _finishDrag({bool cancel = false}) {
-    if (!_drag) return;
-    _send(cancel ? 'cancel' : 'up');
-    _drag = false;
   }
 
   Offset _fraction(Offset p, Size size) =>
       Offset(p.dx / size.width, p.dy / size.height);
 
-  void handle(PointerEvent e, Size size) {
+  void _down(int id, Offset point, Size size) {
+    _contacts[id] = point;
+    if (_contacts.length > 1) {
+      _hold?.cancel();
+      if (_gesture == _Gesture.drag) _send('up');
+      _gesture = _gesture == _Gesture.tap ? _Gesture.pair : _Gesture.consumed;
+      _scrollMotion = 0;
+      return;
+    }
+
+    _idle?.cancel();
+    _anchor = point;
+    _gesture = _Gesture.tap;
+    _move(mode == SurfaceMode.mouse ? _fraction(point, size) : _position);
+    _hold = Timer(_delay, () {
+      if (mode == SurfaceMode.mouse) {
+        _gesture = _Gesture.consumed;
+        _click(kSecondaryMouseButton);
+      } else {
+        _beginDrag();
+      }
+    });
+  }
+
+  void _up(int id) {
+    _hold?.cancel();
+    _contacts.remove(id);
+    if (_contacts.isNotEmpty) return;
+    switch (_gesture) {
+      case _Gesture.drag:
+        _send('up');
+      case _Gesture.tap:
+        _click(kPrimaryMouseButton);
+      case _Gesture.pair:
+        if (_scrollMotion <= _slop) _click(kSecondaryMouseButton);
+      case _Gesture.hover || _Gesture.consumed:
+        break;
+    }
+    _gesture = _Gesture.consumed;
+    _idle = Timer(const Duration(seconds: 3), () => cursor.value = null);
+  }
+
+  void _motion(int id, Offset point, Size size) {
+    if (_gesture == _Gesture.consumed) return;
+    final previous = _contacts[id]!;
+    _contacts[id] = point;
+    if (_gesture == _Gesture.pair) {
+      if (_contacts.length != 2) return;
+      final delta = point - previous;
+      _scrollMotion += delta.distance;
+      if (_scrollMotion > _slop) _send('scroll', scroll: -delta * .5);
+      return;
+    }
+    final delta = point - _anchor;
+    if (_gesture == _Gesture.tap) {
+      if (delta.distance < _slop) return;
+      _hold?.cancel();
+      if (mode == SurfaceMode.mouse) {
+        _beginDrag();
+      } else {
+        _gesture = _Gesture.hover;
+      }
+    }
+    _anchor = point;
+    _move(mode == SurfaceMode.mouse
+        ? _fraction(point, size)
+        : _position + _fraction(delta * speed, size));
+    final drag = _gesture == _Gesture.drag;
+    _send(drag ? 'move' : 'hover', buttons: drag ? kPrimaryMouseButton : 0);
+  }
+
+  void handle(PointerEvent event, Size size) {
     if (size.isEmpty) return;
-    if (mode == SurfaceMode.touch || e.kind != PointerDeviceKind.touch) {
-      if (e.kind == PointerDeviceKind.mouse && _contacts.isEmpty) {
+    if (mode == SurfaceMode.touch || event.kind != PointerDeviceKind.touch) {
+      if (event.kind == PointerDeviceKind.mouse && _contacts.isEmpty) {
         cursor.value = null;
       }
-      router.pointer(e, size);
+      router.pointer(event, size);
       return;
     }
-    final id = e.pointer, point = e.localPosition;
-    if (e is PointerDownEvent) {
-      _idle?.cancel();
-      _contacts[id] = point;
-      if (_contacts.length == 1) {
-        _origin = _last = point;
-        _moving = _consumed = _pair = false;
-        _scrollMotion = 0;
-        _move(mode == SurfaceMode.mouse ? _fraction(point, size) : _position);
-        _hold = Timer(_delay, () {
-          if (_moving || _consumed || _pair || _contacts.length != 1) return;
-          if (mode == SurfaceMode.mouse) {
-            _click(kSecondaryMouseButton);
-            _consumed = true;
-          } else {
-            _beginDrag();
-          }
-        });
-      } else {
-        _hold?.cancel();
-        if (_pair || _moving || _drag || _contacts.length > 2) _consumed = true;
-        _finishDrag();
-        _pair = true;
-      }
-      return;
-    }
+    final id = event.pointer;
+    if (event is PointerDownEvent) return _down(id, event.localPosition, size);
     if (!_contacts.containsKey(id)) return;
-    if (e is PointerCancelEvent) {
-      reset();
-      return;
+    switch (event) {
+      case PointerCancelEvent():
+        reset();
+      case PointerUpEvent():
+        _up(id);
+      case PointerMoveEvent():
+        _motion(id, event.localPosition, size);
     }
-    if (e is PointerUpEvent) {
-      _hold?.cancel();
-      _contacts.remove(id);
-      if (_contacts.isNotEmpty) return;
-      if (_drag) {
-        _finishDrag();
-      } else if (!_consumed && !_moving) {
-        _click(_pair ? kSecondaryMouseButton : kPrimaryMouseButton);
-      }
-      _idle = Timer(const Duration(seconds: 3), () => cursor.value = null);
-      return;
-    }
-    if (e is! PointerMoveEvent || _consumed) return;
-    final delta = point - _contacts[id]!;
-    _contacts[id] = point;
-    if (_pair) {
-      if (_contacts.length != 2) return;
-      _scrollMotion += delta.distance;
-      if (_scrollMotion > _slop) {
-        _moving = true;
-        _send('scroll', scroll: -delta * .5);
-      }
-      return;
-    }
-    if (!_drag && !_moving && (point - _origin).distance < _slop) return;
-    _hold?.cancel();
-    _moving = true;
-    if (mode == SurfaceMode.mouse) {
-      if (!_drag) _beginDrag();
-      _move(_fraction(point, size));
-    } else {
-      _move(_position + _fraction((point - _last) * speed, size));
-    }
-    _last = point;
-    _send(_drag ? 'move' : 'hover', buttons: _drag ? kPrimaryMouseButton : 0);
   }
 
   void reset() {
     _hold?.cancel();
     _idle?.cancel();
-    _finishDrag(cancel: true);
+    if (_gesture == _Gesture.drag) _send('cancel');
+    _gesture = _Gesture.consumed;
     _contacts.clear();
     cursor.value = null;
   }

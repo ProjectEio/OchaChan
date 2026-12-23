@@ -34,6 +34,7 @@ struct Cinema {
     };
     static constexpr u32 audioLimit=48000*3;
     u32 queued=0;
+    double audioRetry=0;
     std::deque<Samples> pending;
     vector<int16_t> scaled;
     bool queuePcm() {
@@ -53,12 +54,16 @@ struct Cinema {
             data=scaled.data();
         }
 #ifdef __ANDROID__
+        // Some Android outputs are temporarily unavailable after a route
+        // change. Keep the movie clock moving without reopening every packet.
+        if (clock<audioRetry) return frames;
         audio.startAudio();
         if (audio.sound) {
             auto n=AAudioStream_write(audio.sound,data,int32_t(frames),0);
             if (n>=0) return min(u32(n),frames);
             audio.stopAudio();
         }
+        audioRetry=clock+1.;
 #else
         audio.audio(data,frames);
 #endif
@@ -87,6 +92,7 @@ struct Cinema {
     }
     void resetAudio() {
         audio.stopAudio();
+        audioRetry=0;
         for (auto &block:pending) block.offset=block.due(clock);
     }
 
@@ -114,7 +120,7 @@ struct Cinema {
         route.clear();
         audio.stopAudio();
         paused = finished = eof = false;
-        clock = endTime = 0;
+        clock = endTime = audioRetry = 0;
         pictureTime = -1;
         queued=0;
         pending.clear();

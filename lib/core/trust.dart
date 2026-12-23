@@ -5,12 +5,13 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:cryptography/cryptography.dart';
 
+import 'manifest.dart';
 import 'release_key.dart';
 
 typedef Json = Map<String, dynamic>;
 int get epoch => DateTime.now().toUtc().millisecondsSinceEpoch ~/ 1000;
-final _id = RegExp(r'^[a-z][a-z0-9_-]{0,59}$');
 final _version = RegExp(r'^[0-9]+\.[0-9]+\.[0-9]+$');
+final _tag = RegExp(r'^v[0-9]+\.[0-9]+\.[0-9]+(?:-[a-z0-9.]+)?$');
 final _serial = RegExp(r'^[0-9a-f]{32}$');
 final _hash = RegExp(r'^[0-9a-f]{64}$');
 
@@ -63,9 +64,9 @@ class Listing extends ReleaseAsset {
       description = data['description'],
       super(data, 41 << 20) {
     requireTrust(
-      _id.hasMatch(id) &&
+      validPluginId(id) &&
           const ['engine', 'plugin'].contains(kind) &&
-          data['abi'] == 8 &&
+          data['abi'] == pluginAbi &&
           _serial.hasMatch(serial),
       '不兼容的插件清单',
     );
@@ -86,7 +87,7 @@ class Channel {
       data['app']['id'] == 'dev.ocha' &&
           _version.hasMatch(app.version) &&
           build > 0 &&
-          RegExp(r'^v[0-9]+\.[0-9]+\.[0-9]+(?:-[a-z0-9.]+)?$').hasMatch(tag) &&
+          _tag.hasMatch(tag) &&
           revoked.every(_serial.hasMatch) &&
           plugins.map((e) => e.id).toSet().length == plugins.length &&
           expires > issued &&
@@ -129,9 +130,9 @@ class Channel {
 }
 
 class PackageProof {
-  PackageProof._(this.header, this.info, this.cert);
+  PackageProof._(this.header, this.info);
   final Uint8List header;
-  final Json info, cert;
+  final Json info;
   String get id => info['id'];
 
   static const receipt = '.ocha-proof';
@@ -141,7 +142,7 @@ class PackageProof {
   static (Uint8List, Uint8List) split(Uint8List data) {
     requireTrust(
       data.length >= 12 &&
-          List.generate(8, (i) => i).every((i) => data[i] == magic[i]),
+          magic.indexed.every((pair) => data[pair.$1] == pair.$2),
       '需要 OCHA v1 签名插件',
     );
     final length = ByteData.sublistView(data).getUint32(8, Endian.little);
@@ -192,10 +193,8 @@ class PackageProof {
     final String id = info['id'], kind = info['kind'];
     requireTrust(
       info['serial'] == serial &&
-          _id.hasMatch(id) &&
-          id != 'auto' &&
-          id != 'direct' &&
-          info['abi'] == 8 &&
+          validPluginId(id) &&
+          info['abi'] == pluginAbi &&
           const ['engine', 'plugin'].contains(kind) &&
           (cert['ids'] as List).contains(id) &&
           (cert['kinds'] as List).contains(kind),
@@ -210,7 +209,7 @@ class PackageProof {
         '插件与商店清单不符',
       );
     }
-    return PackageProof._(header, info, cert);
+    return PackageProof._(header, info);
   }
 
   void verifyPayload(Uint8List payload) {
@@ -245,23 +244,13 @@ class PackageProof {
       );
     }
     requireTrust(expected.isEmpty, '插件缺少文件');
-    final fields = <String, String>{};
-    for (final line in File('${folder.path}/ocha.ini').readAsLinesSync()) {
-      if (line.isEmpty) continue;
-      final split = line.indexOf('=');
-      requireTrust(split > 0, '清单格式错误');
-      final key = line.substring(0, split);
-      requireTrust(
-        !fields.containsKey(key) && key.trim() == key && key != 'path',
-        '禁止重复字段或外部入口',
-      );
-      fields[key] = line.substring(split + 1);
-    }
+    final fields = readPluginManifest(File('${folder.path}/ocha.ini'));
+    requireTrust(!fields.containsKey('path'), '签名插件不能指定外部入口');
     requireTrust(
       fields['id'] == id &&
           fields['kind'] == info['kind'] &&
           fields['version'] == info['version'] &&
-          fields['abi'] == '8' &&
+          fields['abi'] == '$pluginAbi' &&
           fields['entry'] == '$id.so',
       '插件身份与签名不一致',
     );

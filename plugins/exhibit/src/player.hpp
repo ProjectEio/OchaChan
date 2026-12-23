@@ -85,14 +85,11 @@ struct Machine {
         return false;
     }
     bool restore(const Rld &file, const string &, const Bookmark &saved) {
-        if (!saved.page || saved.page > file.count || saved.count)
+        if (!saved.valid(file.count, 0))
             return false;
         script = &file;
         position = file.first;
-        while (mark.page < saved.page)
-            if (!step())
-                return false;
-        return true;
+        return saved.replayLinear(*this);
     }
 };
 struct Runtime : Reader<Machine, Rld> {
