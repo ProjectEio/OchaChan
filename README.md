@@ -4,8 +4,8 @@ Android 14+ ARM64 本地游戏导入与运行宿主。Release APK 内置签名�
 
 - [正式版 APK](https://github.com/ProjectEio/OchaChan/releases/latest)
 - [官方插件](https://github.com/ProjectEio/OchaChan-Builtin-Plugins/releases/latest)
-- [插件商店索引](https://github.com/ProjectEio/OchanChan-Plugin/releases/latest/download/manifest.json)
-- [投稿插件](https://github.com/ProjectEio/OchanChan-Plugin/issues/new?template=plugin.yml)
+- [插件商店索引](https://github.com/ProjectEio/OchaChan-Plugin/releases/latest/download/manifest.json)
+- [投稿插件](https://github.com/ProjectEio/OchaChan-Plugin/issues/new?template=plugin.yml)
 
 ## 构建与检查（Windows）
 

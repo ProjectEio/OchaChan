@@ -13,7 +13,7 @@ class Updates {
 
   final String base;
   final ReleaseClient client;
-  static const repository = 'ProjectEio/OchanChan-Plugin';
+  static const repository = 'ProjectEio/OchaChan-Plugin';
   static const _installer = MethodChannel('dev.ocha/update');
   static final index = Uri.https(
     'github.com',

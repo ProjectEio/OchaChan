@@ -36,7 +36,7 @@ void main() {
     final index = releaseRoutes(Updates.index).toList();
     expect(
       index.first.toString(),
-      'https://github.com/ProjectEio/OchanChan-Plugin/releases/latest/download/manifest.json',
+      'https://github.com/ProjectEio/OchaChan-Plugin/releases/latest/download/manifest.json',
     );
     expect(index.length, greaterThan(1));
     for (final ext in ['.apk', '.ocha', '.zip']) {
