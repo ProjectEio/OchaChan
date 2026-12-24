@@ -52,9 +52,9 @@ enum TouchPreset {
 }
 
 enum SurfaceMode {
-  touch('原生触摸', Icons.touch_app_outlined, '保留多点触摸，位置与画面一一对应。'),
-  mouse('点击定位', Icons.ads_click_rounded, '点按左键，长按右键，按住移动可拖拽。'),
-  trackpad('触控板', Icons.mouse_outlined, '单指移动，轻点左键，长按拖拽。双指轻点右键，滑动滚动。');
+  touch('原生触摸', Icons.touch_app_outlined, '多点直触'),
+  mouse('点击定位', Icons.ads_click_rounded, '点按左键 · 长按右键 · 拖动'),
+  trackpad('触控板', Icons.mouse_outlined, '单指移动 · 轻点左键 · 双指右键/滚动');
 
   const SurfaceMode(this.label, this.icon, this.hint);
   final String label;

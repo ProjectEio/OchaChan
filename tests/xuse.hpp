@@ -119,49 +119,138 @@ static void playXuse(ocha::Engine &host, const fs::path &root) {
         if (i < 3)
             game.stop();
     }
-    for(int i=0;i<=17;++i){
-        Game game(host,root/("modules"+to_string(i)));
-        game.add("Ocean.cd3",xfixture::caller(i));
-        game.add("Weather.cd3",xfixture::callee(i));
-        game.add("bg0007.bmp",xfixture::tile(80,60,0x304773));
-        if(i!=16)game.add("bu0003.bmp",xfixture::tile(16,32,0xc83748));
-        if(i==17)game.add("bg7.png","redundant");
-        game.check("xuse",!i);
-        if(!i){
-            game.expect("Enter","Anchor");
-            game.expect("Enter","Clouds");
+    // The import order does not determine the starting scenario. The root
+    // uses identical offsets across files, so a local jump yields the wrong text.
+    for (int i = 0; i < 8; ++i) {
+        Game game(host, root / ("links" + to_string(i)));
+        auto target = scene();
+        target.replace(target.find(encode("Harbour")), 7, encode("Shelter"));
+        target.replace(target.size() - 16, 16,
+                       "\x56\x3d\xc5\x7b\x19\x66\x75\x9b\x35\x7e\x2a\x03\x6a\xa9\x45\x41"s);
+        if (i == 3)
+            game.add("001.cd", target);
+        if (i == 4)
+            target.back() ^= 17;
+        if (i == 5)
+            target = smk();
+        game.add(i == 1 ? "002.cd" : "0001.cd", target);
+        game.add(i == 2 ? "003.cd" : i == 7 ? "other.cd" : "0000.CD", scene(i == 6));
+        if (!i)
+            game.add("0002.cd", scene());
+        game.check("xuse", !i);
+        if (!i) {
+            game.expect("Enter", "Guide");
+            game.expect("Enter", "East");
+            game.expect("Enter", "Shelter");
+            game.key("F5");
+            game.expect("Enter", "Summit");
+            game.expect("F9", "Shelter");
+            game.expect("Enter", "Summit");
+            game.expect("Enter", "剧本已结束");
+            game.stop();
+        }
+    }
+    for (int i = 0; i <= 17; ++i) {
+        Game game(host, root / ("modules" + to_string(i)));
+        game.add("Ocean.cd3", xfixture::caller(i));
+        game.add("Weather.cd3", xfixture::callee(i));
+        game.add("bg0007.bmp", xfixture::tile(80, 60, 0x304773));
+        if (i != 16)
+            game.add("bu0003.bmp", xfixture::tile(16, 32, 0xc83748));
+        if (i == 17)
+            game.add("bg7.png", "redundant");
+        game.check("xuse", !i);
+        if (!i) {
+            game.expect("Enter", "Anchor");
+            game.expect("Enter", "Clouds");
             game.key("F5");
             game.key("Enter");
-            game.expect("F9","Clouds");
+            game.expect("F9", "Clouds");
             game.stop();
         }
     }
-    for(int i=0;i<=4;++i){
-        Game game(host,root/("cd-old"+to_string(i)));
-        game.add("HD/scenario/0000",xfixture::episode(false,i));
-        game.add("HD/scenario/0001",xfixture::episode(true));
-        game.check("xuse",i==0);
-        if(!i){
-            game.expect("Enter","Paths");
-            game.expect("Enter","Road");
+    for (int i = 0; i <= 4; ++i) {
+        Game game(host, root / ("cd-old" + to_string(i)));
+        game.add("HD/scenario/0000", xfixture::episode(false, i));
+        game.add("HD/scenario/0001", xfixture::episode(true));
+        game.check("xuse", i == 0);
+        if (!i) {
+            game.expect("Enter", "Paths");
+            game.expect("Enter", "Road");
             game.key("F5");
-            game.expect("Enter","Along road");
-            game.expect("F9","Hill");
+            game.expect("Enter", "Along road");
+            game.expect("F9", "Hill");
             game.key("ArrowDown");
-            game.expect("Enter","On hill");
-            game.expect("Enter","剧本已结束");
+            game.expect("Enter", "On hill");
+            game.expect("Enter", "剧本已结束");
             game.stop();
         }
     }
-    for(int i=0;i<=19;++i){
-        Game game(host,root/("archive"+to_string(i)));
-        game.add(i==1?"Data/Rio.arc":"HD/CDFiles.arc",xfixture::archive(i));
-        game.check("xuse",i<2);
-        if(i<2){
-            game.expect("Enter","Under bridge");
+    for (int i = 0; i < 11; ++i) {
+        Game game(host, root / ("effects" + to_string(i)));
+        game.add("data/HD/scenario/0000", xfixture::effectScene(i == 7 ? 312 : 311));
+        game.add("data/HD/scenario/0001", xfixture::episode(true));
+        game.add("data/HD/K0311", xfixture::effects(i));
+        if (i == 8)
+            game.add("data/CD/k0311", xfixture::effects(0));
+        if (i == 9)
+            game.add("data/HD/k0001.xs2", little(1) + little(32) + little(20) + string(40, 0));
+        if (i == 10)
+            game.add("data/HD/k0444", xfixture::effects(0));
+        game.check("xuse", !i || i == 10);
+        if (!i || i == 10) {
+            game.expect("Enter", "Ready");
+            game.expect("Enter", "剧本已结束");
+            game.stop();
+        }
+    }
+    for (int i = 0; i < 16; ++i) {
+        Game game(host, root / ("masks" + to_string(i)));
+        game.add("HD/scenario/0000", xfixture::maskScene(i));
+        game.add("HD/scenario/0001", xfixture::episode(true));
+        if (i != 14)
+            game.add("HD/mask0000", xfixture::mask(i));
+        game.add("HD/bg0000.003", xfixture::plates(false, i));
+        game.add("HD/bg_m0000", xfixture::plates(true, 0));
+        if (i == 15)
+            game.add("HD/bg1.bmp", xfixture::tile(16, 16, 0xe17fb0));
+        game.check("xuse", !i);
+        if (!i) {
+            game.key("Enter");
+            game.expect("Enter", "First pass");
             game.key("F5");
-            game.expect("Enter","Afternoon");
-            game.expect("F9","Under bridge");
+            game.key("Enter");
+            game.expect("Enter", "Second pass");
+            game.expect("F9", "First pass");
+            game.stop();
+        }
+    }
+    for (int i = 0; i <= 4; ++i) {
+        Game game(host, root / ("intro" + to_string(i)));
+        game.add("HD/scenario/0000", xfixture::intro(i));
+        game.add("HD/scenario/0001", xfixture::episode(true));
+        game.add("HD/mask0000", xfixture::mask(0));
+        game.add("HD/bg0000.003", xfixture::plates(false, 0));
+        game.check("xuse", i == 0);
+        if (!i) {
+            game.key("Enter");
+            game.expect("Enter", "Sailing");
+            game.expect("Enter", "Trail");
+            game.key("ArrowDown");
+            game.expect("Enter", "Water");
+            game.expect("Enter", "Canal");
+            game.stop();
+        }
+    }
+    for (int i = 0; i <= 19; ++i) {
+        Game game(host, root / ("archive" + to_string(i)));
+        game.add(i == 1 ? "Data/Rio.arc" : "HD/CDFiles.arc", xfixture::archive(i));
+        game.check("xuse", i < 2);
+        if (i < 2) {
+            game.expect("Enter", "Under bridge");
+            game.key("F5");
+            game.expect("Enter", "Afternoon");
+            game.expect("F9", "Under bridge");
             game.stop();
         }
     }

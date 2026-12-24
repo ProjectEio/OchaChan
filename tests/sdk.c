@@ -10,7 +10,8 @@ static int has_cap(void *p, OchaCapability cap) {
     return cap == OCHA_CAP_FILE_INDEX ? 1 : 0;
 }
 static const char *list_files(void *p, const char *name_or_suffix) {
-    assert(p == &hits && name_or_suffix && *name_or_suffix);
+    assert(p == &hits && name_or_suffix);
+    if (!*name_or_suffix) return "HD/Scenario/0000\n";
     return !strcmp(name_or_suffix, ".gb") ? "a/game.gb\nb/GAME.GB\n" : "";
 }
 static const char *get_field(void *p, OchaField field) {
@@ -98,6 +99,7 @@ int main(void) {
     assert(ocha_input(&host, OCHA_ACT_CONFIRM, OCHA_DEV_SYSTEM + 1, "Enter", NULL) == OCHA_API_ERROR);
     assert(ocha_input(&host, OCHA_ACT_CONFIRM, OCHA_DEV_KEY, "", NULL) == OCHA_API_ERROR);
     assert(ocha_bindings(NULL, NULL, 0) == 0);
+    assert(!strcmp(ocha_list_files(&host, ""), "HD/Scenario/0000\n"));
     const char *files = ocha_list_files(&host, ".gb");
     char path[32];
     assert(ocha_next_path(&files, path, sizeof(path)) == 1 && !strcmp(path, "a/game.gb"));

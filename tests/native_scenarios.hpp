@@ -25,11 +25,11 @@ static void report(const fs::path &root) {
     cout << results.size() << " native scenario suites, " << opened << " playable inputs and "
          << rejected << " unsupported or malformed inputs verified" << endl;
 }
-struct Game {
-    ocha::Engine &host;
+struct Game : ocha::test::FrameSession {
     fs::path root;
     string files;
-    Game(ocha::Engine &host, const fs::path &root) : host(host), root(root) {}
+    Game(ocha::Engine &host, const fs::path &root) : FrameSession(host), root(root) {}
+    void start() { open(root.string()); }
     void add(const string &name, const string &data) {
         put(root / "data" / "Game" / name, data);
         files += to_string(data.size()) + "\tGame/" + name + "\n";
@@ -44,8 +44,7 @@ struct Game {
             abort();
         }
         if (ready) {
-            ocha::test::resetFrameJson(host);
-            host.open(root.string());
+            start();
             playable.emplace_back(id, root);
             ++results[id].opened;
         } else {
@@ -79,7 +78,7 @@ struct Game {
     }
     string key(const char *code) {
         host.dispatchInput(code, OCHA_PHASE_UP, 0, 0, OCHA_DEV_KEY);
-        return ocha::test::frameJson(host, 1, .1f);
+        return frame(.1f);
     }
     void expect(const char *code, const string &part) {
         string result = key(code);
@@ -771,7 +770,7 @@ chapter main {
         assert((out.pixel(100, 40) & 255) == 255);
 #endif
         for (int frame = 0; frame < 4; frame++)
-            ocha::test::frameJson(host, 1, .1f);
+            game.frame(.1f);
 #ifdef __ANDROID__
         assert(out.pixel(165, 40) == 0xff);
         host.setSurface(nullptr, 0, 0);
@@ -891,7 +890,30 @@ static void playNekoSdk(ocha::Engine &host, const fs::path &root) {
                          "\x88\xca\x92\x75\x3a\x30";
     const string remove = "\x5b\x97\xa7\x82\xbf\x8a\x47\x8d\xed\x8f\x9c\x5d\x20"
                           "\x88\xca\x92\x75\x3a\x30";
-    for (int i = 0; i < 13; ++i) {
+    auto pak = [](initializer_list<pair<string,string>> source) {
+        vector<pair<string,string>> items(source);
+        string index;
+        for (auto &[name, data] : items)
+            index += little(unsigned(name.size())) + name + string(8, 0);
+        index += string(4, 0);
+        const unsigned start = 14 + unsigned(index.size());
+        unsigned offset = start;
+        size_t cursor = 0;
+        for (auto &[name, data] : items) {
+            unsigned key = 0;
+            for (unsigned char c : name) key += c;
+            auto at = cursor + 4 + name.size();
+            index.replace(at, 4, little(offset ^ key));
+            index.replace(at + 4, 4, little(unsigned(data.size()) ^ key));
+            offset += unsigned(data.size());
+            cursor += 4 + name.size() + 8;
+        }
+        string result = "NEKOPACK4A" + string(4, 0) + index;
+        result.replace(10, 4, little(unsigned(index.size())));
+        for (auto &[name, data] : items) result += data;
+        return result;
+    };
+    for (int i = 0; i < 14; ++i) {
         Game game(host, root / to_string(i));
         auto pos = place;
         if (i == 7)
@@ -908,17 +930,22 @@ static void playNekoSdk(ocha::Engine &host, const fs::path &root) {
             book.pop_back();
         if (i == 6)
             book.replace(23 + 212, 4, little(0xffffffff));
-        game.add("scr/scene.txt", book);
-        game.add("readme.txt", "ordinary text");
-        if (i == 8)
-            game.add("scr/other.txt", book);
-        if (i != 9)
-            game.add("bg/Horizon.bmp", bitmap(true));
-        game.add("sc/actor.bmp", i == 10 ? "BM" : bitmap(false));
-        if (i != 11)
-            game.add("voice/first.wav", i == 12 ? "RIFF" : wave());
-        game.check("nekosdk", !i);
-        if (i)
+        if (i == 13) {
+            game.add("game.pak", pak({{"scr/scene.txt", book}, {"bg/Horizon.bmp", bitmap(true)},
+                                      {"sc/actor.bmp", bitmap(false)}, {"voice/first.wav", wave()}}));
+        } else {
+            game.add("scr/scene.txt", book);
+            game.add("readme.txt", "ordinary text");
+            if (i == 8)
+                game.add("scr/other.txt", book);
+            if (i != 9)
+                game.add("bg/Horizon.bmp", bitmap(true));
+            game.add("sc/actor.bmp", i == 10 ? "BM" : bitmap(false));
+            if (i != 11)
+                game.add("voice/first.wav", i == 12 ? "RIFF" : wave());
+        }
+        game.check("nekosdk", !i || i == 13);
+        if (i != 0 && i != 13)
             continue;
 #ifdef __ANDROID__
         Output output;
@@ -941,7 +968,7 @@ static void playNekoSdk(ocha::Engine &host, const fs::path &root) {
 #endif
         game.stop();
     }
-    cout << "PASS NekoSDK linked ADVSCRIPT2 nodes, sprites, background, WAV, replay, cycles and invalid dependencies"
+    cout << "PASS NekoSDK linked ADVSCRIPT2 nodes, NEKOPACK4A archive, sprites, background, WAV, replay, cycles and invalid dependencies"
          << endl;
 }
 static void playIgs(ocha::Engine &host, const fs::path &root) {

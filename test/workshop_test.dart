@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ocha_engine/core/cover_api.dart';
 import 'package:ocha_engine/core/models.dart';
+import 'package:ocha_engine/core/plugin_index.dart';
 import 'package:ocha_engine/core/store.dart';
 import 'package:ocha_engine/core/theme.dart';
 import 'package:ocha_engine/core/updates.dart';
@@ -32,7 +33,9 @@ const tool = OchaPlugin(
 const installed = [ink, tool];
 
 class _Updates extends Updates {
-  _Updates() : super('fixture');
+  _Updates([this.plugins = const []]) : super('fixture');
+  @override
+  final List<StorePlugin> plugins;
   int requests = 0;
 
   @override
@@ -42,10 +45,41 @@ class _Updates extends Updates {
   }
 }
 
+class _Listing extends Fake implements StorePlugin {
+  @override
+  String get id => ink.id;
+  @override
+  String get name => ink.label;
+  @override
+  String get description => ink.description;
+  @override
+  String get version => ink.version;
+  @override
+  String get kind => ink.kind.id;
+  @override
+  int get size => 1024;
+  @override
+  bool newerThan(String installed) => installed != version;
+}
+
 class _Engine extends TestEngine {
   _Engine(this.updates);
   @override
   final _Updates updates;
+}
+
+class _DownloadEngine extends _Engine {
+  _DownloadEngine() : super(_Updates([_Listing()]));
+  final done = Completer<String>();
+
+  @override
+  Future<String> download(StorePlugin listing, void Function(double) progress) {
+    progress(0.42);
+    return done.future;
+  }
+
+  @override
+  Future<List<OchaPlugin>> plugins() async => [ink];
 }
 
 class _Store extends OchaStore {
@@ -209,10 +243,38 @@ void main() {
       await t.pumpAndSettle();
       expect(find.text('未找到匹配的插件'), findsOneWidget);
       await t.tapAndSettle(find.text('取消'));
+      await t.tapAndSettle(find.byTooltip('搜索工坊'));
+      expect(
+        t.widget<TextField>(find.byType(TextField)).controller!.text,
+        isEmpty,
+      );
+      await t.previous();
+      expect(find.text('暂无功能插件'), findsOneWidget);
       await t.tapAndSettle(tab('设置'));
       expect(find.text('游戏封面'), findsOneWidget);
     },
   );
+
+  testWidgets('Workshop progress survives tab switches and clears on install', (
+    t,
+  ) async {
+    final engine = _DownloadEngine();
+    final store = _Store(engine);
+    addTearDown(store.dispose);
+    await t.open(OchaApp(store: store));
+    await t.tapAndSettle(tab('工坊'));
+    await t.tapAndSettle(find.text('安装'));
+    expect(find.text('42%'), findsOneWidget);
+    await t.tapAndSettle(tab('插件'));
+    await t.tapAndSettle(tab('工坊'));
+    expect(find.text('42%'), findsOneWidget);
+    expect(engine.updates.requests, 0);
+    engine.done.complete(ink.id);
+    await t.pumpAndSettle();
+    expect(find.text('42%'), findsNothing);
+    expect(find.text('已安装'), findsOneWidget);
+    expect(store.enabled(ink), isTrue);
+  });
 
   testWidgets(
     'Settings persist appearance, haptics and a validated custom or local image source',

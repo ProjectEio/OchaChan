@@ -212,7 +212,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final ok = await confirmRemoval(
       context,
       '移除 ${selected.length} 个容器？',
-      '将删除所选容器及其存档，保留导入时的原文件。',
+      '同时删除存档。',
       '移除',
     );
     if (!ok || !mounted) return;

@@ -4,13 +4,11 @@
 #include "engine.hpp"
 #include "frame_buffer.hpp"
 #include <cstdint>
-#include <cstdlib>
 #include <cstring>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
-#include <unordered_map>
 #include <vector>
 
 namespace ocha::test {
@@ -62,7 +60,8 @@ struct DecodedPanel {
     std::vector<DecodedControl> items;
 };
 
-class FrameDecoder {
+// Deltas are valid only until the next open, even if the host is reused.
+class FrameSession {
     struct Reader {
         const uint8_t *data;
         size_t length, offset = 0;
@@ -109,36 +108,28 @@ class FrameDecoder {
     std::vector<DecodedText> texts_;
     DecodedFont font_{};
     DecodedPanel panel_{};
-    bool hasPanel_ = false;
     bool prevAnimating_ = false;
 
   public:
-    ~FrameDecoder() { std::free(buffer_.data); }
-    FrameDecoder() = default;
-    FrameDecoder(const FrameDecoder &) = delete;
-    FrameDecoder &operator=(const FrameDecoder &) = delete;
+    Engine &host;
 
-    void reset() {
+    explicit FrameSession(Engine &engine) : host(engine) {}
+    void open(const std::string &path) {
+        host.open(path);
         texts_.clear();
         font_ = {};
         panel_ = {};
-        hasPanel_ = false;
         prevAnimating_ = false;
     }
 
-    int lastFlags = 0;
-
-    std::string nextJson(Engine &engine, int64_t sessionId, float dt = 0.0f) {
-        const int flags = engine.framePacket(buffer_, dt);
-        lastFlags = flags;
+    std::string frame(float dt = 0.0f) {
+        const int flags = host.framePacket(buffer_, dt);
         Reader r{buffer_.data, buffer_.length};
 
         if (flags & TextChanged) {
             const uint32_t count = r.u32();
-            std::vector<DecodedText> next;
-            next.reserve(count);
-            for (uint32_t i = 0; i < count; ++i) {
-                DecodedText row = i < texts_.size() ? texts_[i] : DecodedText{};
+            texts_.resize(count);
+            for (auto &row : texts_) {
                 const uint8_t mask = r.byte();
                 if (mask & 1) row.centered = r.i32() != 0;
                 if (mask & 2) row.x = r.f32();
@@ -147,9 +138,7 @@ class FrameDecoder {
                 if (mask & 16) row.maxW = r.f32();
                 if (mask & 32) row.argb = r.u32();
                 if (mask & 64) row.text = r.text();
-                next.push_back(std::move(row));
             }
-            texts_ = std::move(next);
         }
 
         if (flags & FontChanged) {
@@ -189,9 +178,8 @@ class FrameDecoder {
                 for (uint32_t j = 0; j < oCount; ++j) c.options.push_back(r.text());
                 panel_.items.push_back(std::move(c));
             }
-            hasPanel_ = true;
         } else if (flags & PanelValues) {
-            if (!hasPanel_) throw std::runtime_error("PanelValues before PanelChanged");
+            if (panel_.plugin.empty()) throw std::runtime_error("PanelValues before PanelChanged");
             panel_.revision = r.u32();
             for (auto &c : panel_.items) c.value = r.i32();
         }
@@ -222,8 +210,8 @@ class FrameDecoder {
         if (flags & Modal) notices.push_back({"modal", "1", {}});
 
         std::ostringstream ss;
-        ss << "{\"id\":" << sessionId << ",\"width\":" << engine.viewWidth()
-           << ",\"height\":" << engine.viewHeight() << ",\"font\":";
+        ss << "{\"width\":" << host.viewWidth()
+           << ",\"height\":" << host.viewHeight() << ",\"font\":";
         if (font_.length) {
             ss << "{\"file\":" << quoteJson(font_.file) << ",\"offset\":" << font_.offset
                << ",\"length\":" << font_.length << "}";
@@ -276,16 +264,5 @@ class FrameDecoder {
         return ss.str();
     }
 };
-
-// Each engine sends deltas. Reopening it starts a new stream, even at the same address.
-inline thread_local std::unordered_map<const Engine *, FrameDecoder> frameDecoders;
-
-inline std::string frameJson(Engine &engine, int64_t sessionId, float dt = 0.0f) {
-    return frameDecoders[&engine].nextJson(engine, sessionId, dt);
-}
-
-inline void resetFrameJson(const Engine &engine) {
-    frameDecoders.erase(&engine);
-}
 
 } // namespace ocha::test

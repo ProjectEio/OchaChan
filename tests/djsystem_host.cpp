@@ -15,13 +15,13 @@ int main(int argc, char **argv) {
     auto info=host.analyze(folder,false);
     assert(info.find("engine_id\tdjsystem\n")!=info.npos);
     assert(info.find("playable\tyes\n")!=info.npos);
-    host.open(folder);
     TrialDisplay display(host);
+    display.open(folder);
     int frames=0;
     set<int> controls;
     bool ended=false;
     auto poll=[&](float dt=0.f){
-        auto response=ocha::test::frameJson(host, 1,dt);
+        auto response=display.frame(dt);
         ++frames;
         display.consume();
         for(auto message:{"音频播放失败","音频解码失败","无法打开或写入 Android 音频设备","无法绘制图层","无法写入 DJSYSTEM 存档","失败","无效","无法","暂无存档","暂不支持"})

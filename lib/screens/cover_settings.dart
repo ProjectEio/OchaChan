@@ -31,23 +31,9 @@ class CoverSettingsScreen extends StatelessWidget {
       builder: (context, _) => ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
         children: [
-          const Padding(
-            padding: EdgeInsets.fromLTRB(6, 4, 6, 12),
-            child: Text(
-              '导入时优先保留手选图片，其次使用游戏封面。两者都没有时，才会获取随机插画。离线或获取失败时显示默认封面。',
-              style: noteStyle,
-            ),
-          ),
           SettingsGroup('随机插画来源', [
             for (final source in CoverApi.values) _option(context, source),
           ]),
-          const Padding(
-            padding: EdgeInsets.fromLTRB(6, 16, 6, 0),
-            child: Text(
-              '仅在导入或恢复自动封面时请求图片，不会附带游戏名称或文件。图片由第三方提供，保存到本机后可离线显示。切换来源不会替换已有封面。',
-              style: noteStyle,
-            ),
-          ),
         ],
       ),
     ),
@@ -56,7 +42,7 @@ class CoverSettingsScreen extends StatelessWidget {
   Widget _option(BuildContext context, CoverApi source) {
     final active = source == store.coverApi;
     final description = switch (source) {
-      CoverApi.disabled => '缺少游戏封面时使用默认封面',
+      CoverApi.disabled => '使用默认封面',
       CoverApi.custom =>
         parseCoverUrl(store.customCoverUrl)?.host ?? 'HTTPS 图片直链',
       _ => source.url!,
@@ -112,10 +98,7 @@ class _CoverUrlDialogState extends State<_CoverUrlDialog> {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text(
-          '接口需直接返回 PNG、JPEG 或 WebP 图片，大小不超过 8 MB。请勿填写密钥。',
-          style: noteStyle,
-        ),
+        const Text('直链返回 PNG / JPEG / WebP（≤ 8 MB）', style: noteStyle),
         const SizedBox(height: 16),
         TextField(
           controller: _text,

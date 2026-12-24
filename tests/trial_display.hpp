@@ -9,14 +9,13 @@
 // Run publisher trials without opening an on-screen window. Android still
 // renders into a real native surface. Only the number of different frames
 // is reported. No images, script excerpts or audio are saved.
-struct TrialDisplay {
-    ocha::Engine &host;
+struct TrialDisplay : ocha::test::FrameSession {
+    using FrameSession::FrameSession;
 #ifdef __ANDROID__
     Output out;
     std::set<unsigned> seen;
 #endif
     bool attached = false;
-    explicit TrialDisplay(ocha::Engine &h) : host(h) {}
     void attach(bool drawOnAttach) {
         attached = true;
 #ifdef __ANDROID__
@@ -76,7 +75,7 @@ struct TrialDisplay {
             e.phase = OCHA_PHASE_UP;
             e.action = 120 + bus;
             int clicks = 0;
-            while (ocha::test::frameJson(host, 1, 0).find(targets[bus]) == std::string::npos) {
+            while (frame().find(targets[bus]) == std::string::npos) {
                 assert(++clicks <= 11);
                 host.dispatch(e);
             }

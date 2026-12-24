@@ -251,11 +251,7 @@ class _InstallPluginDialogState extends State<_InstallPluginDialog> {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          widget.developerMode
-              ? '可选择 .ocha、ZIP 或动态库。未签名插件可执行本地代码，请确认来源可信。'
-              : '请选择 .ocha 文件。安装前会检查开发者证书和文件完整性。',
-        ),
+        Text(widget.developerMode ? '选择 .ocha、ZIP 或动态库' : '选择 .ocha 插件包'),
         if (widget.developerMode) ...[
           const SizedBox(height: 14),
           TextField(

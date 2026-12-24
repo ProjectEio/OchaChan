@@ -21,30 +21,29 @@ class PluginPage extends StatefulWidget {
 }
 
 class _PluginPageState extends State<PluginPage> {
-  final _search = TextEditingController();
-  bool _searching = false;
+  TextEditingController? _search;
 
   @override
   void dispose() {
-    _search.dispose();
+    _search?.dispose();
     super.dispose();
   }
 
   void _startSearch() {
     FocusScope.of(context).unfocus();
-    setState(() => _searching = true);
+    setState(() => _search = TextEditingController());
     ModalRoute.of(context)!.addLocalHistoryEntry(
       LocalHistoryEntry(
         onRemove: () {
           if (!mounted) return;
-          _search.clear();
-          setState(() => _searching = false);
+          _search!.dispose();
+          setState(() => _search = null);
         },
       ),
     );
   }
 
-  void _filter(String value) {
+  void _filter(String _) {
     final list = PrimaryScrollController.of(context);
     if (list.hasClients && list.offset > 0) list.jumpTo(0);
     setState(() {});
@@ -53,26 +52,20 @@ class _PluginPageState extends State<PluginPage> {
   @override
   Widget build(BuildContext context) {
     final bottom = MediaQuery.paddingOf(context).bottom;
+    final search = _search;
     return Column(
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
-          child: Row(
-            children: _searching
-                ? [
-                    Expanded(
-                      child: SearchBox(
-                        hint: widget.hint,
-                        controller: _search,
-                        onChanged: _filter,
-                      ),
-                    ),
-                    TextButton(
-                      onPressed: () => Navigator.pop(context),
-                      child: const Text('取消'),
-                    ),
-                  ]
-                : [
+          child: search != null
+              ? SearchBox(
+                  hint: widget.hint,
+                  controller: search,
+                  onChanged: _filter,
+                  onCancel: () => Navigator.pop(context),
+                )
+              : Row(
+                  children: [
                     Expanded(
                       child: Text(
                         widget.title,
@@ -87,12 +80,17 @@ class _PluginPageState extends State<PluginPage> {
                     const SizedBox(width: 8),
                     widget.action,
                   ],
-          ),
+                ),
         ),
         Expanded(
           child: widget.body(
-            _searching ? _search.text.trim() : null,
-            EdgeInsets.fromLTRB(16, 18, 16, bottom + (_searching ? 20 : 100)),
+            search?.text.trim(),
+            EdgeInsets.fromLTRB(
+              16,
+              18,
+              16,
+              bottom + (search == null ? 100 : 20),
+            ),
           ),
         ),
       ],

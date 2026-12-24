@@ -40,8 +40,13 @@ static void defocus(Image &out, int radius) {
             for(int i=-radius;i<=radius;++i) sum+=channels(row[clamp(i,0,width-1)]);
             for(int x=0;x<width;++x) {
                 u32 pixel=0;
-                for(int c=0;c<4;++c)
-                    pixel|=u32((((sum>>(16*c))&65535)+radius)/window)<<(8*c);
+                // The PC blur quantizes its RGB result at each pass.
+                // Rounding up reproduces the small lift in the blurred
+                // plane without changing solid colors or alpha coverage.
+                for(int c=0;c<4;++c) {
+                    u64 bias=c==3 ? radius : window-1;
+                    pixel|=u32((((sum>>(16*c))&65535)+bias)/window)<<(8*c);
+                }
                 dst[size_t(x)*height+y]=pixel;
                 sum-=channels(row[max(x-radius,0)]);
                 sum+=channels(row[min(x+radius+1,width-1)]);

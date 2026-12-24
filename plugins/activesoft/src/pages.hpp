@@ -190,12 +190,10 @@ struct ScreenState {
     }
     map<int, Object> objects;
     vector<TextRun> lines;
-    string chapter, location;
     map<u32, vector<int>> layout;
-    bool hidden = false, blockMenu = false, skip = false, mouse = false, pause = false;
+    bool hidden = false, blockMenu = false, skip = false;
     bool saveEnabled = true, historyEnabled = true;
     int color = 0xffffff, shadow = 0, fontSize = 20, originX = 0, originY = 0;
-    int transition = 0;
     vector<string> gallery;
     map<string, int> musicTracks, voiceGroups;
 };

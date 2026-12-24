@@ -102,6 +102,8 @@ struct Player {
         u32 oldPlanes=0, moveTicks=0, calendarAt=0;
         bool group=false, resetScene=false, closeWindow=false, memoryZoom=false;
         u32 openBoard=0, closeBoard=0;
+        u32 focusTicks=0, focusMask=empty, focusSoftness=0, focusCut=0;
+        bool clearingFocus=false;
         bool foldPhone=false;
         u32 foldAt=0, mailStride=0;
         u32 color=0, cover=0, reveal=0, flash=0, flashColor=0;
@@ -701,6 +703,18 @@ struct Player {
             if (a<priority.size())
                 depthCut=actors[a].order<0 ? priority[a] : actors[a].order;
             break;
+        case Op::FocusRamp: {
+            const auto &mat=planes[1];
+            if (mat.id==0xff000000 && mat.mask<256 &&
+                (mat.effect==15 || mat.effect==16) && mat.softness) {
+                transition.focusTicks=a;
+                transition.focusCut=b&65535;
+                transition.clearingFocus=(b&65536)!=0;
+                transition.focusMask=mat.mask;
+                transition.focusSoftness=mat.softness;
+            }
+            break;
+        }
         case Op::Defocus:
             if(a==6302) depthBlur=min(b,16u);
             if(a==6303) depthCut=min(b,100u);

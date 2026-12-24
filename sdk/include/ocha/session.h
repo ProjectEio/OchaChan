@@ -52,10 +52,10 @@ static inline int ocha_has_capability(ocha_session s, OchaCapability cap) {
     return s->has_capability(s->context, cap) ? 1 : 0;
 }
 
-/* Import-time exact basename or suffix lookup from the host file index.
+/* Import-time basename or suffix lookup. An empty string matches extensionless files.
    Returns NULL if unsupported, "" if no matches, or a borrowed '\n'-delimited list. */
 static inline const char *ocha_list_files(ocha_session s, const char *name_or_suffix) {
-    if (!name_or_suffix || !*name_or_suffix || !OCHA_HAS_CB(s, list_files))
+    if (!name_or_suffix || !OCHA_HAS_CB(s, list_files))
         return NULL;
     size_t len = strlen(name_or_suffix);
     if (len > OCHA_MAX_FILENAME || strpbrk(name_or_suffix, "/\\:\t\r\n") ||

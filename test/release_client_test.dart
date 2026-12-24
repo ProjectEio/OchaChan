@@ -32,15 +32,9 @@ void main() {
   });
 
   Future<File> download(Uri url) {
-    final clients = List.generate(12, (_) => HttpClient());
-    addTearDown(() {
-      for (final c in clients) {
-        c.close(force: true);
-      }
-    });
-    return HttpOverrides.runZoned(
+    return withLoopback(
+      server,
       () => client.download(url, asset, target, (_) {}),
-      createHttpClient: (_) => Loopback(clients.removeLast(), server.port),
     );
   }
 

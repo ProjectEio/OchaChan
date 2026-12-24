@@ -19,11 +19,10 @@ class WorkshopScreen extends StatefulWidget {
 
 class _WorkshopScreenState extends State<WorkshopScreen> {
   PluginKind _kind = PluginKind.engines;
-  bool _refreshing = false;
+  ({String? plugin, int percent})? _operation;
   String? _error;
-  String? _downloading;
-  int _percent = 0;
-  bool get _busy => _refreshing || _downloading != null;
+  bool get _busy => _operation != null;
+  bool get _refreshing => _busy && _operation!.plugin == null;
 
   @override
   void initState() {
@@ -39,39 +38,38 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
 
   void _load() {
     final service = widget.store.engine.updates;
-    if (_busy || service.plugins.isNotEmpty) return;
+    if (service.plugins.isNotEmpty) return;
     _refresh(checkPolicy: service.channel?.current != true);
   }
 
   Future<void> _refresh({bool checkPolicy = true}) async {
-    final service = widget.store.engine.updates;
     if (_busy) return;
+    final service = widget.store.engine.updates;
     setState(() {
-      _refreshing = true;
+      _operation = (plugin: null, percent: 0);
       _error = null;
     });
     try {
       if (checkPolicy) await widget.store.checkUpdates();
       await service.refreshStore();
     } catch (e) {
-      _error = service.channel == null && service.error != null
-          ? service.error
-          : operationError(e, '刷新工坊');
+      if (service.channel != null || service.error == null) {
+        _error = operationError(e, '刷新工坊');
+      }
     } finally {
-      if (mounted) setState(() => _refreshing = false);
+      if (mounted) setState(() => _operation = null);
     }
   }
 
   Future<void> _install(StorePlugin listing, bool update) async {
+    if (_busy) return;
     FocusScope.of(context).unfocus();
-    setState(() {
-      _downloading = listing.id;
-      _percent = 0;
-    });
+    setState(() => _operation = (plugin: listing.id, percent: 0));
     try {
       final id = await widget.store.engine.download(listing, (value) {
         final percent = (value * 100).floor();
-        if (mounted && percent != _percent) setState(() => _percent = percent);
+        if (!mounted || percent == _operation?.percent) return;
+        setState(() => _operation = (plugin: listing.id, percent: percent));
       });
       if (!mounted) return;
       await widget.store.reloadPlugins(installed: update ? null : id);
@@ -81,7 +79,7 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
     } catch (e) {
       if (mounted) showNotice(context, operationError(e, '安装插件'));
     } finally {
-      if (mounted) setState(() => _downloading = null);
+      if (mounted) setState(() => _operation = null);
     }
   }
 
@@ -125,11 +123,16 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
         }
         final item = results[index - 1];
         final version = installed[item.id];
+        final current = version != null && !item.newerThan(version);
         return _ListingCard(
           item: item,
-          installed: version,
-          percent: _downloading == item.id ? _percent : null,
-          install: _busy || version != null && !item.newerThan(version)
+          action: current
+              ? '已安装'
+              : version == null
+              ? '安装'
+              : '更新',
+          percent: _operation?.plugin == item.id ? _operation!.percent : null,
+          install: _busy || current
               ? null
               : () => _install(item, version != null),
         );
@@ -170,25 +173,21 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
 class _ListingCard extends StatelessWidget {
   const _ListingCard({
     required this.item,
-    required this.installed,
+    required this.action,
     required this.percent,
     required this.install,
   });
   final StorePlugin item;
-  final String? installed;
+  final String action;
   final int? percent;
   final VoidCallback? install;
 
-  String get label {
-    if (percent != null)
-      return switch (percent) {
-        0 => '连接中',
-        100 => '验证中',
-        _ => '$percent%',
-      };
-    if (installed == null) return '安装';
-    return item.newerThan(installed!) ? '更新' : '已安装';
-  }
+  String get label => switch (percent) {
+    null => action,
+    0 => '连接中',
+    100 => '验证中',
+    _ => '$percent%',
+  };
 
   @override
   Widget build(BuildContext context) => Padding(

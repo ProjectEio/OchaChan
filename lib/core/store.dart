@@ -42,6 +42,9 @@ class OchaStore extends ChangeNotifier {
     Future<CoverArt?> Function(OchaContainer, Uri?)? loadCover,
   }) : _preferences = preferences,
        _loadCover = loadCover ?? engine.covers.automatic {
+    final savedMirror = _preferences?.getString('ocha.mirror');
+    engine.updates.preferredMirror =
+        (savedMirror == null || savedMirror.isEmpty) ? null : savedMirror;
     final saved = _preferences?.getString(_key);
     if (saved == null) {
       _enabled = available.map((plugin) => plugin.id).toSet();
@@ -128,6 +131,18 @@ class OchaStore extends ChangeNotifier {
     await _preferences?.setBool('ocha.developer', value);
     engine.developerMode = value;
     await reloadPlugins();
+  }
+
+  Future<void> setMirror(String? id) async {
+    final normalized = (id == null || id.isEmpty) ? null : id;
+    if (engine.updates.preferredMirror == normalized) return;
+    if (normalized == null) {
+      await _preferences?.remove('ocha.mirror');
+    } else {
+      await _preferences?.setString('ocha.mirror', normalized);
+    }
+    engine.updates.preferredMirror = normalized;
+    notifyListeners();
   }
 
   Future<void> checkUpdates() async {

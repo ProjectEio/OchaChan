@@ -420,8 +420,6 @@ Future<OverlayChange?> _editPad(
     usedIds,
     fields: (ctx, update) => [
       const SizedBox(height: 8),
-      const Text('滑动切换方向，斜推同时按下两个键。', style: noteStyle),
-      const SizedBox(height: 20),
       SegmentedButton<String>(
         showSelectedIcon: false,
         segments: const [

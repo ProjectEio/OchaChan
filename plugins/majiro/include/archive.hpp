@@ -259,15 +259,15 @@ struct Archive : Resources {
                 groups[parent].push_back(path);
         }
         for (auto &[folder, group] : groups) {
-            Archive candidate;
-            candidate.root = folder;
-            if (!candidate.loadFolder(prefix, group))
+            Archive parsed;
+            parsed.root = folder;
+            if (!parsed.loadFolder(prefix, group))
                 continue;
             if (!scripts.empty()) {
                 multiple = true;
                 break;
             }
-            *this = std::move(candidate);
+            *this = std::move(parsed);
         }
         return !scripts.empty();
     }

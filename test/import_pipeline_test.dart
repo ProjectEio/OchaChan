@@ -262,12 +262,12 @@ void main() {
       );
       final fake = sample({'data.arc': List.filled(128, 0)});
       expect((await store.inspect(fake)).engine?.id, isNull);
-      final candidates = sample({
+      final archive = sample({
         'data.arc': List.filled(128, 0),
         'folder/SECOND.ARC': ascii.encode('MajiroArcV3.000\x00'),
       });
       expect(
-        (await store.inspect(candidates, engines: ['majiro'])).engine?.id,
+        (await store.inspect(archive, engines: ['majiro'])).engine?.id,
         'majiro',
       );
       final truncated = sample({

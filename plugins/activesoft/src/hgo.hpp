@@ -84,17 +84,17 @@ struct Program : Resources {
         for (auto module : imports) {
             if (module == &current || !module->functions.contains(lower(name)))
                 continue;
-            auto candidate = local(*module, name);
-            if (!candidate)
+            auto found = local(*module, name);
+            if (!found)
                 return {};
             if (match) {
                 // Independently compiled modules may export the same empty
                 // callback. A second implementation is ambiguous otherwise.
                 if (match.unit->code[match.first].op != 0x420 ||
-                    candidate.unit->code[candidate.first].op != 0x420)
+                    found.unit->code[found.first].op != 0x420)
                     return {};
             } else
-                match = candidate;
+                match = found;
         }
         return match;
     }

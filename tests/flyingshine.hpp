@@ -275,7 +275,7 @@ static void playFlyingShine(ocha::Engine &host, const fs::path &root) {
         auto wait = [&](int frames) {
             string response;
             for (int j = 0; j < frames; ++j)
-                response = ocha::test::frameJson(host, 1, .1f);
+                response = game.frame(.1f);
             return response;
         };
         assert(game.key("Enter").find("开始游戏") == string::npos);
@@ -296,7 +296,7 @@ static void playFlyingShine(ocha::Engine &host, const fs::path &root) {
         game.key("ArrowDown");
         game.expect("Enter", "Night");
         game.stop();
-        host.open(game.root.string());
+        game.start();
         assert(wait(5).find("开始游戏") != string::npos);
         game.expect("Enter", "Returned");
         game.expect("F9", "Pick a path");

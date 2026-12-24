@@ -13,14 +13,15 @@ using namespace std;
 
 #include "native_projects.hpp"
 
-static void checkSrpgProject(ocha::Engine &host, const fs::path &dir, const string &name,
+static void checkSrpgProject(ocha::test::FrameSession &session, const fs::path &dir, const string &name,
                              string frame) {
+    auto &host = session.host;
     const bool mines = name == "Minesweeper";
     auto step = [&](int frames, const char *key = nullptr) {
         if (key)
             host.dispatchInput(key, OCHA_PHASE_UP, 0, 0, OCHA_DEV_KEY);
         for (int i = 0; i < frames; ++i) {
-            frame = ocha::test::frameJson(host, 1, .1f);
+            frame = session.frame(.1f);
             if (frame.find("场景执行中止") != string::npos ||
                 frame.find("无法读取") != string::npos || frame.find("无法写入") != string::npos ||
                 frame.find("存档失败") != string::npos)
@@ -138,8 +139,9 @@ int main(int argc, char **argv) try {
                     throw runtime_error("project recognition changed " + info);
             }
             if (!negative) {
-                host.open(dir.string());
-                auto frame = ocha::test::frameJson(host, 1);
+                ocha::test::FrameSession session(host);
+                session.open(dir.string());
+                auto frame = session.frame();
                 if ((name.starts_with("magic-door") || name.starts_with("trolley-")) &&
                     (info.find("local-web/1") != string::npos || frame.find("open_player") != string::npos))
                     throw runtime_error("expected direct document execution");
@@ -152,7 +154,7 @@ int main(int argc, char **argv) try {
                     getline(expectedFile, expected);
                     const char *code = id == "stack" ? "ArrowRight" : "Enter";
                     host.dispatchInput(code, OCHA_PHASE_UP, 0, 0, OCHA_DEV_KEY);
-                    auto first = ocha::test::frameJson(host, 1, .1f);
+                    auto first = session.frame(.1f);
                     if (expected.empty() || first.find(expected) == string::npos)
                         throw runtime_error("reference dialogue not reached: " + first);
                     string next;
@@ -160,23 +162,23 @@ int main(int argc, char **argv) try {
                         throw runtime_error("missing second speaker");
                     for (auto *key : {"F5", code, "F9"}) {
                         host.dispatchInput(key, OCHA_PHASE_UP, 0, 0, OCHA_DEV_KEY);
-                        frame = ocha::test::frameJson(host, 1, .1f);
+                        frame = session.frame(.1f);
                         if (key == code && !next.empty() && frame.find(next) == string::npos)
                             throw runtime_error("second speaker not reached: " + frame);
                     }
                     if (frame.find(expected) == string::npos)
                         throw runtime_error("reference scene not restored: " + frame);
                 } else if (id == "defold" || id == "gamemaker" || id == "cocos2d") {
-                    checkNativeProject(host, name, frame);
+                    checkNativeProject(session, name, frame);
                 } else if (id == "srpgstudio") {
                     if (info.find("runtime\tSRPG Studio ScriptCall\n") == string::npos ||
                         info.find("local-web/1") != string::npos)
                         throw runtime_error("expected native SRPG title: " + info);
-                    checkSrpgProject(host, dir, name, frame);
+                    checkSrpgProject(session, dir, name, frame);
                 } else if (id == "nitroplus") {
                     auto enter = [&] {
                         host.dispatchInput("Enter", OCHA_PHASE_UP, 0, 0, OCHA_DEV_KEY);
-                        return ocha::test::frameJson(host, 1, .1f);
+                        return session.frame(.1f);
                     };
                     auto click = [&](int x, int y) {
                         OchaEvent input{};
@@ -189,14 +191,14 @@ int main(int argc, char **argv) try {
                         input.type = OCHA_TOUCH;
                         input.phase = OCHA_PHASE_UP;
                         host.dispatch(input);
-                        return ocha::test::frameJson(host, 1, .1f);
+                        return session.frame(.1f);
                     };
                     enter();
                     enter();
                     auto fade = enter();
                     if (fade.find("[\"animating\",\"1\"]") == string::npos)
                         throw runtime_error("no NSS fade " + fade);
-                    for (int i=0; i<31; ++i) ocha::test::frameJson(host, 1, .1f);
+                    for (int i=0; i<31; ++i) session.frame(.1f);
                     enter();
                     enter();
                     click(48, 48);
@@ -206,7 +208,7 @@ int main(int argc, char **argv) try {
                 } else if (id == "siglus") {
                     auto press = [&](const char *code, const string &expected) {
                         host.dispatchInput(code, OCHA_PHASE_UP, 0, 0, OCHA_DEV_KEY);
-                        string page = ocha::test::frameJson(host, 1, .1f);
+                        string page = session.frame(.1f);
                         if (page.find(expected) == string::npos)
                             throw runtime_error("Siglus SS " + page);
                     };
@@ -226,13 +228,13 @@ int main(int argc, char **argv) try {
                     for(int i=0; i<270; ++i) {
                         if(i%90==0) host.dispatchInput("ArrowUp",OCHA_PHASE_DOWN,0,0, OCHA_DEV_KEY);
                         if(i%90==45) host.dispatchInput("ArrowUp",OCHA_PHASE_UP,0,0, OCHA_DEV_KEY);
-                        frame=ocha::test::frameJson(host, 1,1.f/60);
+                        frame=session.frame(1.f/60);
                         if (frame.find("[\"animating\",\"1\"]")==string::npos) throw runtime_error(frame);
                     }
                 } else if (id == "construct") {
                     if (frame.find("Score: 0") == string::npos) throw runtime_error(frame);
                     auto advance = [&](int frames) {
-                        for (int i = 0; i < frames; ++i) frame = ocha::test::frameJson(host, 1, .1f);
+                        for (int i = 0; i < frames; ++i) frame = session.frame(.1f);
                     };
                     advance(20);
                     if (frame.find("Score: 1") == string::npos) throw runtime_error(frame);
@@ -244,7 +246,7 @@ int main(int argc, char **argv) try {
                     if (info.find("runtime\tFlash AVM1\n") == string::npos)
                         throw runtime_error("expected AVM1 button execution");
                     host.dispatchInput("Enter", OCHA_PHASE_UP, 0, 0, OCHA_DEV_KEY);
-                    ocha::test::frameJson(host, 1, .1f);
+                    session.frame(.1f);
                 } else if (id == "gbstudio") {
                     if (info.find("runtime\tGame Boy\n") == string::npos)
                         throw runtime_error("expected native cartridge");
@@ -257,7 +259,7 @@ int main(int argc, char **argv) try {
                         if (tick == 310) host.dispatchInput("ArrowRight", OCHA_PHASE_UP, 0, 0, OCHA_DEV_KEY);
                         if (tick == 320) host.dispatchInput("F5", OCHA_PHASE_UP, 0, 0, OCHA_DEV_KEY);
                         if (tick == 400) host.dispatchInput("F9", OCHA_PHASE_UP, 0, 0, OCHA_DEV_KEY);
-                        auto step = ocha::test::frameJson(host, 1, 70224.f / 4194304.f);
+                        auto step = session.frame(70224.f / 4194304.f);
                         if (step.find("[\"animating\",\"1\"]") == string::npos ||
                             (tick == 320 && step.find("已快存") == string::npos) ||
                             (tick == 400 && step.find("已恢复") == string::npos))
@@ -267,7 +269,7 @@ int main(int argc, char **argv) try {
                     if (frame.find("texts\":[]") != string::npos) throw runtime_error("no game title");
                     auto press = [&](const char *key) {
                         host.dispatchInput(key, OCHA_PHASE_UP, 0, 0, OCHA_DEV_KEY);
-                        return ocha::test::frameJson(host, 1);
+                        return session.frame();
                     };
                     press("Enter");
                     press("ArrowRight");
@@ -280,7 +282,7 @@ int main(int argc, char **argv) try {
                     if (frame.find("开始游戏") == string::npos) throw runtime_error("no title");
                     auto key = [&](const char *code) {
                         host.dispatchInput(code, OCHA_PHASE_UP, 0, 0, OCHA_DEV_KEY);
-                        return ocha::test::frameJson(host, 1, .1f);
+                        return session.frame(.1f);
                     };
                     auto first = key("Enter");
                     if (first.find("开始游戏") != string::npos) throw runtime_error("no start");

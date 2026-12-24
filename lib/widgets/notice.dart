@@ -21,12 +21,12 @@ void showNotice(BuildContext context, String message, {bool? aboveDock}) {
 
 String operationError(Object error, String action) => switch (error) {
   FormatException(:final message) || StateError(:final message) => message,
-  TimeoutException() => '连接超时，请检查网络后重试',
-  SocketException() => '无法连接服务器，请检查网络',
-  HandshakeException() => '无法建立安全连接，请检查网络和系统时间',
-  HttpException() => '下载中断，请重试',
-  FileSystemException() => '文件读写失败，请检查存储空间和权限',
-  PlatformException(code: 'identity') => '安装包版本、包名或签名不匹配',
-  PlatformException(code: 'installer') => '无法打开 Android 安装器',
+  TimeoutException() => '连接超时',
+  SocketException() => '无法连接服务器',
+  HandshakeException() => '安全连接失败',
+  HttpException() => '下载中断',
+  FileSystemException() => '文件读写或存储失败',
+  PlatformException(code: 'identity') => '安装包签名不匹配',
+  PlatformException(code: 'installer') => '无法打开安装器',
   _ => '$action失败',
 };

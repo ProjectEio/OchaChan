@@ -194,9 +194,10 @@ int main(int argc, char **argv) {
         {
             std::string enabled = "unity";
             ocha::Engine eng(codeDir.string(), &enabled);
-            eng.open(game.string());
+            ocha::test::FrameSession session(eng);
+            session.open(game.string());
             eng.setSurface(reinterpret_cast<void *>(0x1), 1920, 1080);
-            std::string json = ocha::test::frameJson(eng, 1);
+            std::string json = session.frame();
             assert(json.find("\"width\":1920") != std::string::npos);
             assert(json.find("\"height\":1080") != std::string::npos);
             eng.setSurface(nullptr, 0, 0);

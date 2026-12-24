@@ -11,8 +11,7 @@ struct Player {
     float width = 800, height = 600;
     size_t at = 0;
     unsigned unit = 1;
-    bool hasText = false, ended = false, compact = false, window = true, nameMode = false,
-         automaticSkip = false;
+    bool hasText = false, ended = false, compact = false, window = true, nameMode = false;
     int transition = -1, duration = 300, slots = 1, selected = 0;
     unsigned color = 0, alpha = 0, overlay = 0;
     int timer = 0;
@@ -122,10 +121,8 @@ struct Player {
                 compact = true;
                 break;
             case Op::SkipStart:
-                automaticSkip = true;
                 break;
             case Op::SkipEnd:
-                automaticSkip = false;
                 break;
             case Op::Wait:
                 timer = int((c.arg * 1000 + 59) / 60);

@@ -41,6 +41,7 @@ int main(int argc, char **argv) {
     assert(fs::is_regular_file(root + "/mages-test-root"));
     Target target;
     ocha::Engine host("", &library);
+    ocha::test::FrameSession session(host);
     auto check = [](const string &reply, const string &expected) {
         if (reply.find(expected) == string::npos) {
             cerr << "Missing " << expected << " in " << reply.substr(0, 2600) << endl;
@@ -54,7 +55,7 @@ int main(int argc, char **argv) {
     string panel, reply;
     auto tick = [&](int count = 1,float dt=.1f) {
         for (int i = 0; i < count; ++i) {
-            reply = ocha::test::frameJson(host, 7, dt);
+            reply = session.frame(dt);
             target.drain();
             auto split = reply.find("\"items\":[");
             if (split != string::npos)
@@ -94,7 +95,7 @@ int main(int argc, char **argv) {
     };
     auto start = [&] {
         cout<<"Open game"<<endl;
-        host.open(root);
+        session.open(root);
         cout<<"Attach surface"<<endl;
         host.setSurface(target.window, 1280, 720);
         tick();

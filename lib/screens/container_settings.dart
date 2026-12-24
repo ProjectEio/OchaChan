@@ -978,10 +978,6 @@ class _ContainerSettingsScreenState extends State<ContainerSettingsScreen> {
           ),
         ),
       ]),
-      const Padding(
-        padding: EdgeInsets.symmetric(horizontal: 10),
-        child: Text('系统返回键可临时切换指针和键盘。', style: noteStyle),
-      ),
     ]);
   }
 
@@ -994,11 +990,7 @@ class _ContainerSettingsScreenState extends State<ContainerSettingsScreen> {
           } else {
             scope.remove(p);
           }
-        }, hint: store.enabled(p) ? p.description : '总开关已关闭'),
+        }, hint: store.enabled(p) ? p.description : '全局已关闭'),
     ]),
-    const Padding(
-      padding: EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-      child: Text('仅对当前容器生效。总开关在「插件」页。', style: noteStyle),
-    ),
   ]);
 }

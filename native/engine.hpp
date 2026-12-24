@@ -94,8 +94,7 @@ class Engine {
     std::vector<Notification> notifications_;
     FontSpec font_{};
     size_t textCount_ = 0;
-    bool textChanged_ = false, fontChanged_ = false, modal_ = false;
-    int animation_ = -1;
+    int frameFlags_ = 0;
     int timerMs_ = 0;
     void updateFrame(float dt);
     void finishFrame();
@@ -104,7 +103,7 @@ class Engine {
     OchaEvent surfaceEvent(int type) const noexcept;
     OchaHost *sessionFor(Module *);
     bool tryEntry(Module *, const detection::Match &, const Fields &);
-    Module *selectCandidate(const detection::Scan &, const Fields &);
+    Module *selectModule(const detection::Scan &, const Fields &);
     void selectRunner(const std::string &path, bool rescan);
     void releaseSession() noexcept;
     [[noreturn]] void moduleError(const Module &, const char *stage) const;

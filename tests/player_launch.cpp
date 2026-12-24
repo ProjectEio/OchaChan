@@ -43,19 +43,20 @@ int main(int argc, char **argv) {
         assert(info.find("playable\t"s + (playable ? "yes\n" : "no\n")) != string::npos);
         assert(info.find("entry\t" + entry + "\n") != string::npos);
         assert(info.find("stage\t") == string::npos);
+        ocha::test::FrameSession session(host);
         if (!playable) {
             try {
-                host.open(dir.string());
+                session.open(dir.string());
                 assert(false && "unsupported entry started");
             } catch (const runtime_error &) {}
             return;
         }
-        host.open(dir.string());
-        auto frame = ocha::test::frameJson(host, 1);
+        session.open(dir.string());
+        auto frame = session.frame();
         if (id == "test_player") {
             assert(frame.find(R"(["open_player","nested/start.probe","test_player"])") != string::npos);
             assert(frame.find("too-") == string::npos);
-            assert(ocha::test::frameJson(host, 1).find("open_player") == string::npos);
+            assert(session.frame().find("open_player") == string::npos);
         } else if (id == "flash") {
             assert(info.find("runtime\tFlash AVM1\n") != string::npos);
             assert(frame.find("local_web") == string::npos);

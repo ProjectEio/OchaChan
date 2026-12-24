@@ -266,8 +266,8 @@ static void playLambda(ocha::Engine &host, const fs::path &root) {
         game.expect("Enter", "Arrival!");
         game.key("F5");
         game.key("Enter");
-        ocha::test::frameJson(host, 1, .2f);
-        auto r = ocha::test::frameJson(host, 1, .1f);
+        game.frame(.2f);
+        auto r = game.frame(.1f);
         if (r.find("Return") == string::npos) {
             cerr << r << endl;
             abort();

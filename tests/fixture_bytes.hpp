@@ -1,8 +1,8 @@
 #pragma once
-static string little(unsigned n) {
+inline string little(unsigned n) {
     return string{char(n), char(n >> 8), char(n >> 16), char(n >> 24)};
 }
-[[maybe_unused]] static string storedZlib(const string &bytes) {
+inline string storedZlib(const string &bytes) {
     unsigned a = 1, b = 0, n = unsigned(bytes.size());
     for (unsigned char c : bytes) {
         a = (a + c) % 65521;
@@ -12,7 +12,7 @@ static string little(unsigned n) {
     reverse(sum.begin(), sum.end());
     return "\x78\x01\x01"s + little(n | ((~n) << 16)) + bytes + sum;
 }
-static string wave() {
+inline string wave() {
     return "RIFF"s + little(100) + "WAVEfmt " + little(16) + little(0x10001) + little(8000) +
            little(16000) + little(0x100002) + "data" + little(64) + string(64, 0);
 }

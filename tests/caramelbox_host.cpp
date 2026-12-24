@@ -16,13 +16,13 @@ int main(int argc, char **argv) {
         cerr << info << endl;
         return 2;
     }
-    host.open(folder);
     TrialDisplay display(host);
+    display.open(folder);
     display.muteReader();
     Program g;
     assert(g.mount(folder + "/data/Game/trial.bin") && g.compile());
     auto frame = [&](float dt) {
-        auto s = ocha::test::frameJson(host, 1, dt);
+        auto s = display.frame(dt);
         display.consume();
         assert(s.find("无法解码") == s.npos && s.find("解码失败") == s.npos &&
                s.find("上传失败") == s.npos && s.find("无法合成") == s.npos &&

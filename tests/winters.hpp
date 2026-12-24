@@ -255,7 +255,7 @@ static void playWinters(ocha::Engine &host, const fs::path &root) {
         game.expect("Enter", "Start");
         game.expect("Enter", "场景回看");
         game.stop();
-        host.open(game.root.string());
+        game.start();
         game.expect("Enter", "Unlocked");
         game.expect("F9", "Start");
         game.stop();
@@ -308,7 +308,7 @@ static void playWinters(ocha::Engine &host, const fs::path &root) {
         game.expect("Enter", "Opening");
         game.key("F5");
         game.key("Enter");
-        auto result = ocha::test::frameJson(host, 1, .22f);
+        auto result = game.frame(.22f);
         assert(result.find("After") != string::npos);
         game.expect("F9", "Opening");
         game.key("Enter");

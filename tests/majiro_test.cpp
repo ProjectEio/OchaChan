@@ -101,12 +101,13 @@ static void authoredMenu(const string &dll, const fs::path &root) {
     ocha::Engine e("", &dll);
     auto report = e.analyze(root.string(), false);
     assert(report.find("metadata\tstart.mjo\n") != report.npos);
-    e.open(root.string());
+    ocha::test::FrameSession session(e);
+    session.open(root.string());
     auto key = [&](const char *name) {
         e.dispatchInput(name, OCHA_PHASE_UP, 0, 0, OCHA_DEV_KEY);
-        return ocha::test::frameJson(e, 1, .1f);
+        return session.frame(.1f);
     };
-    auto title = ocha::test::frameJson(e, 1);
+    auto title = session.frame();
     assert(title.find("设置") < title.find("开始游戏") && title.find("继续游戏") != title.npos);
     assert(key("Enter").find("自动间隔") != string::npos);
     key("Escape");
@@ -119,7 +120,7 @@ static void authoredMenu(const string &dll, const fs::path &root) {
     tap.x = 810;
     tap.y = 250;
     e.dispatch(tap);
-    assert(ocha::test::frameJson(e, 2).find("Harbor") != string::npos);
+    assert(session.frame().find("Harbor") != string::npos);
     key("F5");
     key("Enter");
     assert(key("F9").find("Harbor") != string::npos);
@@ -630,12 +631,13 @@ static void pipeline(const string &dll, const fs::path &root) {
     assert(run("none", "").find("engine_id\t\n") != string::npos);
     write(root / "title.txt", "Fixture");
     ocha::Engine a("", &before), b("", &before);
-    a.open(root.string());
-    b.open(root.string());
-    const auto first = ocha::test::frameJson(a, 1);
+    ocha::test::FrameSession firstSession(a), secondSession(b);
+    firstSession.open(root.string());
+    secondSession.open(root.string());
+    const auto first = firstSession.frame();
     assert(first.find(R"("revision":1)") != string::npos &&
            first.find("MouseRight") != string::npos);
-    assert(ocha::test::frameJson(a, 1).find("panel") == string::npos);
+    assert(firstSession.frame().find("panel") == string::npos);
     ocha::FrameBuffer out{};
     assert(a.framePacket(out, .016f) == ocha::Animating && out.length == 0 && !out.data);
     assert(!a.dispatchControl(103, 0, 3, 1, OCHA_DEV_POINTER) &&
@@ -646,35 +648,34 @@ static void pipeline(const string &dll, const fs::path &root) {
     assert(!a.dispatchControl(100, OCHA_PHASE_UP, 0, 1, OCHA_DEV_POINTER));
     assert(a.dispatchControl(100, OCHA_PHASE_DOWN, 0, 1, OCHA_DEV_POINTER));
     assert(!a.dispatchControl(100, OCHA_PHASE_UP, 0, 1, OCHA_DEV_KEY));
-    assert(ocha::test::frameJson(a, 1).find("panel") == string::npos);
+    assert(firstSession.frame().find("panel") == string::npos);
     assert(a.dispatchControl(100, OCHA_PHASE_UP, 0, 1, OCHA_DEV_POINTER));
-    const auto changed = ocha::test::frameJson(a, 1, .016f);
+    const auto changed = firstSession.frame(.016f);
     assert(changed.find(R"("id":101)") != string::npos);
     assert(!a.dispatchControl(100, OCHA_PHASE_UP, 0, 1, OCHA_DEV_POINTER) &&
            !a.dispatchControl(103, 0, 2, 1, OCHA_DEV_POINTER));
     assert(a.dispatchControl(103, 0, 4, 2, OCHA_DEV_POINTER));
-    assert(ocha::test::frameJson(a, 1).find(R"("label":"Volume","value":4)") != string::npos);
+    assert(firstSession.frame().find(R"("label":"Volume","value":4)") != string::npos);
     assert(a.dispatchControl(104, 0, 1, 3, OCHA_DEV_POINTER));
-    assert(ocha::test::frameJson(a, 1).find(R"("label":"Speed","value":1)") != string::npos);
+    assert(firstSession.frame().find(R"("label":"Speed","value":1)") != string::npos);
     assert(a.dispatchControl(101, OCHA_PHASE_DOWN, 0, 4, OCHA_DEV_POINTER));
     assert(a.dispatchControl(102, 0, 0, 4, OCHA_DEV_POINTER));
-    const auto retired = ocha::test::frameJson(a, 1);
+    const auto retired = firstSession.frame();
     assert(retired.find(R"("id":100)") != string::npos && retired.find("released") != string::npos);
     assert(!a.dispatchControl(101, OCHA_PHASE_UP, 0, 4, OCHA_DEV_POINTER));
-    assert(ocha::test::frameJson(b, 1) == first);
+    assert(secondSession.frame() == first);
     OchaEvent life{};
     life.type = OCHA_PAUSE;
     assert(b.dispatch(life));
-    assert(ocha::test::frameJson(b, 1).find("Paused") != string::npos);
+    assert(secondSession.frame().find("Paused") != string::npos);
     life.type = OCHA_RESUME;
     assert(b.dispatch(life));
-    assert(ocha::test::frameJson(b, 1).find("Play") != string::npos);
+    assert(secondSession.frame().find("Play") != string::npos);
     life.type = OCHA_STOP;
     a.dispatch(life);
-    ocha::test::resetFrameJson(a);
     assert(a.resolveAction("MouseRight", OCHA_DEV_POINTER) == OCHA_ACT_NONE);
-    a.open(root.string());
-    assert(ocha::test::frameJson(a, 1).find(R"("label":"Volume","value":0)") != string::npos);
+    firstSession.open(root.string());
+    assert(firstSession.frame().find(R"("label":"Volume","value":0)") != string::npos);
     cout << "Independent instances, lifecycle, UI deltas, config validation and GPU-only frame "
             "passed"
          << endl;
@@ -768,7 +769,8 @@ static void hostTest(const string &dll, const fs::path &root, bool real) {
     auto report = e.analyze(root.string(), true);
     assert(report.find("engine_id\tmajiro\n") != string::npos &&
            report.find("playable\tyes\n") != string::npos);
-    e.open(root.string());
+    ocha::test::FrameSession session(e);
+    session.open(root.string());
 #ifdef __ANDROID__
     set<u32> transitions;
     bool measuring = false;
@@ -776,7 +778,7 @@ static void hostTest(const string &dll, const fs::path &root, bool real) {
 #endif
     auto settle = [&](bool attached) {
         auto take = [&](float dt) {
-            string v = ocha::test::frameJson(e, 7, dt);
+            string v = session.frame(dt);
             if (attached)
                 output.pixel();
 #ifdef __ANDROID__
@@ -871,7 +873,7 @@ static void hostTest(const string &dll, const fs::path &root, bool real) {
 #ifdef __ANDROID__
     measuring = false;
 #endif
-    ocha::test::frameJson(e, 7);
+    session.frame();
     auto start = output.pixel();
 #ifdef __ANDROID__
     if (real) {
@@ -897,7 +899,7 @@ static void hostTest(const string &dll, const fs::path &root, bool real) {
         set<u32> cursor;
         auto held = output.centre;
         for (int i = 0; i < 8; ++i) {
-            ocha::test::frameJson(e, 7, .1f);
+            session.frame(.1f);
             output.pixel();
             assert(held == output.centre);
             cursor.insert(output.cursor);
@@ -944,7 +946,7 @@ static void hostTest(const string &dll, const fs::path &root, bool real) {
 #ifdef __ANDROID__
                 set<u32> rotated;
                 for (int j = 0; j < 14; ++j) {
-                    ocha::test::frameJson(e, 7, .1f);
+                    session.frame(.1f);
                     output.pixel();
                     if (j >= 4)
                         rotated.insert(output.centre);
@@ -975,7 +977,7 @@ static void hostTest(const string &dll, const fs::path &root, bool real) {
     e.dispatch(ev);
     ev.type = OCHA_STOP;
     e.dispatch(ev);
-    e.open(root.string());
+    session.open(root.string());
     e.setSurface(output.window, 640, 360);
     output.pixel();
     assert(frame().find("继续游戏") != string::npos);
@@ -1003,7 +1005,7 @@ static void hostTest(const string &dll, const fs::path &root, bool real) {
         output.pixel();
         set<u32> images;
         for (int step = 0; step < 55; ++step) {
-            auto current = ocha::test::frameJson(e, 7, .1f);
+            auto current = session.frame(.1f);
             assert(current.find("[\"animating\",\"1\"]") != string::npos);
             output.pixel();
 #ifdef __ANDROID__
@@ -1020,7 +1022,7 @@ static void hostTest(const string &dll, const fs::path &root, bool real) {
         e.setSurface(nullptr, 0, 0);
         e.setSurface(output.window, 640, 360);
         output.pixel();
-        assert(ocha::test::frameJson(e, 7, .1f).find("[\"animating\",\"0\"]") != string::npos);
+        assert(session.frame(.1f).find("[\"animating\",\"0\"]") != string::npos);
         output.pixel();
 #ifdef __ANDROID__
         assert(held == output.digest);
@@ -1035,7 +1037,7 @@ static void hostTest(const string &dll, const fs::path &root, bool real) {
         assert(send("Enter").find("跳过影片") != string::npos);
         int ticks = 0;
         for (; ticks < 1000; ++ticks) {
-            auto state = ocha::test::frameJson(e, 7, .1f);
+            auto state = session.frame(.1f);
             // Every new panel includes the PageUp binding ("回看"). Only
             // the items list changes from the movie to the post-roll wait.
             if (state.find("跳过等待") != string::npos)
@@ -1045,7 +1047,7 @@ static void hostTest(const string &dll, const fs::path &root, bool real) {
         checkPage(467);
         int wait = 0;
         for (; wait < 600; ++wait) {
-            auto state = ocha::test::frameJson(e, 7, .1f);
+            auto state = session.frame(.1f);
             auto items = state.find("\"items\":[");
             if (items != string::npos && state.find("回看", items) != string::npos) {
                 assert(state.find("\"texts\":[]") == string::npos);

@@ -335,11 +335,23 @@ float draftFadeStart() const {
 // sixteen-tick message plate. A click can finish the entrance.
 bool windowSwap() const {
     auto &t=player.transition;
-    return t.closeWindow && (t.memoryZoom || (t.ticks && !t.total())) &&
+    return t.closeWindow && (t.memoryZoom || ((t.focusTicks || t.ticks) && !t.total())) &&
            !player.restoredPage && !player.card.active() && !player.handset.raised &&
            player.holds.empty() && !player.lensTicks && !t.moveTicks;
 }
 static constexpr float windowOut=26, windowIn=16;
+// The address-book popup remains on the handset until the actor has
+// disappeared. Only then does MACROSYS2 9 start its outgoing-call wait.
+bool dialTransition() const {
+    const auto &t=player.transition;
+    return t.closeWindow && t.actorMs>0 && !t.total() && !t.moveTicks &&
+           !player.restoredPage && player.handset.raised && player.handset.screen==11 &&
+           player.holds.size()==1 && player.holds.front().pose.screen==10 &&
+           !player.holds.front().gate && player.phone.caller<arc.contacts.size();
+}
+float dialStart() const {
+    return windowOut+max(1.f,roundf(player.transition.actorMs*.06f));
+}
 float stageDuration() const {
     // An entrance is part of the following line. Fast-forward, a restored
     // bookmark and the script-only runner all use the settled composition.
@@ -351,7 +363,9 @@ float stageDuration() const {
         duration += max({float(player.transition.ticks),float(player.transition.moveTicks),
                          player.scene.fadeMs*.06f});
     if (windowSwap())
-        return windowOut+float(max(player.transition.total(),player.transition.ticks))+windowIn;
+        return windowOut+float(max({player.transition.total(),player.transition.ticks,
+                                    player.transition.focusTicks}))+windowIn;
+    if (dialTransition()) return dialStart()+player.waitTicks()+windowIn;
     if (draftTransition())
         return draftFadeStart()+roundf(player.scene.fadeMs*.06f)+16;
     if (foldAfterSend())

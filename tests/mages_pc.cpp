@@ -1640,7 +1640,7 @@ for(int page=0;page<650 && p.script==12;++page) {
         assert(game.delayedTips.empty() || game.delayedTips.front()==215);
         game.pc.cueTime=9;phoneFrame(91956,-1);
         game.pc.cueTime=19.5f;phoneFrame(91957,-1);
-        for(int n:{4,8,12,14,16,20,24,28,31,32}) {
+        for(int n:{4,8,12,13,14,16,20,24,28,31,32}) {
             game.pc.cueTime=Game::windowOut+n;game.fade=n/32.f;
             phoneFrame(99850+n,-1);
         }
@@ -1661,7 +1661,7 @@ for(int page=0;page<650 && p.script==12;++page) {
         constexpr int reveal[]{0,10,12,19,13,14};
         speak(942+line,reveal[line]);
     } else {
-        for(int n=1;n<=5;n++) speak(960+n,n,215);
+        for(int n=1;n<=8;n++) speak(960+n,n,215);
     }
     game.pc.settings.textSpeed=10;game.pc.revealed=true;
     phoneFrame(99800+line,line==6?215:-1);
@@ -1677,7 +1677,7 @@ for(int page=0;page<650 && p.script==12;++page) {
                p.transition.color==0xffffff);
         assert(p.depthBlur==(line==48?8u:0u));
         int key=line==48?100000:100100;
-        for (int n:{0,8,11,12,16,18,19,20,23,24,25,28,29,30,32,36,38,40,42,44,48,52,56,60,63}) {
+        for (int n:{0,8,11,12,16,18,19,20,23,24,25,28,29,30,32,36,38,40,42,44,48,49,50,51,52,53,54,55,56,58,60,62,63}) {
             game.pc.cueTime=Game::windowOut+n;
             game.fade=1;
             phoneFrame(key+n,90);
@@ -1685,9 +1685,134 @@ for(int page=0;page<650 && p.script==12;++page) {
     }
     game.finishLens();game.pc.revealed=true;
     if (line==12 || line==28 || line>=46)
-        phoneFrame(100200+line,line==12?215:line==28?21:90);
+        phoneFrame(100200+line,line==12?215:line==28?21:line>=56?-1:90);
     if (line==47 || line==51) {
         game.hidden=true;phoneFrame(100300+line,-1);game.hidden=false;
+    }
+ }
+ // Calling the microwave is available before the script transitions
+ // into its retry branch. The phone stays up through the keypad scene.
+ {
+    auto labPage=[&](int line) {
+        stage.captured=false;game.previous=p.scene;game.elapsed=0;
+        assert(p.step() && p.script==24 && int(p.currentLine)==line);
+        game.fade=p.scene.duration()?0:1;
+        game.onPage();game.finishLens();game.pc.revealed=true;
+        game.pc.quickTick=0;game.pc.clock=.39f;
+        phoneFrame(100200+line,-1);
+    };
+    for(int line=59;line<=61;++line) labPage(line);
+    assert(!p.offers().empty() && p.menu==Player::Menu::None);
+    assert(!game.phoneUnseen());
+    game.action(Pc::Handset);game.pc.opening=1;
+    assert(game.pc.phone==Pc::Standby);
+    phoneFrame(101028,-1);
+    game.action(OCHA_ACT_CONFIRM);
+    assert(game.pc.phone==Pc::Home);
+    phoneFrame(101029,-1);
+    game.action(OCHA_ACT_RIGHT);
+    phoneFrame(101030,-1);
+    game.action(OCHA_ACT_CONFIRM);
+    assert(game.pc.phone==Pc::Contacts);
+    phoneFrame(101031,-1);
+    game.action(OCHA_ACT_DOWN);game.action(OCHA_ACT_DOWN);
+    assert(game.pc.address==2 && !game.addressActions().empty());
+    phoneFrame(101032,-1);
+    game.action(OCHA_ACT_CONFIRM);
+    assert(game.pc.phonePopup==Pc::DialContact);
+    phoneFrame(101033,-1);
+    stage.captured=false;
+    game.action(OCHA_ACT_CONFIRM);
+    assert(p.currentLine==64 && p.handset.screen==11 && p.handset.raised);
+    assert(game.activeHold() && game.activeHold()->pose.screen==10);
+    assert(p.phone.caller==game.visibleContacts()[2]);
+    assert(game.dialTransition() && game.dialStart()==42 && game.pc.cueTicks==118);
+    assert(game.effectIndex<p.effectCues.size() && p.effectCues[game.effectIndex].sample==158);
+    for(int n:{0,12,15,17,18,19,20,21,22,23,24,25,26,36,40}) {
+        game.pc.cueTime=float(n);phoneFrame(101200+n,-1);
+    }
+    game.pc.cueTime=game.dialStart();game.playEffects();
+    assert(game.running[2]=="se/158");
+    for(int i=0;i<8;i++) {
+        game.pc.cueTime=game.dialStart()+10+2*i;
+        game.pc.clock=(i+.1f)/30;phoneFrame(101100+i,-1);
+    }
+    for(int n:{102,110,117}) {
+        game.pc.cueTime=float(n);phoneFrame(101200+n,-1);
+    }
+    assert(game.running[2].empty() && game.effectIndex==p.effectCues.size());
+    game.finishLens();game.pc.revealed=true;game.pc.clock=.39f;
+    phoneFrame(100264,-1);
+    for(int line=65;line<=74;++line) labPage(line);
+    game.action(OCHA_ACT_CONFIRM);
+    assert(p.menu==Player::Menu::Timer && game.digits.empty() && game.focus==0);
+    phoneFrame(101120,-1);
+    game.action(OCHA_ACT_CONFIRM);phoneFrame(101121,-1);
+    game.action(OCHA_ACT_RIGHT);game.action(OCHA_ACT_CONFIRM);phoneFrame(101122,-1);
+    game.action(OCHA_ACT_UP);game.action(OCHA_ACT_CONFIRM);phoneFrame(101123,-1);
+    assert(game.digits=="120");
+    game.action(OCHA_ACT_RIGHT);phoneFrame(101124,-1);
+    game.action(OCHA_ACT_CONFIRM);
+    assert(p.script==24 && p.currentLine==83 && p.timerInput=="120#");
+    game.finishLens();game.pc.revealed=true;
+    phoneFrame(100283,-1);
+    // Microwave result, automatic phone fold, and the adjoining SC3 file.
+    for (int line=84;line<=181;++line) {
+        game.previous=p.scene;stage.captured=false;
+        assert(p.step() && p.script==24 && int(p.currentLine)==line);
+        game.fade=p.scene.duration()?0:1;game.onPage();
+        if(line==175 || line==181) {
+            assert(game.windowSwap() && p.transition.focusTicks==64);
+            assert(p.transition.focusMask==17 && p.transition.focusSoftness==64);
+            assert(p.transition.clearingFocus==(line==181));
+            assert(game.pc.cueTicks==106);
+            int key=line==175?102000:102200;
+            for(int t:{0,8,11,16,18,19,20,22,24,27,30,31,32,36,41,45,48,54,56,60,64,72,78}) {
+                game.pc.cueTime=float(t)+Game::windowOut;phoneFrame(key+t,-1);
+            }
+            for(int t:{2,5,10,14,18,21,24}) {
+                game.pc.cueTime=float(t);phoneFrame(key+100+t,-1);
+            }
+        }
+        if(line==155) {
+            for(int t:{4,6,8,10,12,14}) {
+                game.pc.cueTime=float(t);game.fade=t/16.f;phoneFrame(102400+t,-1);
+            }
+        }
+        game.finishLens();game.pc.revealed=true;
+        if(line==155) {
+            game.automatic=2;game.pc.force=true;
+            for(int i=0;i<3;i++) {
+                game.pc.skipTicks=i;phoneFrame(101350+i,-1);
+            }
+            game.pc.force=false;game.automatic=0;
+        }
+        if (line==131) {
+            assert(p.transition.foldPhone && !p.handset.raised);
+            game.automatic=2;game.pc.force=true;game.pc.skipTicks=0;
+            for(int t=1;t<=10;t++) {
+                game.pc.closing=.1f*t;phoneFrame(101330+t,-1);
+            }
+            game.pc.closing=0;game.automatic=0;game.pc.force=false;
+        }
+        if (line==90 || line==107 || line==120 || line==123 ||
+            line==131 || line==138 || line==142 || line==143 || line==144 ||
+            line==145 || line==147 || line==152 || line==155 || line==156 ||
+            line==161 || line==162 || line>=174)
+            phoneFrame(101400+line,-1);
+    }
+    for(int line=0;line<=6;++line) {
+        game.previous=p.scene;stage.captured=false;
+        assert(p.step() && p.script==25 && int(p.currentLine)==line);
+        game.fade=p.scene.duration()?0:1;game.onPage();
+        if(!line) {
+            assert(p.transition.cover==32 && p.transition.resetScene);
+            for(int t: {0,4,8,12,16,20,24,28,31}) {
+                game.pc.cueTime=float(t);phoneFrame(101600+t,-1);
+            }
+        }
+        game.finishLens();game.pc.revealed=true;
+        phoneFrame(101650+line,-1);
     }
  }
  // Branch off at delivery and time out the reply. Phone(19) expires

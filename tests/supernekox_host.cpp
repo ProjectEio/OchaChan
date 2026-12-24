@@ -19,13 +19,13 @@ int main(int argc,char **argv) {
     bool writing=argc>3 && string_view(argv[3])=="--write-slot";
     bool reading=argc>3 && string_view(argv[3])=="--read-slot";
     bool quick=argc>3 && string_view(argv[3])=="--read-quick";
-    host.open(folder);
     TrialDisplay display(host);
+    display.open(folder);
     display.muteReader();
     int menu=0,frames=0;
     bool dialogue=false;
     auto poll=[&](float dt=0.f) {
-        auto s=ocha::test::frameJson(host, 1,dt);
+        auto s=display.frame(dt);
         ++frames;
         display.consume();
         if(s.find("暂不支持")!=s.npos || s.find("无法解码")!=s.npos ||

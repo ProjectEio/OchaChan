@@ -224,7 +224,7 @@ class _Archive extends _GameInput {
     }
   }
 
-  // Preview reads at most one small compressed block per candidate. The
+  // Preview reads at most one small compressed block per entry. The
   // ordered matching runs against all files after extraction and CRC checks.
   @override
   List<int> prefixAt(int i) {

@@ -27,7 +27,7 @@ class DemoTest(unittest.TestCase):
             files = (
                 'dist/Ocha.apk', 'dist/engines/ink.zip', 'dist/engines/obsolete.zip',
                 'dist/engines/plugins.csv', 'dist/engines/remaining.csv',
-                'sdk/README.md', 'sdk/include/ocha.h', 'sdk/include/ocha/abi.h',
+                'sdk/include/ocha.h', 'sdk/include/ocha/abi.h',
                 'sdk/include/local.tmp', 'build/debug.p12',
             )
             for name in files:
@@ -38,7 +38,7 @@ class DemoTest(unittest.TestCase):
             output = root / 'dist/demo'
             with ZipFile(output / 'sdk.zip') as sdk:
                 self.assertEqual(set(sdk.namelist()), {
-                    'sdk/README.md', 'sdk/include/ocha.h', 'sdk/include/ocha/abi.h',
+                    'sdk/include/ocha.h', 'sdk/include/ocha/abi.h',
                 })
             with ZipFile(output / 'plugins.zip') as bundle:
                 names = ['ink.zip', 'plugins.csv', 'remaining.csv']

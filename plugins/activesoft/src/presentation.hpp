@@ -44,7 +44,6 @@ struct Presentation : Context {
             scene.setBackground({});
             scene.clearColor = 0xff000000;
         }
-        screen.transition = code;
         if (code == -255 || !code)
             return true;
         int ms = code < 0 ? max(16, 4080 / -code) : 400;
@@ -333,7 +332,6 @@ struct Presentation : Context {
             screen.step = a[1];
             screen.weight = a[2];
             scene.fadeMs = clamp(((256 + a[2]) / abs(a[1])) * 16, 16, 8192);
-            screen.transition = 1000;
             return delay(scene.fadeMs);
         }
         case 0x2026:
@@ -391,10 +389,8 @@ struct Presentation : Context {
             screen.historyEnabled = true;
             return true;
         case 0x112c:
-            screen.pause = true;
             return true;
         case 0x112d:
-            screen.pause = false;
             return true;
         case 0x1201:
         case 0x1206:
@@ -423,11 +419,9 @@ struct Presentation : Context {
         }
         case 0x1301:
         case 0x1302:
-            screen.mouse = t.op == 0x1302;
             shown = true;
             return true;
         case 0x1303:
-            screen.mouse = false;
             return true;
         case 0x1401:
             screen.hidden = true;
@@ -436,10 +430,8 @@ struct Presentation : Context {
             screen.hidden = false;
             return true;
         case 0x1403:
-            screen.chapter = t.text;
             return true;
         case 0x1408:
-            screen.location = t.text;
             return true;
         case 0x1404:
         case 0x1405:

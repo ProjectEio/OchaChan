@@ -58,7 +58,7 @@ Future<Uint8List> _openEnvelope(
       publicKey: SimplePublicKey(public, type: KeyPairType.ed25519),
     ),
   );
-  requireTrust(valid, '签名无效，已拒绝加载');
+  requireTrust(valid, '签名无效');
   return data;
 }
 
@@ -117,14 +117,14 @@ class Channel {
   }
 
   void validate(Channel? previous) {
-    requireTrust(current, '更新清单已过期或系统时间不正确');
+    requireTrust(current, '清单已过期');
     if (previous == null) return;
     requireTrust(
       issued >= previous.issued &&
           build >= previous.build &&
           (issued != previous.issued || fingerprint == previous.fingerprint) &&
           revoked.containsAll(previous.revoked),
-      '拒绝回退更新清单或吊销记录',
+      '清单版本过旧',
     );
   }
 }
@@ -175,7 +175,7 @@ class PackageProof {
   static (Uint8List, Uint8List) split(Uint8List data) {
     requireTrust(data.length >= 12, '插件包不完整');
     for (var i = 0; i < magic.length; i++) {
-      requireTrust(data[i] == magic[i], '请选择 .ocha 格式的签名插件');
+      requireTrust(data[i] == magic[i], '请选择 .ocha 插件包');
     }
     final length = ByteData.sublistView(data).getUint32(8, Endian.little);
     requireTrust(
@@ -197,7 +197,7 @@ class PackageProof {
     String anchor = releasePublicKey,
   }) async {
     if (channel == null || !channel.current)
-      throw const FormatException('请联网更新证书吊销列表');
+      throw const FormatException('需联网更新校验信息');
     requireTrust(header.length <= maxHeader, '插件头过大');
     final envelope = _object(header);
     final cert = _object(
@@ -274,8 +274,7 @@ class PackageProof {
       requireTrust(path != receipt, '插件包包含安装记录');
       total += item.lengthSync();
       requireTrust(
-        total <= 32 << 20 &&
-            expected.remove(path) == _sha256File(item, buffer),
+        total <= 32 << 20 && expected.remove(path) == _sha256File(item, buffer),
         '插件文件已被更改',
       );
     }

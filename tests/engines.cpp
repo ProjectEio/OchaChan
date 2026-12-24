@@ -78,13 +78,14 @@ static void testStoryPlaythrough(const fs::path &pluginDir, const fs::path &root
         exit(1);
     }
 
-    engine.open(container.string());
-    string frame0 = ocha::test::frameJson(engine, 1, 0.016f);
+    ocha::test::FrameSession session(engine);
+    session.open(container.string());
+    string frame0 = session.frame(0.016f);
     assert(frame0.find("开始游戏") != string::npos);
 
     // Start game via Confirm action (NewGame is default focus 0 on title).
     engine.dispatchInput("Enter", OCHA_PHASE_UP, 0.5f, 0.5f, OCHA_DEV_KEY);
-    string frame1 = ocha::test::frameJson(engine, 2, 0.016f);
+    string frame1 = session.frame(0.016f);
     if (frame1.find(expectFirst) == string::npos) {
         cerr << "FAIL story first line for " << engineId << ": expected '" << expectFirst
              << "' in:\n"
@@ -94,7 +95,7 @@ static void testStoryPlaythrough(const fs::path &pluginDir, const fs::path &root
 
     // Advance to next line/choice and verify.
     engine.dispatchInput("Enter", OCHA_PHASE_UP, 0.5f, 0.5f, OCHA_DEV_KEY);
-    string frame2 = ocha::test::frameJson(engine, 3, 0.016f);
+    string frame2 = session.frame(0.016f);
     if (frame2.find(expectSecond) == string::npos) {
         cerr << "FAIL story second line for " << engineId << ": expected '" << expectSecond
              << "' in:\n"
@@ -104,7 +105,7 @@ static void testStoryPlaythrough(const fs::path &pluginDir, const fs::path &root
 
     // Verify quick save doesn't fail.
     engine.dispatchInput("F5", OCHA_PHASE_UP, 0.5f, 0.5f, OCHA_DEV_KEY);
-    ocha::test::frameJson(engine, 4, 0.016f);
+    session.frame(0.016f);
 
     OchaEvent stop{};
     stop.type = OCHA_STOP;

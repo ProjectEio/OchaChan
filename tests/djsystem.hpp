@@ -187,7 +187,7 @@ static void playDjSystem(ocha::Engine &host, const fs::path &root) {
         game.check("djsystem", i < 3);
         if (i >= 3)
             continue;
-        auto firstFrame = ocha::test::frameJson(host, 1, 0);
+        auto firstFrame = game.frame();
         assert(firstFrame.find("First train") != string::npos);
         game.expect("Enter", "East");
         game.key("F5");

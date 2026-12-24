@@ -42,7 +42,7 @@ class _PluginSettingsScreenState extends State<PluginSettingsScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text('卸载 ${plugin.label}？'),
-        content: const Text('容器和存档会保留。重新使用时需要再次安装插件。'),
+        content: const Text('保留容器和存档。'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
@@ -154,7 +154,6 @@ class _PluginSettingsScreenState extends State<PluginSettingsScreen> {
                     ),
                   ],
                 ),
-                const Text('多个引擎匹配时，优先尝试排在前面的引擎。', style: noteStyle),
               ],
               const SizedBox(height: 8),
               if (store.engine.developerMode)

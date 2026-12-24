@@ -12,8 +12,8 @@ int main(int argc, char **argv) {
     ocha::Engine host("", &path);
     auto info = host.analyze(folder, false);
     assert(info.find("engine_id\tden\n") != info.npos && info.find("playable\tyes\n") != info.npos);
-    host.open(folder);
     TrialDisplay display(host);
+    display.open(folder);
     display.muteReader();
     Program game;
     for (string name : {"adv", "bgm", "script", "se", "sec", "std", "system", "voice"}) {
@@ -22,7 +22,7 @@ int main(int argc, char **argv) {
     }
     assert(game.compile() && Player::verify(game));
     auto poll = [&](float dt) {
-        auto s = ocha::test::frameJson(host, 1, dt);
+        auto s = display.frame(dt);
         display.consume();
         assert(s.find("无法合成") == s.npos && s.find("无法解码") == s.npos &&
                s.find("遇到暂不支持") == s.npos && s.find("无法读取该存档") == s.npos &&

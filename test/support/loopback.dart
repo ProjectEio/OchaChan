@@ -1,9 +1,19 @@
+import 'dart:async';
 import 'dart:io';
 
 // Route public URLs to a loopback server without bypassing the production
 // client's redirect checks or changing any machine-wide network settings.
-class Loopback implements HttpClient {
-  Loopback(this.client, this.port);
+T withLoopback<T>(HttpServer server, T Function() body) {
+  final parent = Zone.current;
+  return HttpOverrides.runZoned(
+    body,
+    createHttpClient: (context) =>
+        _Loopback(parent.run(() => HttpClient(context: context)), server.port),
+  );
+}
+
+class _Loopback implements HttpClient {
+  _Loopback(this.client, this.port);
   final HttpClient client;
   final int port;
 

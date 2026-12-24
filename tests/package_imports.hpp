@@ -84,7 +84,8 @@ static void testPackageImports(ocha::Engine &host, const fs::path &root) {
                {{16, 1}, {24, 48}, {48, 0xb000c}, {52, 64}, {56, 1}, {60, 1}}),
           "缺少 0 号主脚本", "SCR.IFP 数据包损坏");
     check("xuse", "pack.xarc",
-          file("XARC", 50, {{4, 1}, {8, 14}, {14, 0x41544144}, {38, 1}, {42, 1}, {46, 'x'}}));
+          file("XARC", 50, {{4, 1}, {8, 14}, {14, 0x41544144}, {38, 1}, {42, 1}, {46, 'x'}}),
+          "CD3 没有启动入口", "XARC 或 MIKO 目录、边界或校验无效");
     cout << "PASS 17 package plugins, " << cases << " valid structures and " << cases
          << " truncations, all non-playable" << endl;
 }

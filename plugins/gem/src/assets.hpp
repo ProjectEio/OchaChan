@@ -77,12 +77,12 @@ struct Game : Story, Settings, Resources {
             if(path.ends_with(ext))return files.contains(path)?path:string{};
         string match;
         for (auto ext : extensions) {
-            auto candidate = path + ext;
-            if (!files.contains(candidate))
+            auto full = path + ext;
+            if (!files.contains(full))
                 continue;
             if (!match.empty())
                 return {};
-            match = candidate;
+            match = full;
         }
         return match;
     }

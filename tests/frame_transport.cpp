@@ -1,7 +1,7 @@
 #include "bridge.hpp"
 #include "engine.hpp"
 #include "frame_json.hpp"
-#include "tlv.hpp"
+#include "tlv_reply.hpp"
 #include <algorithm>
 #include <array>
 #include <condition_variable>
@@ -24,19 +24,13 @@ void queries(const string &plugin, const string &root) {
     auto call = [&](const char *op, const char *selected) {
         size_t len = 0;
         auto *data = ocha_call(op, root.c_str(), nullptr, selected, &len);
-        assert(data && len >= 5);
-        TlvReader reader{data, len};
-        auto [tag, payload] = reader.next();
-        assert(reader.offset == reader.length);
-        string copy(payload);
+        auto reply = readReply(data, len);
         ocha_release(data);
-        return pair{tag, std::move(copy)};
+        return reply;
     };
     assert(call("catalog_selected", nullptr) == (pair{TlvText, string{}}));
     auto [fmtTag, fmtBody] = call("formats", "");
-    assert(fmtTag == TlvFormats && fmtBody.size() == 4);
-    TlvReader fmtReader{reinterpret_cast<const uint8_t *>(fmtBody.data()), fmtBody.size()};
-    assert(fmtReader.u32() == 0 && fmtReader.offset == fmtReader.length);
+    assert(fmtTag == TlvFormats && fmtBody == string(sizeof(uint32_t), '\0'));
     auto [catTag, catBody] = call("catalog_selected", plugin.c_str());
     assert(catTag == TlvText && catBody.find("pipeline") != string::npos);
     assert(call("catalog", nullptr).first == TlvError);
@@ -60,11 +54,11 @@ void measure(const char *scenario, const char *mode, Run run) {
 
 void frames(const string &plugin, const string &root) {
     Engine game("", &plugin);
-    game.open(root);
+    test::FrameSession session(game);
+    session.open(root);
     assert(game.viewWidth() == 1280 && game.viewHeight() == 720);
     FrameBuffer out{};
-    test::FrameDecoder decoder;
-    decoder.nextJson(game, 1);
+    session.frame();
     int firstWindow, secondWindow;
     game.setSurface(&firstWindow, 960, 540);
     assert(game.viewWidth() == 960 && game.viewHeight() == 540);
@@ -76,7 +70,7 @@ void frames(const string &plugin, const string &root) {
     game.setSurface(nullptr, 0, 0);
     assert(game.viewWidth() == 1920 && game.viewHeight() == 900);
     auto compare = [&](const char *name) {
-        measure(name, "decoded-json", [&](float dt) { return decoder.nextJson(game, 1, dt).size(); });
+        measure(name, "decoded-json", [&](float dt) { return session.frame(dt).size(); });
         measure(name, "packet", [&](float dt) { game.framePacket(out, dt); return out.length; });
     };
     assert(game.framePacket(out) == Animating && !out.data && !out.length);
@@ -108,7 +102,16 @@ void frames(const string &plugin, const string &root) {
     const array<uint8_t, 16> cleared{};
     assert(!memcmp(out.data, cleared.data(), cleared.size()));
     assert(game.framePacket(out) == Animating && !out.length);
-    ocha_release(out.data);
+
+    // A new stream can start without text or font deltas.
+    assert(game.dispatchControl(103, 0, 4, 6, OCHA_DEV_POINTER));
+    assert(game.dispatchControl(104, 0, 1, 6, OCHA_DEV_POINTER));
+    const auto previous = session.frame();
+    assert(previous.find("Pipeline / 测试") != string::npos && previous.find("fixture.font") != string::npos);
+    session.open(root);
+    const auto fresh = session.frame();
+    assert(fresh.find(R"("texts":[])") != string::npos && fresh.find(R"("font":null)") != string::npos);
+    assert(fresh.find(R"("label":"Volume","value":0)") != string::npos);
 }
 
 struct Trace {

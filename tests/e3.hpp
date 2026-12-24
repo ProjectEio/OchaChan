@@ -207,7 +207,7 @@ static void playE3(ocha::Engine &host, const fs::path &root) {
             input.type = OCHA_TOUCH;
             input.phase = OCHA_PHASE_UP;
             host.dispatch(input);
-            assert(ocha::test::frameJson(host, 1, .1f).find("Ocean") != string::npos);
+            assert(game.frame(.1f).find("Ocean") != string::npos);
         }
         game.expect("Enter", "Return");
         game.key("F9");

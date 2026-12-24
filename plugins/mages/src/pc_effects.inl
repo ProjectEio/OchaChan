@@ -23,6 +23,10 @@ uniform vec3 params;
 out vec4 pixel;
 void main() {
     float ramp=texture(maskImage,vec2(uv.x,1.0-uv.y)).a;
+    if (params.z<0.0) {
+        pixel=vec4(0.0,0.0,0.0,clamp((params.x-ramp)/params.y,0.0,1.0));
+        return;
+    }
     float edge=mix(ramp,1.0-ramp,params.z);
     float amount=clamp((params.x*(1.0+params.y)-edge)/params.y,0.0,1.0);
     pixel=texture(outgoing,uv)*(1.0-amount);
@@ -52,6 +56,17 @@ void main() {
     wipeProgram=program;
     return true;
 }
+void maskedQuad(GLuint base,GLuint mask,float cut,float softness,float mode) {
+    glUseProgram(wipeProgram);
+    glBindTexture(GL_TEXTURE_2D,base);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D,mask);
+    glUniform3f(wipeParams,cut,softness,mode);
+    glDrawArrays(GL_TRIANGLES,0,3);
+    glBindTexture(GL_TEXTURE_2D,0);
+    glActiveTexture(GL_TEXTURE0);
+    glUseProgram(stage.program);
+}
 bool wipeScene() {
     const auto &t=player.transition;
     float at=storyTime();
@@ -61,15 +76,58 @@ bool wipeScene() {
     stage.compose(arc,player,player.scene,previous,fade*player.scene.duration(),u64(elapsed));
     auto mask=stage.texture(arc,"mask/"+to_string(t.mask));
     if (!mask.id) return false;
-    glUseProgram(wipeProgram);
-    glBindTexture(GL_TEXTURE_2D,stage.snapshot);
-    glActiveTexture(GL_TEXTURE1);
-    glBindTexture(GL_TEXTURE_2D,mask.id);
-    glUniform3f(wipeParams,at/t.ticks,max(1u,t.softness)/255.f,t.inverse?1.f:0.f);
-    glDrawArrays(GL_TRIANGLES,0,3);
-    glBindTexture(GL_TEXTURE_2D,0);
-    glActiveTexture(GL_TEXTURE0);
-    glUseProgram(stage.program);
+    maskedQuad(stage.snapshot,mask.id,at/t.ticks,max(1u,t.softness)/255.f,t.inverse?1.f:0.f);
+    return true;
+}
+// The PC calculates one mask threshold and one depth setting per
+// script tick. Only the few discrete blur levels need cached images.
+string focusFile(const string &key,float fraction) const {
+    bool plate=key.starts_with("depth/");
+    size_t n=plate?5:key.starts_with("actor/")?key.find("/f"):string::npos;
+    if (n==string::npos) return key;
+    size_t start=n+(plate?1:2);
+    size_t end=key.find('/',start);
+    if (end==string::npos) end=key.size();
+    if (end<=start || end-start>2 || (plate && end==key.size())) return key;
+    unsigned size=0;
+    for(size_t j=start;j<end;++j) {
+        if(key[j]<'0'||key[j]>'9') return key;
+        size=10*size+key[j]-'0';
+    }
+    int radius=int(roundf(size*fraction));
+    if (!radius)
+        return plate?"bg"+key.substr(end):key.substr(0,n)+key.substr(end);
+    return key.substr(0,start)+to_string(radius)+key.substr(end);
+}
+bool focusScene() {
+    auto &t=player.transition;
+    if (!t.focusTicks || !windowSwap() || t.focusMask>=256 || !prepareWipe()) return false;
+    float at=floorf(storyTime()+.001f);
+    if (at>=t.focusTicks) {
+        stage.compose(arc,player,player.scene,previous,player.scene.duration(),u64(elapsed));
+        return true;
+    }
+    auto &source=t.clearingFocus?previous:player.scene;
+    if (!source.sprites.contains(-2)) return false;
+    float fraction=at/t.focusTicks;
+    float eased=fraction*(2-fraction);
+    if(t.clearingFocus) { fraction=1-fraction; eased=1-eased; }
+    auto frame=source;
+    frame.sprites.erase(-2);
+    frame.sprites.erase(-11);
+    frame.background=focusFile(frame.background,fraction);
+    for(auto &[slot,layer]:frame.sprites)
+        layer.file=focusFile(layer.file,fraction);
+    stage.compose(arc,player,frame,frame,frame.duration(),u64(elapsed));
+    // Fetch after compose so a texture-cache eviction cannot invalidate the handle.
+    auto mask=stage.texture(arc,"mask/"+to_string(t.focusMask));
+    if (!mask.id) return false;
+    float cut=roundf(t.focusCut*eased);
+    maskedQuad(mask.id,mask.id,cut/255.f,max(1u,t.focusSoftness)/255.f,-1.f);
+    if(auto it=source.sprites.find(-11);it!=source.sprites.end()) {
+        u32 alpha=u32(clamp(roundf(256*it->second.alpha*eased),0.f,255.f));
+        if (alpha) stage.drawColorRect(0,0,1280,720,alpha<<24);
+    }
     return true;
 }
 void releaseEffects() {
@@ -80,6 +138,7 @@ void releaseEffects() {
 }
 #else
 bool wipeScene() { return false; }
+bool focusScene() { return false; }
 void releaseEffects() {}
 #endif
 
@@ -104,6 +163,7 @@ void sceneWithMovie(bool advance) {
 }
 float storyTime() const {
     if (windowSwap()) return max(0.f,pc.cueTime-windowOut);
+    if (dialTransition()) return max(0.f,pc.cueTime-dialStart());
     auto &card=player.card;
     if (!card.active() || pc.cueTime<card.start) return pc.cueTime;
     return max(float(card.start),pc.cueTime-card.rise);
@@ -129,10 +189,16 @@ void storyStage() {
         else if (t.cover) shade(t.color,(pc.cueTime-card.rise-card.end)/t.cover);
         return;
     }
+    if (enteringPage && dialTransition()) {
+        float progress=clamp((pc.cueTime-windowOut)/(dialStart()-windowOut),0.f,1.f);
+        stage.scene(arc,player,previous,progress,u64(elapsed),u64(previousTime));
+        return;
+    }
     if (enteringPage && windowSwap() && pc.cueTime<windowOut) {
         stage.compose(arc,player,previous,previous,previous.duration(),u64(previousTime));
         return;
     }
+    if (enteringPage && t.focusTicks && focusScene()) return;
     float coverTime=windowSwap()?storyTime():pc.cueTime;
     if (enteringPage && t.cover && coverTime<t.cover) {
         if (t.memoryZoom) {

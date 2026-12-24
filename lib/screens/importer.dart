@@ -119,7 +119,7 @@ class _ImporterSheetState extends State<ImporterSheet> {
 
   String get _coverLabel {
     if (_cover != null) return '手动选择';
-    return widget.store.coverEndpoint == null ? '使用游戏封面或默认封面' : '无游戏封面时使用随机插画';
+    return widget.store.coverEndpoint == null ? '自动封面' : '自动插画';
   }
 
   Future<void> _confirm(GamePreview preview) => _run(() async {
@@ -142,12 +142,12 @@ class _ImporterSheetState extends State<ImporterSheet> {
 
   String _hint(GamePreview preview) {
     if (preview.engine?.name case final engine?) {
-      return '可能使用 $engine。导入时会验证游戏入口。';
+      return '匹配 $engine';
     }
     if (preview.engineIds.isEmpty) {
-      return '未启用引擎。导入后可在插件页启用。';
+      return '未启用引擎';
     }
-    return '尚未识别引擎。导入时会按插件顺序检查。';
+    return '待识别引擎';
   }
 
   @override
@@ -164,12 +164,6 @@ class _ImporterSheetState extends State<ImporterSheet> {
             onPressed: _loading ? null : () => _inspect(browse: true),
             icon: const Icon(Icons.folder_open_rounded),
             label: const Text('选择文件'),
-          ),
-          const SizedBox(height: 8),
-          const Text(
-            '可导入 ZIP、PCK、LÖVE 或卡带文件。支持的格式取决于已启用的引擎。',
-            textAlign: TextAlign.center,
-            style: noteStyle,
           ),
           if (_path == null)
             TextButton(

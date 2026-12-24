@@ -154,6 +154,7 @@ enum class Op {
     Wait,
     ColorField,
     Defocus,
+    FocusRamp,
     FocusActor,
     Camera,
     Move,
@@ -606,6 +607,16 @@ inline bool compile(const Sc3 &s, Chapter &part) {
                 lens = true;
         } else if (s.at(i, "\x10\5\0") && s.number(++p, a) && s.number(p, b)) {
             cues.push_back({Op::LoadActor, a, b});
+        } else if (s.at(i,"\x01\x05\x06") && moveTicks &&
+                   s.number(p=i+3,a) && (a==4550 || a==12) &&
+                   s.number(p,b) && b && b<=256 &&
+                   s.at(p,"\x28\x0a\x81\x14\0\x28\x0a\x82\x14\0") &&
+                   (a==4550 || s.at(p+10,"\xfe\x28\x0a\xc0\xc6\x11\x14\x14\0"))) {
+            // Work[4550] moves the edge of a masked black plane while
+            // Work[4411] dims the scene. On exit the same easing writes
+            // to temporary Work[12], subtracted from both amounts.
+            cues.push_back({Op::FocusRamp,moveTicks,b|(a==12?65536u:0u)});
+            p+=10;
         } else if (s.strings-i>=3 && s.at(i,"\x01\x05") && (s.bytes[i+2]==5 || s.bytes[i+2]==6) &&
                    moveTicks && s.number(p=i+3,a) && a>=2400 && a<2580) {
             // Interpolation is written into a temporary Work row. The

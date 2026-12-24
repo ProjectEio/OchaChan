@@ -81,14 +81,14 @@ int main(int argc, char **argv) {
         cerr << info << endl;
     assert(info.find("engine_id\tcherry\n") != info.npos &&
            info.find("playable\tyes\n") != info.npos);
-    host.open(folder);
     TrialDisplay display(host);
+    display.open(folder);
     display.muteReader();
     display.attach(true);
     unsigned frames = 0;
     auto poll = [&](float dt = 0.f) {
         ++frames;
-        auto out = ocha::test::frameJson(host, 1, dt);
+        auto out = display.frame(dt);
         display.consume();
         for (auto msg : {"失败", "无法", "无效", "暂不支持", "中断"})
             assert(out.find(msg) == out.npos);

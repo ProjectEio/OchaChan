@@ -69,11 +69,29 @@ class Updates {
     }
   }
 
+  String? preferredMirror;
+  List<MirrorStatus> get mirrorStatuses => client.lastResults;
+
+  Future<List<MirrorStatus>> testMirrors({bool force = true}) {
+    final target = channel != null && available
+        ? Uri.https(
+            'github.com',
+            '/ProjectEio/OchaChan/releases/download/v${channel!.app.version}/Ocha.apk',
+          )
+        : index;
+    final size = channel != null && available ? channel!.app.size : null;
+    return client.testMirrors(target, size: size, force: force);
+  }
+
   Future<Uint8List> _fetch() async {
-    // Retry a transport failure once. Invalid signatures and stale data
-    // are never retried against a potentially older mirror.
+    // Retry transport failures across mirrors and jsDelivr. Invalid signatures
+    // and stale data are never retried against a potentially older mirror.
     try {
-      return await client.readChannel(_origin, const Duration(seconds: 4));
+      return await client.readChannelMirrored(
+        _origin,
+        const Duration(seconds: 4),
+        preferredMirrorId: preferredMirror,
+      );
     } on IOException {
       return client.readChannel(_mirror, const Duration(seconds: 3));
     }
@@ -104,9 +122,7 @@ class Updates {
       channel = await _usableOffline(previous) ? previous : null;
       if (channel == null) _plugins = const [];
       final reason = e is FormatException ? '更新清单无效' : '无法连接更新服务';
-      error = channel == null
-          ? '$reason，安装新插件前请联网重试。'
-          : '$reason，正在使用已验证的本地清单。';
+      error = channel == null ? '$reason，无法安装新插件' : '$reason（离线缓存）';
       return;
     }
 
@@ -115,7 +131,7 @@ class Updates {
       await tmp.writeAsBytes(raw, flush: true);
       await tmp.rename(_file.path);
     } on FileSystemException {
-      error = '已检查更新，无法保存清单。请检查剩余空间。';
+      error = '无法保存更新清单';
     }
   }
 
@@ -125,8 +141,12 @@ class Updates {
   Future<void> _loadStore() async {
     final policy = channel;
     if (policy == null || !policy.current)
-      throw const FormatException('请联网刷新更新清单');
-    final verified = await client.readIndex(index, policy);
+      throw const FormatException('需联网刷新更新清单');
+    final verified = await client.readIndex(
+      index,
+      policy,
+      preferredMirrorId: preferredMirror,
+    );
     requireTrust(
       policy.current && policy.fingerprint == channel?.fingerprint,
       '更新清单已变化，请刷新工坊',
@@ -150,6 +170,7 @@ class Updates {
       plugin,
       File('${dir.path}/ocha-plugins/${plugin.id}.$extension'),
       progress,
+      preferredMirrorId: preferredMirror,
     );
   }
 
@@ -168,6 +189,7 @@ class Updates {
         app,
         file,
         progress,
+        preferredMirrorId: preferredMirror,
       );
     }
     requireTrust(channel == current && current.current, '更新清单已变化，请重试');

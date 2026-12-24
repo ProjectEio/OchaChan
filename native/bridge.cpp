@@ -65,11 +65,9 @@ struct Session : enable_shared_from_this<Session> {
     bool driving = false, paused = false;
     int frameFlags = 0;
     Time nextFrame = Time::max(), alarm = Time::max(), lastFrame;
-    FrameBuffer out{};
     shared_ptr<void> surface;
 
     explicit Session(OchaSink callback) : sink(callback) {}
-    ~Session() { free(out.data); }
 
     bool submit(Command &&cmd) {
         {
@@ -144,6 +142,7 @@ struct Session : enable_shared_from_this<Session> {
     }
 
     void render(int delivery, float dt, bool resetAlarm) {
+        FrameBuffer out;
         const int previous = frameFlags;
         frameFlags = engine->framePacket(out, dt);
         const int changed = previous ^ frameFlags;
@@ -154,8 +153,8 @@ struct Session : enable_shared_from_this<Session> {
         if (delivery == Update && !out.length && !(changed & Modal)) return;
         int visible = frameFlags & 0xff;
         if (delivery == Update) visible &= ~Animating;
-        auto packet = exchange(out, FrameBuffer{});
-        sink(id, delivery, visible, events, packet.data, packet.length);
+        const auto length = out.length;
+        sink(id, delivery, visible, events, out.release(), length);
     }
 
     bool dispatch(const Command &c) {
@@ -285,12 +284,12 @@ struct Session : enable_shared_from_this<Session> {
 // All catalog and import queries use the explicit selection verified by Dart.
 void query(string_view op, const string &code, const string &root, const string &active,
            FrameBuffer &out) {
-    if (op == "inspect") return writeTlvText(out, Engine::inspectPlugin(root));
+    if (op == "inspect") return writeTlv(out, TlvText, Engine::inspectPlugin(root));
     if (op != "catalog_selected" && op != "index_selected" && op != "formats")
         throw runtime_error("未知控制指令 " + string(op));
     Engine engine(code, &active);
     if (op == "formats") return engine.writeFormatsTlv(out);
-    writeTlvText(out, op == "catalog_selected" ? engine.catalog() : engine.analyze(root, false));
+    writeTlv(out, TlvText, op == "catalog_selected" ? engine.catalog() : engine.analyze(root, false));
 }
 } // namespace
 
@@ -346,25 +345,20 @@ int ocha_submit(int64_t id, int type, int phase, int device, int action, int val
 // Synchronous cold-path queries return a single binary TLV record.
 uint8_t *ocha_call(const char *op, const char *code, const char *root, const char *active,
                    size_t *out_len) {
-    FrameBuffer out{};
     try {
-        query(op ? op : "", code ? code : "", root ? root : "", active ? active : "", out);
-    } catch (const exception &e) {
-        out.length = 0;
+        FrameBuffer out;
         try {
-            writeTlvError(out, e.what());
-        } catch (...) {
-            free(out.data);
-            if (out_len) *out_len = 0;
-            return nullptr;
+            query(op ? op : "", code ? code : "", root ? root : "", active ? active : "", out);
+        } catch (const exception &e) {
+            out.length = 0;
+            writeTlv(out, TlvError, e.what());
         }
+        if (out_len) *out_len = out.length;
+        return out.release();
     } catch (...) {
-        free(out.data);
         if (out_len) *out_len = 0;
         return nullptr;
     }
-    if (out_len) *out_len = out.length;
-    return out.data;
 }
 
 void ocha_release(void *p) { std::free(p); }

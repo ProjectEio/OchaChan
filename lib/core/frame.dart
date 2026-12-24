@@ -45,32 +45,14 @@ final class NativeFrame {
   ];
 }
 
-// The native buffer is borrowed only during the callback.
-class _FrameReader {
-  _FrameReader(this.bytes) : data = ByteData.sublistView(bytes);
-  final Uint8List bytes;
-  final ByteData data;
-  int offset = 0;
+extension _FrameReader on _PacketReader {
+  int integer() => _data.getInt32(take(4), Endian.host);
 
-  int unsigned() {
-    final value = data.getUint32(offset, Endian.host);
-    offset += 4;
-    return value;
-  }
-
-  int integer() => unsigned().toSigned(32);
-
-  double scalar() {
-    final value = data.getFloat32(offset, Endian.host);
-    offset += 4;
-    return value;
-  }
+  double scalar() => _data.getFloat32(take(4), Endian.host);
 
   String text() {
-    final count = unsigned();
-    final start = offset;
-    offset += count;
-    return utf8.decoder.convert(bytes, start, offset);
+    final start = take(unsigned());
+    return utf8.decoder.convert(_bytes, start, _offset);
   }
 
   PluginPanel panel() {
@@ -106,7 +88,7 @@ class _FrameReader {
   }
 
   FrameText row(List<FrameText> previous, int i) {
-    final mask = bytes[offset++];
+    final mask = _bytes[take(1)];
     if (mask == 0) return previous[i];
     return (
       centered: mask & 1 != 0 ? integer() != 0 : previous[i].centered,
@@ -120,8 +102,7 @@ class _FrameReader {
   }
 
   FrameFont? font() {
-    final position = data.getUint64(offset, Endian.host);
-    offset += 8;
+    final position = _data.getUint64(take(8), Endian.host);
     final length = unsigned();
     final file = text();
     if (length == 0) return null;
@@ -154,7 +135,7 @@ class _FrameReader {
           ? const []
           : List.generate(unsigned(), (_) => notice(), growable: false),
     );
-    if (offset != bytes.length) throw const FormatException('帧数据长度不匹配');
+    finish();
     return result;
   }
 }

@@ -28,8 +28,9 @@ int main(int argc, char **argv) try {
             throw runtime_error(dir.path().string() + "\n" + info);
 #ifdef __ANDROID__
         if (!ready) throw runtime_error(info);
-        host.open(dir.path().string());
-        auto frame = ocha::test::frameJson(host, 1);
+        ocha::test::FrameSession session(host);
+        session.open(dir.path().string());
+        auto frame = session.frame();
         if (frame.find("[\"open_player\",\"Sample/SEEN.TXT\",\"reallive\"]") == string::npos)
             throw runtime_error("Missing RealLive launch " + frame);
         ofstream(dir.path() / "launch.txt") << "Sample/SEEN.TXT";

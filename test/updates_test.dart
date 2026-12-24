@@ -76,7 +76,21 @@ void main() {
       client.offline = true;
       client.hosts.clear();
       await service.refresh();
-      expect(client.hosts, ['raw.githubusercontent.com', 'cdn.jsdelivr.net']);
+      expect(client.hosts, [
+        'raw.githubusercontent.com',
+        'gh-proxy.com',
+        'edgeone.gh-proxy.com',
+        'cdn.gh-proxy.com',
+        'cdn.jsdelivr.net',
+      ]);
+      final preferred = releaseRoutes(
+        Uri.https(
+          'github.com',
+          '/ProjectEio/OchaChan/releases/download/v1.0.1/Ocha.apk',
+        ),
+        preferredMirrorId: 'ghproxy-monkeyray',
+      ).toList();
+      expect(preferred.first.host, 'ghproxy.monkeyray.net');
       expect(service.available, isFalse);
       expect(service.error, contains('无法连接'));
       await expectLater(service.installUpdate((_) {}), throwsFormatException);

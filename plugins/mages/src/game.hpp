@@ -89,7 +89,8 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
         float tick=storyTime()-player.transition.cover;
         while (effectIndex<player.effectCues.size()) {
             auto &cue=player.effectCues[effectIndex];
-            if (entering() && cue.tick && cue.tick>tick) break;
+            if (entering() && ((cue.tick && cue.tick>tick) ||
+                (cue.sample==158 && dialTransition() && pc.cueTime<dialStart()))) break;
             due[cue.bus]=&cue;
             ++effectIndex;
         }

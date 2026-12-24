@@ -40,10 +40,9 @@ void main() {
     });
 
     Future<Uint8List> get(String path) {
-      final client = HttpClient();
-      return HttpOverrides.runZoned(
+      return withLoopback(
+        server,
         () => fetchCover(Uri.parse('https://image.example/$path')),
-        createHttpClient: (_) => Loopback(client, server.port),
       );
     }
 

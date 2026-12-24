@@ -129,7 +129,7 @@ static void playGiga(ocha::Engine &host, const fs::path &root) {
             game.expect("Enter", "Lights");
             game.key("Enter");
             for (int frame = 0; frame < 6; ++frame)
-                ocha::test::frameJson(host, 1, .1f);
+                game.frame(.1f);
             game.expect("Enter", "Hill");
             game.expect("Enter", "剧本已结束");
             game.stop();

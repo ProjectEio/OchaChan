@@ -35,12 +35,13 @@ inline string extension(string_view name) {
     return dot == name.npos ? string{} : string(name.substr(dot));
 }
 
-// The native parser may ask for a specific basename or compound suffix.
+// An empty suffix selects extensionless entries, including numbered scenarios.
 // Filter just that extension's in-memory list once, preserving original case.
 inline const char *listFiles(std::map<string, string> &index, const char *query) {
-    if (index.empty() || !query || !*query) return nullptr;
+    if (index.empty() || !query) return nullptr;
     const auto key = fold(query);
     if (auto found = index.find(key); found != index.end()) return found->second.c_str();
+    if (key.empty()) return "";
     auto group = index.find(extension(key));
     if (group == index.end()) return "";
     auto &filtered = index[key];
@@ -223,7 +224,7 @@ class Scan {
     size_t opens = 0, headReads = 0, tailReads = 0;
     std::vector<Match> matches;
     // Original resources and local web exports may coexist in the same folder.
-    std::map<size_t, std::vector<Match>> pageCandidates;
+    std::map<size_t, std::vector<Match>> pageMatches;
     std::map<string, string> fileIndex;
     bool hasHtml = false;
     Scan(const Plan &compiled, const string &directory, size_t modules)
@@ -284,7 +285,7 @@ class Scan {
 #if defined(__ANDROID__) || defined(OCHA_WEB_HOST_TEST)
             if (ref.rule->page) {
                 if (!page.matches(*ref.rule)) continue;
-                auto &list = pageCandidates[ref.module];
+                auto &list = pageMatches[ref.module];
                 if (list.empty() || list.back().position != position)
                     list.push_back({ref.rule, entry, ref.rank, position});
                 continue;
@@ -297,8 +298,8 @@ class Scan {
     void finish() {
         for (const auto &p : pending)
             if (present.contains(p.companion)) accept(p.ref, p.entry, p.position);
-        for (auto &[module, candidates] : pageCandidates)
-            std::stable_sort(candidates.begin(), candidates.end(),
+        for (auto &[module, entries] : pageMatches)
+            std::stable_sort(entries.begin(), entries.end(),
                              [](const Match &a, const Match &b) { return a.rank < b.rank; });
     }
 };

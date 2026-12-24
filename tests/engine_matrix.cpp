@@ -104,6 +104,7 @@ static void create(const fs::path &root, const Sample &sample, bool invalid) {
 }
 
 static void playLive(ocha::Engine &host, const fs::path &dir) {
+    ocha::test::FrameSession session(host);
     auto main = live_sample::entry(), intro = live_sample::intro();
     string index = to_string(main.size()) + "\tGame/GameMain.lsb\n";
     put(dir / "title.txt", "LiveMaker");
@@ -121,10 +122,10 @@ static void playLive(ocha::Engine &host, const fs::path &dir) {
         cerr << info << endl;
         abort();
     }
-    host.open(dir.string());
+    session.open(dir.string());
     auto key = [&](const char *code) {
         host.dispatchInput(code, OCHA_PHASE_UP, 0, 0, OCHA_DEV_KEY);
-        return ocha::test::frameJson(host, 1, .1f);
+        return session.frame(.1f);
     };
 #ifdef __ANDROID__
     Output out;
@@ -171,6 +172,7 @@ static void playLive(ocha::Engine &host, const fs::path &dir) {
 #include "ism.hpp"
 
 static void playAI5(ocha::Engine &host, const fs::path &dir) {
+    ocha::test::FrameSession session(host);
     string wait{"\x0b\x0b\xff\0", 4};
     auto text = [&](const string &line) { return char(2) + line + char(0) + wait; };
     auto call = [](const string &name) { return "\x0d\x01"s + name + "\0\0"s; };
@@ -207,10 +209,10 @@ static void playAI5(ocha::Engine &host, const fs::path &dir) {
             cerr << info << endl;
             abort();
         }
-        host.open(dir.string());
+        session.open(dir.string());
         auto key = [&](const char *code) {
             host.dispatchInput(code, OCHA_PHASE_UP, 0, 0, OCHA_DEV_KEY);
-            return ocha::test::frameJson(host, 1, .1f);
+            return session.frame(.1f);
         };
         assert(key("Enter").find("First") != string::npos);
         assert(key("Enter").find("Nested") != string::npos);
@@ -226,6 +228,7 @@ static void playAI5(ocha::Engine &host, const fs::path &dir) {
 }
 
 static void playWolf(ocha::Engine &host, const fs::path &dir) {
+    ocha::test::FrameSession session(host);
     for (int test = 0; test < 4; ++test) {
         auto files = wolf_sample::files(test != 0, test == 2);
         files.emplace_back("Picture/Red.bmp", bitmap(true));
@@ -251,10 +254,10 @@ static void playWolf(ocha::Engine &host, const fs::path &dir) {
             cerr << info << endl;
             abort();
         }
-        host.open(dir.string());
+        session.open(dir.string());
         auto key = [&](const char *code) {
             host.dispatchInput(code, OCHA_PHASE_UP, 0, 0, OCHA_DEV_KEY);
-            return ocha::test::frameJson(host, 1, .1f);
+            return session.frame(.1f);
         };
         assert(key("Enter").find("Opening") != string::npos);
         assert(key("Enter").find("North") != string::npos);
@@ -272,6 +275,7 @@ static void playWolf(ocha::Engine &host, const fs::path &dir) {
 }
 
 static void playPygame(ocha::Engine &host, const fs::path &dir) {
+    ocha::test::FrameSession session(host);
     const string game = R"(import pygame
 pygame.init()
 screen = pygame.display.set_mode((320, 180))
@@ -295,19 +299,19 @@ while True:
     put(dir / "index.tsv", to_string(game.size()) + "\tBook/main.py\n");
     auto info = host.analyze(dir.string(), false);
     assert(info.find("runtime\tPygame\n") != string::npos);
-    host.open(dir.string());
+    session.open(dir.string());
 #ifdef __ANDROID__
     Output out;
     host.setSurface(out.window, 640, 360);
     assert(out.pixel(320, 180) == 255);
 #endif
     assert(host.dispatchInput("ArrowRight", OCHA_PHASE_DOWN, 0, 0, OCHA_DEV_KEY));
-    ocha::test::frameJson(host, 1, 1.f / 30);
+    session.frame(1.f / 30);
 #ifdef __ANDROID__
     assert(out.pixel(370, 180) == 0xff00);
 #endif
     assert(host.dispatchInput("ArrowRight", OCHA_PHASE_UP, 0, 0, OCHA_DEV_KEY));
-    ocha::test::frameJson(host, 1, 1.f / 30);
+    session.frame(1.f / 30);
 #ifdef __ANDROID__
     assert(out.pixel(370, 180) == 0xff00);
     host.setSurface(nullptr, 0, 0);
@@ -319,6 +323,7 @@ while True:
 }
 
 static void playConstruct(ocha::Engine &host, const fs::path &dir) {
+    ocha::test::FrameSession session(host);
     string rows;
     auto add = [&](string name, string content) {
         put(dir / "data/Folder" / name, content);
@@ -338,17 +343,17 @@ static void playConstruct(ocha::Engine &host, const fs::path &dir) {
     put(dir / "index.tsv", rows);
     auto info = host.analyze(dir.string(), false);
     assert(info.find("runtime\tConstruct 3\n") != string::npos);
-    host.open(dir.string());
+    session.open(dir.string());
 #ifdef __ANDROID__
     Output out;
     host.setSurface(out.window, 640, 360);
     assert(out.pixel(320, 180) == 255);
 #endif
     assert(host.dispatchInput("ArrowRight", OCHA_PHASE_DOWN, 0, 0, OCHA_DEV_KEY));
-    ocha::test::frameJson(host, 1, .05f);
+    session.frame(.05f);
 #ifdef __ANDROID__
     assert(out.pixel(320, 180) == 0xff0000);
-    ocha::test::frameJson(host, 1, .05f);
+    session.frame(.05f);
     assert(out.pixel(370, 180) == 255);
     host.setSurface(nullptr, 0, 0);
 #endif
@@ -414,6 +419,7 @@ static void playFlash(ocha::Engine &host, const fs::path &dir) {
 }
 
 static void playGB(ocha::Engine &host, const fs::path &dir) {
+    ocha::test::FrameSession session(host);
     auto data = gameBoyTestRom();
     put(dir / "data/rom/game.gb", data);
     put(dir / "index.tsv", "32768\trom/game.gb\n");
@@ -421,13 +427,13 @@ static void playGB(ocha::Engine &host, const fs::path &dir) {
     auto info = host.analyze(dir.string(), false);
     assert(info.find("engine_id\tgbstudio\n") != string::npos);
     assert(info.find("playable\tyes\n") != string::npos);
-    host.open(dir.string());
+    session.open(dir.string());
 #ifdef __ANDROID__
     Output display;
     host.setSurface(display.window, 640, 360);
 #endif
     auto frame = [&](float dt, unsigned value) {
-        auto json = ocha::test::frameJson(host, 1, dt);
+        auto json = session.frame(dt);
 #ifdef __ANDROID__
         unsigned pixel = display.pixel(320, 180);
         if (pixel != value) {
@@ -472,6 +478,7 @@ static void playGB(ocha::Engine &host, const fs::path &dir) {
 }
 
 static void playBitsy(ocha::Engine &host, const fs::path &dir) {
+    ocha::test::FrameSession session(host);
     string data = "Garden\n\n# BITSY VERSION 5.3\n\nPAL 0\n0,0,0\n255,0,0\n0,255,0\n\n";
     data += "PAL 1\n0,0,255\n255,0,0\n0,255,0\n\n";
     for (int room = 0; room < 2; ++room) {
@@ -498,7 +505,7 @@ static void playBitsy(ocha::Engine &host, const fs::path &dir) {
     put(dir / "data/world.bitsy", invalid);
     assert(host.analyze(dir.string(), false).find("playable\tno\n") != string::npos);
     put(dir / "data/world.bitsy", data);
-    host.open(dir.string());
+    session.open(dir.string());
 #ifdef __ANDROID__
     Output out;
     host.setSurface(out.window, 640, 360);
@@ -509,7 +516,7 @@ static void playBitsy(ocha::Engine &host, const fs::path &dir) {
             tick.type = OCHA_TIMER;
             host.dispatch(tick);
         } else if (!key.empty()) host.dispatchInput(key, OCHA_PHASE_UP, 0, 0, OCHA_DEV_KEY);
-        auto result = ocha::test::frameJson(host, 1);
+        auto result = session.frame();
 #ifdef __ANDROID__
         const auto got = out.pixel(330, 190);
         if (got != unsigned(rgb)) {
@@ -546,8 +553,9 @@ static void playBitsy(ocha::Engine &host, const fs::path &dir) {
 }
 
 static void play(ocha::Engine &host, const string &dir, const string &id) {
-    host.open(dir);
-    assert(ocha::test::frameJson(host, 1).find("开始游戏") != string::npos);
+    ocha::test::FrameSession session(host);
+    session.open(dir);
+    assert(session.frame().find("开始游戏") != string::npos);
 #ifdef __ANDROID__
     Output out;
     host.setSurface(out.window, 640, 360);
@@ -556,7 +564,7 @@ static void play(ocha::Engine &host, const string &dir, const string &id) {
     auto key = [&](const char *code) {
         if (code)
             host.dispatchInput(code, OCHA_PHASE_UP, 0, 0, OCHA_DEV_KEY);
-        return ocha::test::frameJson(host, 1, .1f);
+        return session.frame(.1f);
     };
     auto check = [](const string &frame, const string &part) {
         if (frame.find(part) == string::npos) {
@@ -617,6 +625,7 @@ static void play(ocha::Engine &host, const string &dir, const string &id) {
 }
 
 static void playHotspots(ocha::Engine &host, const fs::path &dir) {
+    ocha::test::FrameSession session(host);
     string script = R"ns(;mode640
 *start
 btn 10,0,0,50,50,0,0
@@ -643,14 +652,14 @@ end
         e.type = OCHA_TOUCH;
         e.phase = OCHA_PHASE_UP;
         host.dispatch(e);
-        return ocha::test::frameJson(host, 1);
+        return session.frame();
     };
     auto key = [&](const char *s) {
         host.dispatchInput(s, OCHA_PHASE_UP, 0, 0, OCHA_DEV_KEY);
-        return ocha::test::frameJson(host, 1);
+        return session.frame();
     };
-    host.open(dir.string());
-    ocha::test::frameJson(host, 1);
+    session.open(dir.string());
+    session.frame();
     key("Enter");
     key("F5");
     assert(tap(260, 180).find("Found") == string::npos);

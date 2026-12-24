@@ -259,7 +259,7 @@ static void playGem(ocha::Engine &host, const fs::path &root) {
         if(i==32){
             // The classic fixture has a separate camera wait before the cut.
             assert(menu.find("East")==string::npos);
-            menu=ocha::test::frameJson(host, 1,.1f);
+            menu=game.frame(.1f);
         }
         assert(menu.find("East") != string::npos && menu.find("West") != string::npos &&
                menu.find("Forbidden") == string::npos);

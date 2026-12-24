@@ -119,49 +119,45 @@ const _tlvFormats = 0x02;
 const _tlvBytes = 0x03;
 const _tlvError = 0x7f;
 
-class _TlvReader {
-  _TlvReader(this.bytes) : data = ByteData.sublistView(bytes);
-  final Uint8List bytes;
-  final ByteData data;
-  int offset = 0;
+// Both views borrow the same native buffer until the callback returns.
+// Decode text directly from bytes to avoid creating a slice for every frame row.
+final class _PacketReader {
+  _PacketReader(this._bytes) : _data = ByteData.sublistView(_bytes);
 
-  void _need(int count) {
-    if (count > bytes.length - offset) {
-      throw const FormatException('TLV 数据截断');
+  final Uint8List _bytes;
+  final ByteData _data;
+  int _offset = 0;
+
+  int take(int count) {
+    final start = _offset;
+    if (count > _bytes.length - start) {
+      throw const FormatException('原生数据截断');
     }
+    _offset += count;
+    return start;
   }
 
-  int u32() {
-    _need(4);
-    final value = data.getUint32(offset, Endian.host);
-    offset += 4;
-    return value;
+  int unsigned() => _data.getUint32(take(4), Endian.host);
+
+  Uint8List tlv(int expected) {
+    final tag = _bytes[take(1)];
+    final start = take(unsigned());
+    final payload = Uint8List.sublistView(_bytes, start, _offset);
+    if (tag == _tlvError) {
+      finish();
+      throw StateError(utf8.decode(payload));
+    }
+    if (tag != expected) throw FormatException('TLV 标签不匹配（$tag）');
+    return payload;
   }
 
-  (int, Uint8List) next() {
-    _need(5);
-    final tag = bytes[offset++];
-    final length = u32();
-    _need(length);
-    final slice = Uint8List.sublistView(bytes, offset, offset + length);
-    offset += length;
-    return (tag, slice);
-  }
+  String tlvText() => utf8.decode(tlv(_tlvText));
 
-  String expectText() {
-    final (tag, slice) = next();
-    if (tag != _tlvText) throw FormatException('TLV 标签不匹配: $tag');
-    return utf8.decode(slice);
-  }
-
-  Uint8List expectBytes() {
-    final (tag, slice) = next();
-    if (tag != _tlvBytes) throw FormatException('TLV 标签不匹配: $tag');
-    return Uint8List.fromList(slice);
+  void finish() {
+    if (_offset != _bytes.length) throw const FormatException('原生数据长度不匹配');
   }
 }
 
-/// Pure control & notification FFI bridge using binary TLV. ZERO pixel buffers or JSON cross FFI.
 abstract final class Native {
   static final _lib = DynamicLibrary.open(
     Platform.isWindows ? File('build/ocha.dll').absolute.path : 'libocha.so',
@@ -178,7 +174,8 @@ abstract final class Native {
 
   static T _callTlv<T>(
     String op,
-    T Function(int tag, Uint8List payload) decode, {
+    int expected,
+    T Function(Uint8List payload) decode, {
     String code = '',
     String game = '',
     String enabled = '',
@@ -189,13 +186,10 @@ abstract final class Native {
     final ptr = _call(utf(op), utf(code), utf(game), utf(enabled), lengthPtr);
     if (ptr == nullptr) throw StateError('引擎无法分配内存');
     try {
-      final reader = _TlvReader(ptr.asTypedList(lengthPtr.value));
-      final (tag, payload) = reader.next();
-      if (reader.offset != reader.bytes.length) {
-        throw const FormatException('TLV 响应长度不匹配');
-      }
-      if (tag == _tlvError) throw StateError(utf8.decode(payload));
-      return decode(tag, payload);
+      final reader = _PacketReader(ptr.asTypedList(lengthPtr.value));
+      final payload = reader.tlv(expected);
+      reader.finish();
+      return decode(payload);
     } finally {
       _free(ptr.cast());
     }
@@ -206,33 +200,40 @@ abstract final class Native {
     String code = '',
     String game = '',
     String enabled = '',
-  }) => _callTlv(op, (tag, payload) {
-    if (tag != _tlvText) throw FormatException('TLV 标签不匹配: $tag');
-    return utf8.decode(payload);
-  }, code: code, game: game, enabled: enabled);
+  }) => _callTlv(
+    op,
+    _tlvText,
+    utf8.decode,
+    code: code,
+    game: game,
+    enabled: enabled,
+  );
 
   static List<FormatRule> formats({
     String code = '',
     String enabled = '',
-  }) => _callTlv('formats', (tag, payload) {
-    if (tag != _tlvFormats) throw FormatException('TLV 标签不匹配: $tag');
-    final reader = _TlvReader(payload);
-    final count = reader.u32();
-    final rules = List<FormatRule>.generate(
-      count,
-      (_) => (
-        id: reader.expectText(),
-        name: reader.expectText(),
-        file: reader.expectText(),
-        prefix: reader.expectBytes(),
-      ),
-      growable: false,
-    );
-    if (reader.offset != reader.bytes.length) {
-      throw const FormatException('TLV 格式列表长度不匹配');
-    }
-    return rules;
-  }, code: code, enabled: enabled);
+  }) => _callTlv(
+    'formats',
+    _tlvFormats,
+    (payload) {
+      final reader = _PacketReader(payload);
+      final count = reader.unsigned();
+      final rules = <FormatRule>[
+        for (var i = 0; i < count; i++)
+          (
+            id: reader.tlvText(),
+            name: reader.tlvText(),
+            file: reader.tlvText(),
+            // This is the only byte field that outlives the native response.
+            prefix: Uint8List.fromList(reader.tlv(_tlvBytes)),
+          ),
+      ];
+      reader.finish();
+      return rules;
+    },
+    code: code,
+    enabled: enabled,
+  );
 }
 
 enum _Delivery { opened, update, response, closed }
@@ -280,7 +281,7 @@ class NativeSession {
     }
     if (flags == _stale) return const NativeFrame._(_stale);
     if (n == 0) return NativeFrame._states[flags];
-    final reader = _FrameReader(data.asTypedList(n));
+    final reader = _PacketReader(data.asTypedList(n));
     final result = reader.read(flags, _texts, _panel);
     if (result.texts case final rows?) _texts = rows;
     if (result.panel case final panel?) _panel = panel;

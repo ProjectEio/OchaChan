@@ -16,9 +16,8 @@ def checksums(files):
 
 def package_sdk(root: Path, output: Path, *, signing: bool):
     with ZipFile(output, 'w', ZIP_DEFLATED) as archive:
-        archive.write(root / 'sdk/README.md', 'sdk/README.md')
         if signing:
-            for name in ('sdk/root.pub', 'sdk/signing.md', 'tools/signing.py', 'tools/plugin_manifest.py'):
+            for name in ('sdk/root.pub', 'tools/signing.py', 'tools/plugin_manifest.py'):
                 archive.write(root / name, name)
         for header in sorted((root / 'sdk/include').rglob('*.h')):
             archive.write(header, header.relative_to(root).as_posix())

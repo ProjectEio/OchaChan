@@ -1,7 +1,7 @@
 #include "bridge.hpp"
 #include "elf_loader.hpp"
 #include "engine.hpp"
-#include "tlv.hpp"
+#include "tlv_reply.hpp"
 #include <cassert>
 #include <iostream>
 #include <stdexcept>
@@ -52,12 +52,9 @@ int main(int argc, char **argv) {
         }
         size_t len = 0;
         uint8_t *raw = call("catalog_selected", "", "", paths.c_str(), &len);
-        assert(raw && len >= 5);
-        ocha::TlvReader reader{raw, len};
-        auto [tag, view] = reader.next();
-        const std::string catalog(view);
+        auto [tag, catalog] = ocha::readReply(raw, len);
         release(raw);
-        if (tag != ocha::TlvText || reader.offset != reader.length)
+        if (tag != ocha::TlvText)
             throw std::runtime_error(catalog);
         for (int i = 4; i < argc; ++i) {
             const std::string path = argv[i];

@@ -222,7 +222,18 @@ void drawDialogue() {
         return;
     }
     if (pc.cueTime < pc.cueTicks) {
-        if (windowSwap()) {
+        if (windowSwap() || dialTransition()) {
+            if (dialTransition()) {
+                if (pc.cueTime<dialStart()) {
+                    phoneBody();
+                    phoneStatus();
+                    auto contacts=visibleContacts();
+                    auto current=find(contacts.begin(),contacts.end(),player.phone.caller);
+                    if(current!=contacts.end()) addressList(int(current-contacts.begin()),false);
+                    handsetPrompt(16);
+                    phoneGlass();
+                } else scriptedPhone();
+            }
             phoneCalendar();
             if (pc.cueTime<windowOut) {
                 auto opacity=u32(clamp(roundf((windowOut-pc.cueTime)*16.f),0.f,255.f));
@@ -287,6 +298,68 @@ void drawDialogue() {
 // During a Ctrl step the scene, message box and text appear on
 // successive ticks. The spinning advance icon stays hidden.
 bool fastStep() const { return pc.force && automatic==2; }
+// MACROSYS 95 uses the scene itself as the page.  Its text stream carries
+// small layout commands instead of the normal dialogue-window geometry.  Keep
+// those commands out of the glyph texture and apply them at the exact byte
+// offset recorded while the SC3 string was decoded.
+void drawFullMessageText() {
+    if (pc.body.empty())
+        return;
+    float x = 0, y = 0, size = 48, width = 1920;
+    bool center = false;
+    const u32 tint = white;
+    vector<TextDirective> events;
+    size_t bodyStart = 0;
+    for (size_t i = 0; i < player.text.size();) {
+        u8 c = u8(player.text[i]);
+        if (c == 2) {
+            bodyStart = i + 1;
+            break;
+        }
+        i += c >= 128 || c == 4 ? 2 : 1;
+    }
+    if (player.chapter) {
+        auto it = player.chapter->typography.find(player.currentLine);
+        if (it != player.chapter->typography.end()) {
+            for (const auto &event : it->second) {
+                if (event.offset >= bodyStart)
+                    events.push_back({event.offset - u32(bodyStart), event.kind, event.value});
+            }
+        }
+    }
+    size_t eventIndex = 0, begin = 0, pos = 0;
+    auto paint = [&](size_t end) {
+        if (end <= begin)
+            return;
+        string run = pc.body.substr(begin, end - begin);
+        if (!run.empty())
+            pcText(run, center ? 0.f : x, y, size, center ? 1920.f : width, tint, center);
+    };
+    auto apply = [&](const TextDirective &event) {
+        switch (event.kind) {
+        case TextDirective::Down: y += event.value; break;
+        case TextDirective::Left: x += event.value; break;
+        case TextDirective::Position: x = event.value; break;
+        case TextDirective::Size: size = clamp(48.f * event.value / 1000.f, 16.f, 96.f); break;
+        case TextDirective::Center: center = true; break;
+        case TextDirective::Wait: break;
+        }
+    };
+    while (pos < pc.body.size()) {
+        while (eventIndex < events.size() && events[eventIndex].offset == pos) {
+            paint(pos);
+            apply(events[eventIndex++]);
+            u8 c = u8(pc.body[pos]);
+            pos += c == 12 || c == 17 || c == 18 || c == 19 ? 3 : 1;
+            begin = pos;
+        }
+        if (pos >= pc.body.size())
+            break;
+        u8 c = u8(pc.body[pos]);
+        pos += c >= 128 || c == 4 ? 2 : 1;
+    }
+    paint(pc.body.size());
+}
 void drawWords() {
     if (!stage.ready || hidden || (player.text.empty() && !phoneEvent() &&
         !(phoneTab() && player.menu==Player::Menu::Letter))) return;
@@ -295,6 +368,10 @@ void drawWords() {
             idleDialogue();
             if (callWindow()) callBox();
         }
+        return;
+    }
+    if (player.window == Player::MessageWindow::Full) {
+        drawFullMessageText();
         return;
     }
     drawMessageText(pc.speaker,pc.body,white,true);

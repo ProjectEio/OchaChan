@@ -23,7 +23,7 @@ class ReleaseTests(unittest.TestCase):
             (project / 'lib/core/models.dart').write_text(
                 "const appVersion = '1.0.1';\nconst appBuild = 10001;\n")
             (project / 'pubspec.yaml').write_text('version: 1.0.1+10001\n')
-            for file in ('sdk/root.pub', 'sdk/README.md', 'sdk/signing.md', 'tools/signing.py', 'tools/plugin_manifest.py'):
+            for file in ('sdk/root.pub', 'tools/signing.py', 'tools/plugin_manifest.py'):
                 path = project / file
                 path.parent.mkdir(exist_ok=True)
                 path.write_text(file)

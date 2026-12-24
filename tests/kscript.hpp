@@ -54,7 +54,7 @@ static void playKscript(ocha::Engine &host, const fs::path &root) {
                 input.type = OCHA_TOUCH;
                 input.phase = OCHA_PHASE_UP;
                 host.dispatch(input);
-                return ocha::test::frameJson(host, 1, .1f);
+                return game.frame(.1f);
             };
             auto miss = tap(645, 418);
             assert(miss.find("Sea") == string::npos);

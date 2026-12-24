@@ -14,7 +14,8 @@ int main(int argc, char **argv) {
     auto info = host.analyze(argv[2], false);
     assert(info.find("engine_id\ttaskforce\n") != info.npos &&
            info.find("playable\tyes\n") != info.npos);
-    host.open(argv[2]);
+    TrialDisplay display(host);
+    display.open(argv[2]);
     taskforce::Assets data;
     auto base = string(argv[2]) + "/data/Game/";
     assert(data.load(base + "taskforce.xml", base + "musume_trial.dat"));
@@ -49,12 +50,11 @@ int main(int argc, char **argv) {
         return false;
     };
     bool unlocked = opening(origin);
-    TrialDisplay display(host);
     display.muteTaskforce();
     display.attach(false);
     float tick = .1f;
     auto frame = [&]() {
-        auto json = ocha::test::frameJson(host, 1, tick);
+        auto json = display.frame(tick);
         display.consume();
         assert(json.find("无法解码") == string::npos && json.find("执行状态无效") == string::npos &&
                json.find("解码失败") == string::npos && json.find("资源缺失") == string::npos);
@@ -115,7 +115,7 @@ int main(int argc, char **argv) {
     // Compare the VM's blocking states to actual input delivered through the
     // SDK, including five-day schedules and the final quit. No frames, labels
     // or script strings are written to disk.
-    host.open(argv[2]);
+    display.open(argv[2]);
     tick = 0;
     auto menu = key("F10");
     if (menu.find("语音    开") != string::npos) {

@@ -72,6 +72,17 @@ int main(int argc, char **argv) {
     assert(string_view(listFiles(scan.fileIndex, ".ARC")) == "nested/Game.ARC\n");
     assert(scan.opens == 4);
 
+    assert(string_view(listFiles(scan.fileIndex, "")).empty());
+    Scan bare(plan, dir, 100);
+    bare.visit("Root.1/HD/Scenario/0000");
+    bare.visit("Root.1/HD/BV0200");
+    bare.visit("Root.1/HD/BV0200.xs2");
+    bare.visit("../HD/0000");
+    assert(string_view(listFiles(bare.fileIndex, "")) ==
+           "Root.1/HD/Scenario/0000\nRoot.1/HD/BV0200\n");
+    assert(string_view(listFiles(bare.fileIndex, "bv0200")) == "Root.1/HD/BV0200\n");
+    assert(!listFiles(bare.fileIndex, nullptr) && bare.opens == 0);
+
     Scan other(plan, dir, 100);
     other.visit("config.ini");
     other.visit("nested/Game.ARC");

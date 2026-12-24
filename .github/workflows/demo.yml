@@ -144,7 +144,12 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           sha256sum --check SHA256SUMS.txt
+          mkdir -p ocha-bundle
+          gh release download --repo ProjectEio/OchanChan-Plugin --pattern '*.ocha' --dir ocha-bundle
+          gh release download --repo ProjectEio/OchanChan-Plugin --pattern 'SHA256SUMS.txt' --dir ocha-bundle || true
+          (cd ocha-bundle && zip -0 -r ../plugins-ocha.zip .)
+          sha256sum plugins-ocha.zip >> SHA256SUMS.txt
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --prerelease \
             --title "Ocha Chan $TAG" \
-            --notes 'Android 14 及以上，ARM64。APK 使用临时开发签名。商店提供签名插件。plugins.zip 内为开发调试包，需开启开发者模式方可手动导入。' \
-            Ocha.apk sdk.zip plugins.zip SHA256SUMS.txt
+            --notes 'Android 14 及以上，ARM64。APK 使用临时开发签名。plugins-ocha.zip 内含已签名的 .ocha 引擎插件合集。plugins.zip 内为开发调试包，需开启开发者模式方可手动导入。' \
+            Ocha.apk sdk.zip plugins.zip plugins-ocha.zip SHA256SUMS.txt

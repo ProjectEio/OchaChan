@@ -355,7 +355,7 @@ class Storage {
   }
 
   String install(String path, {bool direct = false}) {
-    requireTrust(developerMode, '普通模式仅允许安装已签名的 .ocha 插件');
+    requireTrust(developerMode, '仅支持已签名的 .ocha 插件');
     if (direct || path.toLowerCase().endsWith(_binaryExt)) {
       return _install(
         (stage) => _stageBinary(path, stage, direct),

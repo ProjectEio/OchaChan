@@ -6,6 +6,7 @@
 #include <new>
 #include <stdexcept>
 #include <string_view>
+#include <utility>
 
 namespace ocha {
 
@@ -22,8 +23,20 @@ enum FrameFlags : int {
 constexpr unsigned TimerShift = 8;
 
 struct FrameBuffer {
-    uint8_t *data;
-    size_t length, capacity;
+    uint8_t *data = nullptr;
+    size_t length = 0, capacity = 0;
+
+    FrameBuffer() = default;
+    FrameBuffer(FrameBuffer &&other) noexcept
+        : data(std::exchange(other.data, nullptr)), length(std::exchange(other.length, 0)),
+          capacity(std::exchange(other.capacity, 0)) {}
+    ~FrameBuffer() { std::free(data); }
+
+    // Transfer ownership to the FFI caller, which releases it with ocha_release.
+    [[nodiscard]] uint8_t *release() noexcept {
+        length = capacity = 0;
+        return std::exchange(data, nullptr);
+    }
 
     void append(const void *source, size_t bytes) {
         if (bytes > capacity - length) grow(bytes);

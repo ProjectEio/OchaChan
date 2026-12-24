@@ -159,11 +159,16 @@ Fields readIndex(const string &root, detection::Scan &scan) {
 } // namespace
 
 struct Module {
-    string dir, soPath, id, name, kind, description, version;
+    string dir, soPath, id, name, description, version;
     ElfModule binary;
     OchaPlugin api{};
     OchaHost session{};
-    bool hasEvents = false;
+
+    bool hasEvents() const {
+        return any_of(api.events + 1, api.events + OCHA_EVENT_COUNT, [](auto fn) { return fn != nullptr; });
+    }
+
+    string_view kind() const { return api.kind == OCHA_ENGINE ? "engine" : "plugin"; }
 
     void release() noexcept {
         if (session.instance) api.destroy(session.instance);
@@ -186,7 +191,7 @@ struct Module {
     }
 
     string catalogRow() const {
-        return kind + "s\t" + id + "\t" + name + "\t" + description + "\t" + version + "\t" + clean(soPath);
+        return string(kind()) + "s\t" + id + "\t" + name + "\t" + description + "\t" + version + "\t" + clean(soPath);
     }
 
     Fields readManifest(const string &path) {
@@ -216,16 +221,12 @@ struct Module {
             require(expectedId == api.id, "插件 ID 不匹配 " + expectedId);
         id = api.id;
         require(bool(api.create) == bool(api.destroy), id + " 必须同时注册创建和销毁回调");
-        for (int type = 1; type < OCHA_EVENT_COUNT; ++type)
-            hasEvents |= api.events[type] != nullptr;
-        if (api.kind == OCHA_ENGINE && api.runtime && *api.runtime && api.parse && !detectors.empty())
-            kind = "engine";
-        else if (api.kind == OCHA_EXTENSION && detectors.empty() && (hasEvents || api.text))
-            kind = "plugin";
-        else
-            throw runtime_error("插件类型或必需回调无效 " + id);
+        const bool valid = api.kind == OCHA_ENGINE
+            ? api.runtime && *api.runtime && api.parse && !detectors.empty()
+            : api.kind == OCHA_EXTENSION && detectors.empty() && (api.text || hasEvents());
+        require(valid, "插件类型或必需回调无效 " + id);
         if (!expectedKind.empty())
-            require(expectedKind == kind, "插件类型与清单不匹配 " + id);
+            require(expectedKind == kind(), "插件类型与清单不匹配 " + id);
     }
 
     Module(const string &base, const string &key) : dir(base + "/plugins/" + key), id(key) {
@@ -510,7 +511,7 @@ void Engine::updateFrame(float dt) {
 
     // Retiring a pressed command must balance its down event even if the
     // widget disappears before the user lifts their finger.
-    if (panelChange_ && !heldActions_.empty()) {
+    if (panelChange_ == PanelChanged) {
         erase_if(heldActions_, [&](const auto &key) {
             if (hasAction(key.first)) return false;
             OchaEvent cancel{};
@@ -524,18 +525,17 @@ void Engine::updateFrame(float dt) {
     }
     if (texts_.size() != textCount_) {
         texts_.resize(textCount_);
-        textChanged_ = true;
+        frameFlags_ |= TextChanged;
     }
     if (panelChange_ && runner) ++revision_;
 }
 
 void Engine::finishFrame() {
     notifications_.clear();
-    animation_ = -1;
     timerMs_ = 0;
-    if (textChanged_)
+    if (frameFlags_ & TextChanged)
         for (auto &t : texts_) t.changed = 0;
-    modal_ = textChanged_ = fontChanged_ = false;
+    frameFlags_ = 0;
     panelChange_ = 0;
 }
 
@@ -566,9 +566,8 @@ void Engine::writePanel(FrameBuffer &out) const {
 int Engine::framePacket(FrameBuffer &out, float dt) {
     out.length = 0;
     updateFrame(dt);
-    int flags = (animation_ == 1 ? Animating : 0) | (modal_ ? Modal : 0) | (timerMs_ << TimerShift);
-    if (textChanged_) {
-        flags |= TextChanged;
+    int flags = frameFlags_ | (timerMs_ << TimerShift);
+    if (flags & TextChanged) {
         out.number(static_cast<uint32_t>(texts_.size()));
         for (const auto &t : texts_) {
             out.append(&t.changed, 1);
@@ -581,8 +580,7 @@ int Engine::framePacket(FrameBuffer &out, float dt) {
             if (t.changed & 64) out.text(t.text);
         }
     }
-    if (fontChanged_) {
-        flags |= FontChanged;
+    if (flags & FontChanged) {
         out.append(&font_.offset, sizeof(font_.offset));
         out.number(font_.length);
         out.text(font_.file);
@@ -787,10 +785,11 @@ void Engine::notify(OchaNotice notice, const char *value) {
     const char *text = value ? value : "";
     switch (notice) {
     case OCHA_NOTICE_ANIMATING:
-        animation_ = string_view(text) == "1";
+        if (string_view(text) == "1") frameFlags_ |= Animating;
+        else frameFlags_ &= ~Animating;
         return;
     case OCHA_NOTICE_MODAL:
-        modal_ = true;
+        frameFlags_ |= Modal;
         return;
     case OCHA_NOTICE_TIMER: {
         int ms;
@@ -817,7 +816,7 @@ void Engine::setFont(const char *file, uint64_t offset, unsigned length) {
         if (font_.length == length && font_.offset == offset && font_.file == file) return;
         font_ = {file, offset, length};
     }
-    fontChanged_ = true;
+    frameFlags_ |= FontChanged;
 }
 
 void Engine::drawText(bool centered, float x, float y, float size, float maxW, unsigned argb, const char *utf8) {
@@ -843,7 +842,7 @@ void Engine::drawText(bool centered, float x, float y, float size, float maxW, u
     update(16, row.maxW, maxW);
     update(32, row.argb, argb);
     update(64, row.text, utf8);
-    if (row.changed) textChanged_ = true;
+    if (row.changed) frameFlags_ |= TextChanged;
 }
 
 void Engine::bindControls() {
@@ -904,23 +903,22 @@ string Engine::catalog() const {
 void Engine::writeFormatsTlv(FrameBuffer &out) const {
     uint32_t total = 0;
     for (const auto &m : modules) total += static_cast<uint32_t>(m->formats.size());
-    FrameBuffer body{};
-    try {
-        body.number(total);
-        for (const auto &m : modules) {
-            for (const auto &[file, bytes] : m->formats) {
-                writeTlvText(body, m->id);
-                writeTlvText(body, m->name);
-                writeTlvText(body, file);
-                writeTlvBytes(body, bytes);
-            }
+
+    // Reserve the envelope and patch its length by offset, since append can reallocate.
+    writeTlv(out, TlvFormats, {});
+    const size_t start = out.length;
+    out.number(total);
+    for (const auto &m : modules) {
+        for (const auto &[file, bytes] : m->formats) {
+            writeTlv(out, TlvText, m->id);
+            writeTlv(out, TlvText, m->name);
+            writeTlv(out, TlvText, file);
+            writeTlv(out, TlvBytes, bytes);
         }
-        writeTlv(out, TlvFormats, body.data, body.length);
-    } catch (...) {
-        free(body.data);
-        throw;
     }
-    free(body.data);
+    if (out.length - start > UINT32_MAX) throw length_error("oversize format list");
+    const auto size = static_cast<uint32_t>(out.length - start);
+    std::memcpy(out.data + start - sizeof(size), &size, sizeof(size));
 }
 
 void Engine::moduleError(const Module &module, const char *stage) const {
@@ -968,7 +966,7 @@ bool Engine::tryEntry(Module *m, const detection::Match &match, const Fields &in
         throw runtime_error(m->name + " 返回无效解析结果");
     }
     if (rule.page == OCHA_NATIVE) {
-        if (m->hasEvents) runner = m;
+        if (m->hasEvents()) runner = m;
         return true;
     }
     // Keep the chosen artwork, but do not publish a native launch entry for a web page.
@@ -985,14 +983,14 @@ bool Engine::tryEntry(Module *m, const detection::Match &match, const Fields &in
 }
 
 // A module's native entry takes precedence over its local HTML exports.
-// OCHA_INDEX_ONLY is a selection too. Only a decline tries the next candidate.
-Module *Engine::selectCandidate(const detection::Scan &scan, const Fields &initial) {
+// OCHA_INDEX_ONLY is a selection too. Only a decline tries the next module.
+Module *Engine::selectModule(const detection::Scan &scan, const Fields &initial) {
     for (size_t i = 0; i < modules.size(); ++i) {
         auto *module = modules[i].get();
         const auto &match = scan.matches[i];
         if (match.rule && tryEntry(module, match, initial)) return module;
-        const auto pages = scan.pageCandidates.find(i);
-        if (pages == scan.pageCandidates.end()) continue;
+        const auto pages = scan.pageMatches.find(i);
+        if (pages == scan.pageMatches.end()) continue;
         for (const auto &page : pages->second)
             if (tryEntry(module, page, initial)) return module;
     }
@@ -1013,7 +1011,7 @@ void Engine::selectRunner(const string &path, bool rescan) {
     hasHtml_ = scan.hasHtml;
     fileIndex_ = std::move(scan.fileIndex);
 
-    auto *selected = selectCandidate(scan, initial);
+    auto *selected = selectModule(scan, initial);
     if (!selected) fields = initial;
     if (!runner) {
         controls_.clear();
