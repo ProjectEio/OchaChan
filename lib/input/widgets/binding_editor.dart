@@ -31,7 +31,7 @@ Future<String?> readInputKey(
       onKeyEvent: (node, event) {
         if (reservedKey(event.logicalKey)) return KeyEventResult.ignored;
         if (event is KeyDownEvent && ModalRoute.of(ctx)?.isCurrent == true) {
-          Navigator.pop(ctx, physicalCode(event.physicalKey));
+          Navigator.pop(ctx, eventCode(event));
         }
         return KeyEventResult.handled;
       },
@@ -96,7 +96,8 @@ class _ChordFieldState extends State<_ChordField> {
     final values = _tokens(widget.controller.text)
         .where((s) => s.isNotEmpty)
         .toList();
-    if (!values.remove(code) && values.length < InputSpec.maxChord) values.add(code);
+    if (!values.remove(code) && values.length < InputSpec.maxChord)
+      values.add(code);
     widget.controller.text = values.join(' + ');
   }
 
@@ -148,7 +149,9 @@ class _ChordFieldState extends State<_ChordField> {
                                   ? Theme.of(context).colorScheme.primary
                                   : OchaPalette.inset,
                             ),
-                            onPressed: !keys.contains(code) && keys.length >= InputSpec.maxChord
+                            onPressed:
+                                !keys.contains(code) &&
+                                    keys.length >= InputSpec.maxChord
                                 ? null
                                 : () => _toggle(code),
                             child: FittedBox(
@@ -218,12 +221,12 @@ class ButtonIdentity extends StatelessWidget {
 Future<ButtonEdit?> editPluginButton(
   BuildContext context,
   PluginPanel panel,
-  int action,
+  PluginAction action,
   ButtonEdit current,
 ) {
   final form = GlobalKey<FormState>();
-  final target = panel.target(action);
-  final original = panel.actions[action]!;
+  final target = action.target;
+  final original = action.label;
   var name = current.label ?? '';
   var hidden = current.hidden;
   final codes = TextEditingController(
@@ -239,7 +242,7 @@ Future<ButtonEdit?> editPluginButton(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text('编辑游戏按键', style: Theme.of(ctx).textTheme.titleLarge),
-            ButtonIdentity(panel.buttonIds[action]!),
+            ButtonIdentity(action.buttonId!),
             TextFormField(
               initialValue: name,
               maxLength: InputSpec.maxLabel,
@@ -285,10 +288,13 @@ Future<ButtonEdit?> editPluginButton(
   );
 }
 
+/// Closing the sheet cancels. A confirmed change with no button deletes it.
+typedef OverlayChange = ({OverlayKey? button});
+
 Widget _newButtonId(
   OverlayKey initial,
-  Set<String> usedIds,
-  ValueChanged<String> onChanged,
+  Iterable<String> usedIds,
+  ValueChanged<String> onSaved,
 ) => TextFormField(
   key: const ValueKey('new-button-id'),
   autocorrect: false,
@@ -305,270 +311,325 @@ Widget _newButtonId(
     if (usedIds.contains(id)) return '此布局已使用该 ID';
     return null;
   },
-  onChanged: (v) => onChanged(v.trim().isEmpty ? initial.id : v.trim()),
+  onSaved: (text) {
+    final id = text?.trim() ?? '';
+    onSaved(id.isEmpty ? initial.id : id);
+  },
 );
 
-Future<OverlayKey?> _editPad(
+Widget _dimension(
+  String name,
+  double value,
+  ValueChanged<double> change, {
+  double min = 28,
+  double max = 200,
+}) => Row(
+  children: [
+    Text(name, style: noteStyle),
+    Expanded(
+      child: Slider(
+        value: value,
+        min: min,
+        max: max,
+        onChanged: (v) => change(v.roundToDouble()),
+      ),
+    ),
+    Text('${value.round()}', style: noteStyle),
+  ],
+);
+
+Future<OverlayChange?> _overlayForm(
   BuildContext context,
-  OchaContainer item,
-  OverlayKey key,
-  bool adding,
-  Set<String> usedIds,
-  PluginPanel? panel,
-) {
+  OverlayKey initial,
+  Iterable<String>? usedIds, {
+  required List<Widget> Function(BuildContext, StateSetter) fields,
+  required OverlayKey Function(String id, String label) buildButton,
+}) {
   final form = GlobalKey<FormState>();
-  var id = key.id;
-  var label = key.label;
-  var size = key.width;
-  var mapping = key.pad!;
-  final directions = {...key.directions};
-  return showOchaSheet<OverlayKey>(
+  final pad = initial.pad != null;
+  final name = pad ? '方向盘' : '按键';
+  var id = initial.id;
+  late String label;
+
+  void submit(BuildContext ctx) {
+    final state = form.currentState!;
+    if (!state.validate()) return;
+    state.save();
+    Navigator.pop<OverlayChange>(ctx, (button: buildButton(id, label)));
+  }
+
+  return showOchaSheet<OverlayChange>(
     context,
     StatefulBuilder(
-      builder: (ctx, update) {
-        return Form(
-          key: form,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text('八向方向盘', style: Theme.of(ctx).textTheme.titleLarge),
-              if (adding)
-                _newButtonId(key, usedIds, (v) => id = v)
-              else
-                ButtonIdentity(key.buttonId),
-              TextFormField(
-                initialValue: label,
-                maxLength: InputSpec.maxLabel,
-                decoration: const InputDecoration(labelText: '管理列表名称'),
-                validator: (v) =>
-                    v == null || v.trim().isEmpty ? '请输入名称' : null,
-                onChanged: (v) => label = v.trim(),
+      builder: (ctx, update) => Form(
+        key: form,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              usedIds == null ? '编辑$name' : '添加$name',
+              style: Theme.of(ctx).textTheme.titleLarge,
+            ),
+            if (usedIds == null)
+              ButtonIdentity(initial.buttonId)
+            else
+              _newButtonId(initial, usedIds, (value) => id = value),
+            TextFormField(
+              initialValue: initial.label,
+              maxLength: InputSpec.maxLabel,
+              decoration: InputDecoration(
+                labelText: pad ? '管理列表名称' : '显示名称',
+                hintText: pad ? null : '如「保存」',
               ),
-              const SizedBox(height: 8),
-              const Text('滑动切换方向，斜推同时按下两个键。', style: noteStyle),
-              const SizedBox(height: 20),
-              SegmentedButton<String>(
-                showSelectedIcon: false,
-                segments: const [
-                  ButtonSegment(value: 'arrows', label: Text('方向键')),
-                  ButtonSegment(value: 'wasd', label: Text('W A S D')),
-                ],
-                selected: {mapping},
-                onSelectionChanged: (v) => update(() => mapping = v.single),
-              ),
-              ExpansionTile(
-                tilePadding: EdgeInsets.zero,
-                title: const Text('单独映射方向', style: titleStyle),
-                subtitle: Text(
-                  directions.isEmpty
-                      ? '未设置的方向跟随上方预设'
-                      : '已自定义 ${directions.length} 个方向',
-                  style: noteStyle,
+              validator: (v) => v == null || v.trim().isEmpty ? '请输入名称' : null,
+              onSaved: (v) => label = v!.trim(),
+            ),
+            ...fields(ctx, update),
+            const SizedBox(height: 10),
+            FilledButton(onPressed: () => submit(ctx), child: const Text('确定')),
+            if (usedIds == null)
+              TextButton(
+                onPressed: () =>
+                    Navigator.pop<OverlayChange>(ctx, (button: null)),
+                child: Text(
+                  '删除$name',
+                  style: const TextStyle(color: OchaPalette.danger),
                 ),
-                children: [
-                  for (final d in PadDirection.values)
-                    ListTile(
-                      key: ValueKey('direction/${d.name}'),
-                      contentPadding: EdgeInsets.zero,
-                      leading: Text(d.label, style: titleStyle),
-                      title: Text(
-                        directions[d.name]?.join(' + ') ?? d.code(mapping),
-                        style: titleStyle,
-                      ),
-                      trailing: directions.containsKey(d.name)
-                          ? IconButton(
-                              tooltip: '还原${d.label}方向',
-                              onPressed: () =>
-                                  update(() => directions.remove(d.name)),
-                              icon: const Icon(Icons.restore_rounded),
-                            )
-                          : const Icon(Icons.edit_outlined, size: 18),
-                      onTap: () async {
-                        final selected = await _pickKeys(
-                          ctx,
-                          item,
-                          _Picker.target,
-                          panel: panel,
-                          initial: directions[d.name] ?? const [],
-                        );
-                        if (ctx.mounted && selected != null) {
-                          update(
-                            () =>
-                                directions[d.name] = InputSpec.chord(selected),
-                          );
-                        }
-                      },
-                    ),
-                ],
               ),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  const Text('直径', style: noteStyle),
-                  Expanded(
-                    child: Slider(
-                      value: size,
-                      min: 92,
-                      max: 200,
-                      onChanged: (v) => update(() => size = v.roundToDouble()),
-                    ),
-                  ),
-                  Text('${size.round()}', style: noteStyle),
-                ],
-              ),
-              const SizedBox(height: 12),
-              FilledButton(
-                onPressed: () {
-                  if (!form.currentState!.validate()) return;
-                  Navigator.pop(
-                    ctx,
-                    OverlayKey(
-                      id: id,
-                      hidden: key.hidden,
-                      label: label,
-                      x: key.x,
-                      y: key.y,
-                      landscape: key.landscape,
-                      width: size,
-                      circle: true,
-                      pad: mapping,
-                      directions: Map.unmodifiable(directions),
-                    ),
-                  );
-                },
-                child: const Text('确定'),
-              ),
-              if (!adding)
-                TextButton(
-                  onPressed: () => Navigator.pop(
-                    ctx,
-                    const OverlayKey(id: '', label: '', x: 0, y: 0),
-                  ),
-                  child: const Text(
-                    '删除方向盘',
-                    style: TextStyle(color: OchaPalette.danger),
-                  ),
-                ),
-            ],
-          ),
-        );
-      },
+          ],
+        ),
+      ),
     ),
   );
 }
 
-Future<OverlayKey?> editOverlayKey(
+Future<OverlayChange?> _editPad(
+  BuildContext context,
+  OchaContainer item,
+  OverlayKey key,
+  Iterable<String>? usedIds,
+  PluginPanel? panel,
+) {
+  var size = key.width;
+  var mapping = key.pad!;
+  final directions = {...key.directions};
+  return _overlayForm(
+    context,
+    key,
+    usedIds,
+    fields: (ctx, update) => [
+      const SizedBox(height: 8),
+      const Text('滑动切换方向，斜推同时按下两个键。', style: noteStyle),
+      const SizedBox(height: 20),
+      SegmentedButton<String>(
+        showSelectedIcon: false,
+        segments: const [
+          ButtonSegment(value: 'arrows', label: Text('方向键')),
+          ButtonSegment(value: 'wasd', label: Text('W A S D')),
+        ],
+        selected: {mapping},
+        onSelectionChanged: (v) => update(() => mapping = v.single),
+      ),
+      ExpansionTile(
+        tilePadding: EdgeInsets.zero,
+        title: const Text('单独映射方向', style: titleStyle),
+        subtitle: Text(
+          directions.isEmpty ? '未设置的方向跟随上方预设' : '已自定义 ${directions.length} 个方向',
+          style: noteStyle,
+        ),
+        children: [
+          for (final d in PadDirection.values)
+            ListTile(
+              key: ValueKey('direction/${d.name}'),
+              contentPadding: EdgeInsets.zero,
+              leading: Text(d.label, style: titleStyle),
+              title: Text(
+                directions[d.name]?.join(' + ') ?? d.code(mapping),
+                style: titleStyle,
+              ),
+              trailing: directions.containsKey(d.name)
+                  ? IconButton(
+                      tooltip: '还原${d.label}方向',
+                      onPressed: () => update(() => directions.remove(d.name)),
+                      icon: const Icon(Icons.restore_rounded),
+                    )
+                  : const Icon(Icons.edit_outlined, size: 18),
+              onTap: () async {
+                final selected = await _pickKeys(
+                  ctx,
+                  item,
+                  _Picker.target,
+                  panel: panel,
+                  initial: directions[d.name] ?? const [],
+                );
+                if (ctx.mounted && selected != null) {
+                  update(() => directions[d.name] = InputSpec.chord(selected));
+                }
+              },
+            ),
+        ],
+      ),
+      const SizedBox(height: 12),
+      _dimension('直径', size, (value) => update(() => size = value), min: 92),
+    ],
+    buildButton: (id, label) => OverlayKey(
+      id: id,
+      hidden: key.hidden,
+      label: label,
+      x: key.x,
+      y: key.y,
+      landscape: key.landscape,
+      width: size,
+      circle: true,
+      pad: mapping,
+      directions: Map.unmodifiable(directions),
+    ),
+  );
+}
+
+Future<OverlayChange?> editOverlayKey(
   BuildContext context,
   OchaContainer item,
   OverlayKey initial, {
-  bool adding = false,
-  Set<String> usedIds = const {},
+  Iterable<String>? usedIds,
   PluginPanel? panel,
-}) async {
-  if (initial.pad != null)
-    return _editPad(context, item, initial, adding, usedIds, panel);
-  final form = GlobalKey<FormState>();
-  var id = initial.id;
-  var label = initial.label;
+}) {
+  if (initial.pad != null) {
+    return _editPad(context, item, initial, usedIds, panel);
+  }
   var width = initial.width, height = initial.height;
   var circle = initial.circle;
   final codes = TextEditingController(text: initial.keys.join(' + '));
-  return showOchaSheet<OverlayKey>(
+  return _overlayForm(
     context,
-    StatefulBuilder(
-      builder: (ctx, update) {
-        Widget dimension(
-          String name,
-          double value,
-          double max,
-          ValueChanged<double> change,
-        ) => Row(
+    initial,
+    usedIds,
+    fields: (ctx, update) => [
+      _ChordField(codes, item, panel: panel),
+      SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        title: const Text('圆形按键', style: titleStyle),
+        value: circle,
+        onChanged: (v) => update(() => circle = v),
+      ),
+      _dimension(circle ? '直径' : '宽度', width, (v) => update(() => width = v)),
+      if (!circle)
+        _dimension('高度', height, (v) => update(() => height = v), max: 160),
+    ],
+    buildButton: (id, label) => OverlayKey(
+      id: id,
+      hidden: initial.hidden,
+      label: label,
+      x: initial.x,
+      y: initial.y,
+      landscape: initial.landscape,
+      width: width,
+      height: height,
+      circle: circle,
+      keys: InputSpec.chord(_tokens(codes.text)),
+    ),
+  );
+}
+
+typedef _BindingChange = ({String code, List<String>? keys});
+
+Future<_BindingChange?> _editBinding(
+  BuildContext context,
+  OchaContainer item,
+  PluginPanel? panel,
+  String? source,
+) {
+  final form = GlobalKey<FormState>();
+  final input = GlobalKey<FormFieldState<String>>();
+  final bindings = item.profile.bindings;
+  final target = TextEditingController(text: bindings[source]?.join(' + '));
+
+  String? validate(String? value) {
+    final code = value?.trim() ?? '';
+    if (!InputSpec.validKey(code)) return '请输入有效键名';
+    if (source == null && bindings.containsKey(code)) return '输入键已绑定';
+    return null;
+  }
+
+  Future<void> select(BuildContext ctx, {bool record = false}) async {
+    FocusScope.of(ctx).unfocus();
+    final code = record
+        ? await readInputKey(ctx)
+        : (await _pickKeys(ctx, item, _Picker.source))?.single;
+    if (ctx.mounted && code != null) input.currentState?.didChange(code);
+  }
+
+  void submit(BuildContext ctx) {
+    if (!form.currentState!.validate()) return;
+    final code = input.currentState!.value!.trim();
+    final keys = InputSpec.chord(_tokens(target.text));
+    Navigator.pop<_BindingChange>(ctx, (code: code, keys: keys));
+  }
+
+  return showOchaSheet<_BindingChange>(
+    context,
+    Builder(
+      builder: (ctx) => Form(
+        key: form,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(name, style: noteStyle),
-            Expanded(
-              child: Slider(
-                value: value,
-                min: 28,
-                max: max,
-                onChanged: (v) => update(() => change(v.roundToDouble())),
+            Text(
+              source == null ? '添加绑定' : '编辑绑定',
+              style: Theme.of(ctx).textTheme.titleLarge,
+            ),
+            const SizedBox(height: 16),
+            TextFormField(
+              key: input,
+              initialValue: source,
+              readOnly: source != null,
+              autocorrect: false,
+              enableSuggestions: false,
+              validator: validate,
+              decoration: InputDecoration(
+                prefixIcon: source != null
+                    ? null
+                    : IconButton(
+                        tooltip: '选择输入键',
+                        icon: const Icon(Icons.grid_view_rounded, size: 20),
+                        onPressed: () => select(ctx),
+                      ),
+                suffixIcon: source != null
+                    ? null
+                    : IconButton(
+                        tooltip: '识别输入键',
+                        icon: const Icon(Icons.keyboard_alt_outlined),
+                        onPressed: () => select(ctx, record: true),
+                      ),
+                labelText: '输入键',
+                hintText: 'KeyW、GamepadA 或 ArrowUp',
               ),
             ),
-            Text('${value.round()}', style: noteStyle),
+            const SizedBox(height: 12),
+            _ChordField(target, item, panel: panel),
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: Text(
+                panel == null || panel.actions.isEmpty
+                    ? '插件动作使用 action:插件名:数字ID 格式。'
+                    : '点「选键」添加插件动作，可与其他按键组合。',
+                style: noteStyle,
+              ),
+            ),
+            FilledButton(onPressed: () => submit(ctx), child: const Text('确定')),
+            if (source != null)
+              TextButton(
+                onPressed: () => Navigator.pop<_BindingChange>(ctx, (
+                  code: source,
+                  keys: null,
+                )),
+                child: const Text('删除绑定'),
+              ),
           ],
-        );
-        return Form(
-          key: form,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                adding ? '添加按键' : '编辑按键',
-                style: Theme.of(ctx).textTheme.titleLarge,
-              ),
-              if (adding)
-                _newButtonId(initial, usedIds, (v) => id = v)
-              else
-                ButtonIdentity(initial.buttonId),
-              TextFormField(
-                initialValue: label,
-                maxLength: InputSpec.maxLabel,
-                decoration: const InputDecoration(
-                  labelText: '显示名称',
-                  hintText: '如「保存」',
-                ),
-                validator: (v) =>
-                    v == null || v.trim().isEmpty ? '请输入名称' : null,
-                onChanged: (v) => label = v.trim(),
-              ),
-              _ChordField(codes, item, panel: panel),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('圆形按键', style: titleStyle),
-                value: circle,
-                onChanged: (v) => update(() => circle = v),
-              ),
-              dimension(circle ? '直径' : '宽度', width, 200, (v) => width = v),
-              if (!circle) dimension('高度', height, 160, (v) => height = v),
-              const SizedBox(height: 10),
-              FilledButton(
-                onPressed: () {
-                  if (!form.currentState!.validate()) return;
-                  final keys = InputSpec.chord(_tokens(codes.text));
-                  Navigator.pop(
-                    ctx,
-                    OverlayKey(
-                      id: id,
-                      hidden: initial.hidden,
-                      label: label,
-                      x: initial.x,
-                      y: initial.y,
-                      landscape: initial.landscape,
-                      width: width,
-                      height: height,
-                      circle: circle,
-                      keys: keys,
-                    ),
-                  );
-                },
-                child: const Text('确定'),
-              ),
-              if (!adding)
-                TextButton(
-                  onPressed: () => Navigator.pop(
-                    ctx,
-                    const OverlayKey(id: '', label: '', x: 0, y: 0),
-                  ),
-                  child: const Text(
-                    '删除按键',
-                    style: TextStyle(color: OchaPalette.danger),
-                  ),
-                ),
-            ],
-          ),
-        );
-      },
+        ),
+      ),
     ),
   );
 }
@@ -578,232 +639,128 @@ Future<void> editBindings(
   OchaContainer item, {
   PluginPanel? panel,
   VoidCallback? onChanged,
-}) async {
-  var filter = '';
-  var clearCount = 0;
-  final names = panel?.targets ?? const <String, String>{};
-  await showOchaSheet<void>(
-    context,
-    StatefulBuilder(
-      builder: (ctx, update) {
-        final all = item.profile.bindings;
-        final searchable = all.length > 6 || filter.isNotEmpty;
-        final visible = all.entries.where((entry) {
-          final text = [
-            entry.key,
-            ...entry.value,
-            for (final code in entry.value)
-              if (names.containsKey(code)) names[code]!,
-          ];
-          return text
-              .join(' ')
-              .toLowerCase()
-              .contains(filter.trim().toLowerCase());
-        }).toList();
-        Future<void> change([String? source]) async {
-          FocusScope.of(ctx).unfocus();
-          final form = GlobalKey<FormState>();
-          final sourceField = GlobalKey<FormFieldState<String>>();
-          var code = source ?? '';
-          List<String> chosen = [];
-          final target = TextEditingController(
-            text: all[source]?.join(' + ') ?? '',
-          );
-          final result = await showOchaSheet<bool>(
-            ctx,
-            Builder(
-              builder: (inner) => Form(
-                key: form,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text(
-                      source == null ? '添加绑定' : '编辑绑定',
-                      style: Theme.of(inner).textTheme.titleLarge,
-                    ),
-                    const SizedBox(height: 16),
-                    TextFormField(
-                      key: sourceField,
-                      initialValue: code,
-                      readOnly: source != null,
-                      autocorrect: false,
-                      enableSuggestions: false,
-                      decoration: InputDecoration(
-                        prefixIcon: source != null
-                            ? null
-                            : IconButton(
-                                tooltip: '选择输入键',
-                                icon: const Icon(
-                                  Icons.grid_view_rounded,
-                                  size: 20,
-                                ),
-                                onPressed: () async {
-                                  FocusScope.of(inner).unfocus();
-                                  final keys = await _pickKeys(
-                                    inner,
-                                    item,
-                                    _Picker.source,
-                                  );
-                                  if (inner.mounted && keys != null) {
-                                    sourceField.currentState?.didChange(
-                                      keys.single,
-                                    );
-                                    code = keys.single;
-                                  }
-                                },
-                              ),
-                        suffixIcon: source != null
-                            ? null
-                            : IconButton(
-                                tooltip: '识别输入键',
-                                icon: const Icon(Icons.keyboard_alt_outlined),
-                                onPressed: () async {
-                                  FocusScope.of(inner).unfocus();
-                                  final key = await readInputKey(inner);
-                                  if (inner.mounted && key != null) {
-                                    sourceField.currentState?.didChange(key);
-                                    code = key;
-                                  }
-                                },
-                              ),
-                        labelText: '输入键',
-                        hintText: 'KeyW、GamepadA 或 ArrowUp',
-                      ),
-                      onChanged: (v) => code = v.trim(),
-                      validator: (_) => !InputSpec.validKey(code)
-                          ? '请输入有效键名'
-                          : source == null && all.containsKey(code)
-                          ? '输入键已绑定'
-                          : null,
-                    ),
-                    const SizedBox(height: 12),
-                    _ChordField(target, item, panel: panel),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                      child: Text(
-                        names.isEmpty
-                            ? '插件动作格式为 action:插件名:数字ID'
-                            : '在「选键」中可选择当前插件动作，可与其他键组合。',
-                        style: noteStyle,
-                      ),
-                    ),
-                    FilledButton(
-                      onPressed: () {
-                        if (form.currentState!.validate()) {
-                          chosen = _tokens(target.text);
-                          Navigator.pop(inner, true);
-                        }
-                      },
-                      child: const Text('确定'),
-                    ),
-                    if (source != null)
-                      TextButton(
-                        onPressed: () => Navigator.pop(inner, false),
-                        child: const Text('删除绑定'),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-          );
-          if (result == null || !ctx.mounted) return;
-          update(() {
-            if (result) {
-              item.profile.bindings[code] = InputSpec.chord(chosen);
-            } else {
-              item.profile.bindings.remove(code);
-            }
-          });
-          onChanged?.call();
-        }
+}) => showOchaSheet<void>(context, _BindingsSheet(item, panel, onChanged));
 
-        Widget binding(MapEntry<String, List<String>> entry) => ListTile(
-          contentPadding: EdgeInsets.zero,
-          title: Text(
-            '${entry.key}  →  ${entry.value.join(' + ')}',
-            style: titleStyle,
+class _BindingsSheet extends StatefulWidget {
+  const _BindingsSheet(this.item, this.panel, this.onChanged);
+  final OchaContainer item;
+  final PluginPanel? panel;
+  final VoidCallback? onChanged;
+
+  @override
+  State<_BindingsSheet> createState() => _BindingsSheetState();
+}
+
+class _BindingsSheetState extends State<_BindingsSheet> {
+  final _search = TextEditingController();
+  Map<String, List<String>> get bindings => widget.item.profile.bindings;
+  String? _label(String key) => widget.panel?.actions[key]?.label;
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  Future<void> _change([String? source]) async {
+    FocusScope.of(context).unfocus();
+    final result = await _editBinding(
+      context,
+      widget.item,
+      widget.panel,
+      source,
+    );
+    if (!mounted || result == null) return;
+    final (:code, :keys) = result;
+    setState(() {
+      if (keys == null) {
+        bindings.remove(code);
+      } else {
+        bindings[code] = keys;
+      }
+    });
+    widget.onChanged?.call();
+  }
+
+  Widget _binding(MapEntry<String, List<String>> entry) {
+    final labels = entry.value.map(_label).nonNulls.join(' · ');
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      title: Text(
+        '${entry.key}  →  ${entry.value.join(' + ')}',
+        style: titleStyle,
+      ),
+      subtitle: labels.isEmpty ? null : Text(labels, style: noteStyle),
+      trailing: const Icon(Icons.edit_outlined, size: 20),
+      onTap: () => _change(entry.key),
+    );
+  }
+
+  Widget _results() {
+    final filter = _search.text.trim().toLowerCase();
+    final visible = bindings.entries.where((entry) {
+      if (filter.isEmpty) return true;
+      return [
+        entry.key,
+        ...entry.value,
+        ...entry.value.map(_label).nonNulls,
+      ].join(' ').toLowerCase().contains(filter);
+    }).toList();
+    if (visible.isEmpty)
+      return const Center(child: Text('没有匹配的绑定', style: noteStyle));
+    return ListView.builder(
+      key: ValueKey(filter),
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      primary: false,
+      itemCount: visible.length,
+      itemBuilder: (_, i) => _binding(visible[i]),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final searchable = bindings.length > 6 || _search.text.isNotEmpty;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text('输入绑定', style: Theme.of(context).textTheme.titleLarge),
+        const SizedBox(height: 6),
+        const Text('未绑定的按键原样传递。', style: noteStyle),
+        if (searchable) ...[
+          const SizedBox(height: 12),
+          SearchBox(
+            controller: _search,
+            autofocus: false,
+            hint: '搜索按键或动作',
+            onChanged: (_) => setState(() {}),
           ),
-          subtitle: entry.value.any(names.containsKey)
-              ? Text(
-                  [
-                    for (final code in entry.value)
-                      if (names.containsKey(code)) names[code]!,
-                  ].join(' · '),
-                  style: noteStyle,
-                )
-              : null,
-          trailing: const Icon(Icons.edit_outlined, size: 20),
-          onTap: () => change(entry.key),
-        );
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text('输入绑定', style: Theme.of(ctx).textTheme.titleLarge),
-            const SizedBox(height: 6),
-            const Text('未绑定的按键原样传递。', style: noteStyle),
-            if (searchable) ...[
-              const SizedBox(height: 12),
-              TextFormField(
-                key: ValueKey(clearCount),
-                initialValue: filter,
-                autocorrect: false,
-                enableSuggestions: false,
-                textInputAction: TextInputAction.search,
-                decoration: InputDecoration(
-                  hintText: '搜索按键或动作',
-                  prefixIcon: const Icon(Icons.search_rounded),
-                  suffixIcon: filter.isEmpty
-                      ? null
-                      : IconButton(
-                          tooltip: '清空搜索',
-                          icon: const Icon(Icons.close_rounded),
-                          onPressed: () => update(() {
-                            filter = '';
-                            clearCount++;
-                          }),
-                        ),
-                ),
-                onChanged: (value) => update(() => filter = value),
-              ),
-            ],
-            if (all.length < InputSpec.maxBindings)
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.add_rounded),
-                title: const Text('添加绑定', style: titleStyle),
-                onTap: () => change(),
-              ),
-            if (!searchable)
-              for (final entry in visible) binding(entry)
-            else
-              SizedBox(
-                height:
-                    (MediaQuery.sizeOf(ctx).height -
-                        MediaQuery.viewInsetsOf(ctx).bottom) *
-                    .42,
-                child: visible.isEmpty
-                    ? const Center(child: Text('没有匹配的绑定', style: noteStyle))
-                    : ListView.builder(
-                        key: ValueKey(filter),
-                        keyboardDismissBehavior:
-                            ScrollViewKeyboardDismissBehavior.onDrag,
-                        primary: false,
-                        itemCount: visible.length,
-                        itemBuilder: (_, i) => binding(visible[i]),
-                      ),
-              ),
-            const SizedBox(height: 8),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('完成'),
-            ),
-          ],
-        );
-      },
-    ),
-  );
+        ],
+        if (bindings.length < InputSpec.maxBindings)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.add_rounded),
+            title: const Text('添加绑定', style: titleStyle),
+            onTap: _change,
+          ),
+        if (searchable)
+          SizedBox(
+            height:
+                (MediaQuery.sizeOf(context).height -
+                    MediaQuery.viewInsetsOf(context).bottom) *
+                .42,
+            child: _results(),
+          )
+        else
+          for (final entry in bindings.entries) _binding(entry),
+        const SizedBox(height: 8),
+        FilledButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('完成'),
+        ),
+      ],
+    );
+  }
 }
 
 Future<List<String>?> editShortcutStrip(
@@ -818,7 +775,25 @@ Future<List<String>?> editShortcutStrip(
   );
 }
 
-enum _Picker { strip, source, target }
+enum _Picker {
+  strip('快捷键栏'),
+  source('选择输入键'),
+  target('选择组合键');
+
+  const _Picker(this.title);
+  final String title;
+}
+
+Iterable<String> _boundActions(ContainerProfile? profile) sync* {
+  if (profile == null) return;
+  for (final keys in profile.bindings.values) {
+    yield* keys.where((code) => code.startsWith('action:'));
+  }
+  for (final button in profile.customKeys) {
+    if (button.pad != null) continue;
+    yield* button.keys.where((code) => code.startsWith('action:'));
+  }
+}
 
 Future<List<String>?> _pickKeys(
   BuildContext context,
@@ -834,22 +809,18 @@ Future<List<String>?> _pickKeys(
       .toList();
   final source = mode == _Picker.source;
   final strip = mode == _Picker.strip;
-  final bindings = item?.profile.bindings ?? const <String, List<String>>{};
-  final buttons = (item?.profile.customKeys ?? const <OverlayKey>[]).where(
-    (key) => key.pad == null,
-  );
-  final targets = panel?.targets ?? const <String, String>{};
-  final actions = <String>{
-    for (final list in bindings.values)
-      for (final code in list)
-        if (code.startsWith('action:')) code,
-    for (final k in buttons)
-      for (final code in k.keys)
-        if (code.startsWith('action:')) code,
+  final targets = panel?.actions ?? const <String, PluginAction>{};
+  final containerKeys = <String>{
+    if (mode == _Picker.target)
+      ..._boundActions(item?.profile)
+    else
+      ...?item?.profile.bindings.keys,
+    if (strip) ...selected,
   };
   String display(String code) {
-    if (targets[code] case final label?)
-      return '$label · ${code.split(':').last}';
+    if (targets[code] case final action?) {
+      return '${action.label} · ${action.id}';
+    }
     if (code.startsWith('action:')) return code.substring(7);
     return keyLabel(code);
   }
@@ -903,19 +874,34 @@ Future<List<String>?> _pickKeys(
       ])
         'Gamepad$code',
     },
-    '容器': {
-      if (mode == _Picker.target) ...actions else ...bindings.keys,
-      if (strip) ...selected,
-    },
+    '容器': containerKeys,
   };
   var active = groups.keys.first;
   return showOchaSheet<List<String>>(
     context,
     StatefulBuilder(
       builder: (ctx, update) {
-        void toggle(String key) => update(() {
-          if (!selected.remove(key) && selected.length < InputSpec.maxChord) selected.add(key);
-        });
+        final keys = groups[active]!;
+        final full = selected.length >= InputSpec.maxChord;
+        void toggle(String key) {
+          if (source) return Navigator.pop(ctx, [key]);
+          update(() {
+            if (!selected.remove(key) && selected.length < InputSpec.maxChord) {
+              selected.add(key);
+            }
+          });
+        }
+
+        Future<void> record() async {
+          final key = await readInputKey(ctx);
+          if (!ctx.mounted || key == null) return;
+          if (source) return Navigator.pop(ctx, [key]);
+          update(() {
+            containerKeys.add(key);
+            if (!selected.contains(key)) selected.add(key);
+          });
+        }
+
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
@@ -924,25 +910,17 @@ Future<List<String>?> _pickKeys(
               children: [
                 Expanded(
                   child: Text(
-                    strip
-                        ? '快捷键栏'
-                        : source
-                        ? '选择输入键'
-                        : '选择组合键',
+                    mode.title,
                     style: Theme.of(ctx).textTheme.titleLarge,
                   ),
                 ),
                 if (!source)
                   TextButton(
                     onPressed: () => update(() {
-                      if (!strip) {
-                        selected.clear();
-                        return;
-                      }
-                      selected
-                        ..clear()
-                        ..addAll(InputSpec.defaultShortcuts);
-                      groups['容器']!.addAll(selected);
+                      selected.clear();
+                      if (!strip) return;
+                      selected.addAll(InputSpec.defaultShortcuts);
+                      containerKeys.addAll(selected);
                     }),
                     child: Text(strip ? '还原' : '清空'),
                   ),
@@ -951,7 +929,7 @@ Future<List<String>?> _pickKeys(
             if (!source) ...[
               Text(
                 selected.isEmpty
-                    ? '依次点选，最多 8 个键'
+                    ? '依次点选，最多 ${InputSpec.maxChord} 个键'
                     : '长按拖动排序 · ${selected.length} / ${InputSpec.maxChord}',
                 style: noteStyle,
               ),
@@ -1044,9 +1022,8 @@ Future<List<String>?> _pickKeys(
                   spacing: 7,
                   runSpacing: 4,
                   children: [
-                    if (groups[active]!.isEmpty)
-                      const Text('容器未声明可用按键', style: noteStyle),
-                    for (final key in groups[active]!)
+                    if (keys.isEmpty) const Text('容器未声明可用按键', style: noteStyle),
+                    for (final key in keys)
                       FilterChip(
                         tooltip: key,
                         label: Text(
@@ -1056,30 +1033,14 @@ Future<List<String>?> _pickKeys(
                         ),
                         selected: selected.contains(key),
                         showCheckmark: false,
-                        onSelected:
-                            selected.length == InputSpec.maxChord && !selected.contains(key)
+                        onSelected: full && !selected.contains(key)
                             ? null
-                            : (_) => source
-                                  ? Navigator.pop(ctx, [key])
-                                  : toggle(key),
+                            : (_) => toggle(key),
                       ),
                     ActionChip(
                       avatar: const Icon(Icons.keyboard_alt_outlined),
                       label: const Text('识别按键'),
-                      onPressed: selected.length >= InputSpec.maxChord
-                          ? null
-                          : () async {
-                              final key = await readInputKey(ctx);
-                              if (ctx.mounted && key != null) {
-                                if (source) return Navigator.pop(ctx, [key]);
-                                update(() {
-                                  groups['容器']!.add(key);
-                                  if (!selected.contains(key)) {
-                                    selected.add(key);
-                                  }
-                                });
-                              }
-                            },
+                      onPressed: full ? null : record,
                     ),
                   ],
                 ),

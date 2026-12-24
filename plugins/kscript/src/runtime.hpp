@@ -7,15 +7,13 @@ struct Runtime : BaseReader {
     Runtime() : BaseReader("kscript") {}
     Canvas canvas;
     array<unsigned, 6> events{};
-    bool paused = false;
     unsigned last = 0;
     int onParse(ocha_session h) {
         stop();
         canvas = {};
         events = {};
-        paused = false;
         last = 0;
-        path = string(ocha_data_dir(h)) + "/";
+        const string path = string(ocha_data_dir(h)) + "/";
         entry = ocha_get(h, OCHA_FIELD_ENTRY);
         if (!ocha_valid_path(entry.c_str()))
             return OCHA_API_ERROR;
@@ -82,7 +80,7 @@ struct Runtime : BaseReader {
         if (action == OCHA_ACT_QLOAD || action == Resume || action == NewGame ||
             (panel == Panel::Load && action >= Slot && action <= Slot + 4))
             last = 0;
-        if (!atTitle && panel == Panel::None && player.page == Page::Choice &&
+        if (reading() && player.page == Page::Choice &&
             size_t(focus) < player.areas.size()) {
             int dir = action == OCHA_ACT_UP      ? 0
                       : action == OCHA_ACT_DOWN  ? 1
@@ -101,7 +99,7 @@ struct Runtime : BaseReader {
         return false;
     }
     bool customFrame(float, bool &playing) {
-        if (atTitle || paused || panel != Panel::None)
+        if (inBackground || !reading())
             return false;
         if (player.delay && elapsed >= player.delay)
             next();
@@ -129,7 +127,7 @@ struct Runtime : BaseReader {
         return false;
     }
     bool customScreen() {
-        if (atTitle || panel != Panel::None)
+        if (!reading())
             return false;
         if (stage.ready) {
             if (!canvas.render(player, elapsed)) {
@@ -155,7 +153,7 @@ struct Runtime : BaseReader {
         return true;
     }
     int onTouch(ocha_session h, ocha_event e) {
-        if (!atTitle && !hidden && panel == Panel::None && player.page == Page::Choice) {
+        if (reading() && !hidden && player.page == Page::Choice) {
             pressed = 0;
             int id = player.hit(e->x, e->y);
             if (id >= 0)
@@ -163,18 +161,6 @@ struct Runtime : BaseReader {
             return 0;
         }
         return BaseReader::onTouch(h, e);
-    }
-    int onPause(ocha_session h, ocha_event e) {
-        paused = true;
-        return BaseReader::onPause(h, e);
-    }
-    int onResume(ocha_session h, ocha_event e) {
-        paused = false;
-        return BaseReader::onResume(h, e);
-    }
-    int onFrame(ocha_session, ocha_event e) {
-        draw(paused || !isfinite(e->dt) ? 0 : clamp(e->dt, 0.f, .2f));
-        return 0;
     }
     int onStop(ocha_session, ocha_event) {
         canvas = {};

@@ -43,12 +43,20 @@ struct Player {
         a.z = index == selected ? 100 : index;
     }
     void actor(int index, const string &key) {
+        if (!game->pictures.at(key).back().width) {
+            scene.remove(index);
+            return;
+        }
         scene.sprites[index].file = key;
         place(index);
     }
     void setBackground(const string &key) {
-        scene.background = key;
         auto &f = game->pictures.at(key).back();
+        if (!f.width) {
+            scene.background.clear();
+            return;
+        }
+        scene.background = key;
         width = float(f.width);
         height = float(f.height);
     }
@@ -230,6 +238,11 @@ struct Player {
             auto args = split(l);
             auto &op = args[0];
             auto value = args.size() > 1 ? args[1] : string();
+            if (args.size() != 1 && op != "#BG" && op != "#CG" && op != "#CG0" && op != "#CG1" &&
+                op != "#STM" && op != "#STL" && op != "#STR" && op != "#BGM" && op != "#SE" &&
+                op != "#EVENT_FLAG_ON" && op != "#EVENT_FLAG_OFF" && op != "#FADE_SET" &&
+                op != "#FADESET" && op != "#WAIT")
+                return fail("MBT0 指令含无效参数 " + op);
             if (op == "#TYPE_OP_END" || op == "#TITLE") {
                 if (op == "#TITLE") {
                     ended = true;
@@ -238,23 +251,43 @@ struct Player {
                 continue;
             }
             if (op == "#BG" || op == "#CG" || op == "#CG0")
-                setBackground(lower(value));
-            else if (op == "#STM" || op == "#STL" || op == "#STR") {
+                setBackground(game->resolved.at(at - 1));
+            else if (op == "#CG1") {
+                const auto &key = game->resolved.at(at - 1);
+                const auto &frame = game->pictures.at(key).back();
+                scene.remove(-1);
+                if (frame.width) {
+                    auto &layer = scene.sprites[-1];
+                    layer.file = key;
+                    layer.x = float(frame.x);
+                    layer.y = float(frame.y);
+                    layer.z = -1;
+                }
+            } else if (op == "#CG1_OFF")
+                scene.remove(-1);
+            else if (op == "#JISIN") {
+                scene.shakeMs = duration;
+                scene.shakeX = 8;
+                scene.shakeY = 6;
+            } else if (op == "#STM" || op == "#STL" || op == "#STR") {
                 slots = 3;
-                actor(op == "#STL" ? 0 : op == "#STM" ? 1 : 2, lower(value));
+                actor(op == "#STL" ? 0 : op == "#STM" ? 1 : 2, game->resolved.at(at - 1));
             } else if (op == "#STM_OFF" || op == "#STL_OFF" || op == "#STR_OFF")
                 scene.remove(op == "#STL_OFF" ? 0 : op == "#STM_OFF" ? 1 : 2);
-            else if (op == "#STZ_OFF")
-                scene.sprites.clear();
-            else if (op == "#BGM")
-                scene.music = lower(value);
+            else if (op == "#STZ_OFF") {
+                for (int i = 0; i < 3; ++i)
+                    scene.remove(i);
+            } else if (op == "#BGM")
+                scene.music = game->resolved.at(at - 1);
             else if (op == "#BGM_OFF")
                 scene.music.clear();
             else if (op == "#SE")
-                scene.effect = lower(value);
+                scene.effect = game->resolved.at(at - 1);
             else if (op == "#SE_OFF")
                 scene.stopEffect = true;
-            else if (op == "#CG_CLR" || op == "#CG_OFF" || op == "#CG0_OFF")
+            else if (op == "#CG0_OFF")
+                scene.background.clear();
+            else if (op == "#CG_CLR" || op == "#CG_OFF")
                 scene.setBackground({});
             else if (op == "#EVENT_FLAG_ON" || op == "#EVENT_FLAG_OFF") {
                 if (args.size() != 2 || value.empty())
@@ -269,7 +302,8 @@ struct Player {
                     return fail("淡入参数无效");
                 duration = int((ticks * 1000 + 59) / 60);
             } else if (op == "#FADE_IN" || op == "#FADEIN" || op == "#FADE_OUT" ||
-                       op == "#FADE_OUT_BK" || op == "#FADEOUT_BK") {
+                       op == "#FADE_OUT_BK" || op == "#FADEOUT_BK" || op == "#FADE_OUT_END" ||
+                       op == "#FADEOUT_END") {
                 if (op != "#FADE_IN" && op != "#FADEIN") {
                     scene.setBackground({});
                     scene.clearColor = 0xff000000u;
@@ -287,7 +321,7 @@ struct Player {
             } else if (op == "#MES_OFF" || op == "#MES_CLR") {
                 window = false;
                 text.clear();
-            } else if (op == "#MWAIT" || op == "#PAGE")
+            } else if (op == "#MWAIT" || op == "#PAGE" || op == "#KEYWAIT")
                 return snapshot();
             else
                 return fail("未实现的 MBT0 指令 " + op);
@@ -313,7 +347,7 @@ struct Player {
         scene.voice.clear();
         scene.effect.clear();
         scene.stopEffect = false;
-        scene.fadeMs = timer = 0;
+        scene.fadeMs = scene.shakeMs = timer = 0;
         return game->introduction.empty() ? binary() : message();
     }
     bool restore(Program &p, const string &, const Bookmark &saved) {

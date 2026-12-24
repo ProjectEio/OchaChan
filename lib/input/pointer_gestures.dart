@@ -122,9 +122,11 @@ class PointerGestures {
       }
     }
     _anchor = point;
-    _move(mode == SurfaceMode.mouse
-        ? _fraction(point, size)
-        : _position + _fraction(delta * speed, size));
+    _move(
+      mode == SurfaceMode.mouse
+          ? _fraction(point, size)
+          : _position + _fraction(delta * speed, size),
+    );
     final drag = _gesture == _Gesture.drag;
     _send(drag ? 'move' : 'hover', buttons: drag ? kPrimaryMouseButton : 0);
   }

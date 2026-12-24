@@ -152,24 +152,45 @@ struct Pc {
     enum Sub { Main, Load, Extra };
     Sub sub = Main;
     bool splash = true, system = false, quick = false, force = false, revealed = false;
-    enum PhonePage { Off, Standby, Home, Contacts, SettingsPage, Vibrate, ContactDetails, MailPage };
-    enum PhonePopup { NoPopup, PickWallpaper, PickTone, OpenAttachment, DialContact };
+    enum PhonePage { Off, Standby, Home, Contacts, SettingsPage, Vibrate, ContactDetails, MailPage, NewMail, PreparedMail };
+    enum PhonePopup { NoPopup, PickWallpaper, PickTone, OpenAttachment, DialContact, ConfirmReply, ConfirmSend, Sending };
     PhonePopup phonePopup = NoPopup;
     PhonePage phone = Off;
+    bool dialHelp=false;
     bool resumeSkip = false;
     int resolutionApplied = -1;
     float pageTurn = 0;
+    // Keep the alert alive across SC3 text pages, including held skip.
+    float smsAlert = 0, unreadTime = 0;
     int address = 0, mobileFirst = 0, mobileFocus = 0, phoneChoice = 0, mailOffset = 0;
-    bool sms = false, mobileRaised = false;
+    bool sms = false, mobileRaised = false, pendingMail = false;
+    bool receivedTrigger = false, ringing = false;
+    float sendTime=0;
     float toastTime = 0, vibrationTime = 0, previewSeconds = 0, videoReturn = 0;
+    // A photo dissolves over the live handset in 16 ticks. The lower
+    // window changes opacity at half that speed.
+    int photo=-1;
+    float photoReturn=0;
     int mobileToast = -1, ringtoneBus = -1;
     int help = -1, config = 0, overwrite = -1;
-    float clock = 0, slide = 0, letterTime = 0, opening = 0;
+    float clock = 0, slide = 0, opening = 0, closing = 0, skipTicks=0;
+    // The PC ADV writer advances at 60 Hz. Each cell and both copies
+    // of its shadow go from 0 to 255 in steps of 32. Confirm brings up
+    // all outstanding cells together without fading the earlier ones.
+    static constexpr float inkTicks=8.f;
+    float letterTime=0, lettersPerTick=1, fillTime=inkTicks;
+    unsigned letterAlpha(size_t i) const {
+        float age=(letterTime-float(i))/lettersPerTick;
+        if (revealed) age=max(age,fillTime);
+        return min(255u,unsigned(clamp(age+.001f,0.f,inkTicks))*32u);
+    }
     enum Intro { Ready, Creating, Writing, Reading, Mages, Five, Nitro, Bink };
     Intro intro = Ready;
     float introTick = 0, quickTick = 0;
     bool freshSystem = false;
     float lensLeft = 0, cueTime = 0, cueTicks = 0;
+    int readRow=-1;
+    float readAuto=0;
     bool startPending = false;
     string speaker, body;
     PcHistory history;
@@ -209,6 +230,13 @@ struct Pc {
     // The notification outlives its line, including while Ctrl advances the script.
     u32 noticeTip = UINT32_MAX;
     float tipSeconds = 0;
+    // A new notification slides down from the top, holds, then
+    // travels back up. The hit rectangle moves with the text.
+    int tipOffsetTicks() const {
+        int remaining=int(ceilf(tipSeconds*60.f-.001f));
+        return clamp(16-min(remaining,180-remaining),0,16);
+    }
+    int tipTop() const {return 40-6*tipOffsetTicks();}
     int writingSlot = -1;
     bool wasEmpty = false;
     static constexpr int logos[] = {503, 499, 504, 500};
@@ -245,9 +273,12 @@ struct Pc {
     }
     void reset() {
         phone = Off;
-        mobileRaised = sms = false;
+        receivedTrigger = ringing = pendingMail = mobileRaised = sms = false;
         mobileToast = -1;
-        toastTime = vibrationTime = 0;
+        sendTime=toastTime = vibrationTime = 0;
+        smsAlert = unreadTime = 0;
+        photo=-1;
+        photoReturn=0;
         videoReturn = 0;
         phonePopup = NoPopup;
         phoneChoice = mobileFocus = mobileFirst = mailOffset = 0;
@@ -256,8 +287,15 @@ struct Pc {
         tipQueue.clear();
         writingSlot = -1;
         noticeTip = UINT32_MAX;
+        dialHelp=false;
         resumeSkip = startPending = false;
-        lensLeft = cueTicks = cueTime = 0;
+        lastChapter=0;
+        letterTime=0;
+        fillTime=inkTicks;
+        opening=closing=0;
+        lettersPerTick=1;
+        readRow=-1;readAuto=0;
+        skipTicks=lensLeft = cueTicks = cueTime = 0;
         sub = Main;
         system = quick = force = false;
         help = overwrite = pendingLoad = question = -1;

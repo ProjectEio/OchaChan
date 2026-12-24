@@ -38,12 +38,11 @@ class GameCanvas extends ChangeNotifier {
   VoidCallback? onDisplayMode;
   bool? fullscreen;
   MethodChannel? _web;
-  List<List> _texts = const [];
+  List<FrameText> _texts = const [];
   Future<void>? _pending;
   Future<void> _display = Future.value();
   bool _closed = false, paused = false, modal = false;
-  InputPacket? _move;
-  int? _moveCallback;
+  ({int frame, InputPacket event})? _move;
   String? _font;
   int _fontVersion = 0;
 
@@ -92,12 +91,17 @@ class GameCanvas extends ChangeNotifier {
   }
 
   static Future<GameCanvas> open(
+    Engine engine,
     String game,
     Iterable<String> plugins,
     ValueChanged<String> notify,
   ) async {
-    final (session, result) = await Engine.start(game, plugins);
-    final view = GameCanvas._(session, _destination(result['notifications']), notify);
+    final (session, result) = await engine.start(game, plugins);
+    final view = GameCanvas._(
+      session,
+      _destination(result.notifications),
+      notify,
+    );
     try {
       if (view.isNative && Platform.isAndroid) await view._attachSurface();
       await view._present(result);
@@ -109,14 +113,11 @@ class GameCanvas extends ChangeNotifier {
     }
   }
 
-  static _Launch? _destination(Object? notifications) {
-    if (!Platform.isAndroid || notifications is! List) return null;
+  static _Launch? _destination(List<FrameNotice> notifications) {
+    if (!Platform.isAndroid) return null;
     for (final event in notifications) {
-      switch (event) {
-        case ['local_web', final String entry]:
-          return (entry: entry, engine: null);
-        case ['open_player', final String entry, final String engine]:
-          return (entry: entry, engine: engine);
+      if (event.kind == 'local_web' || event.kind == 'open_player') {
+        return (entry: event.value, engine: event.engine);
       }
     }
     return null;
@@ -148,12 +149,8 @@ class GameCanvas extends ChangeNotifier {
       'height': dims.$2,
     });
     if (next == null) throw StateError('Android 未返回游戏画面纹理');
-    if (_closed) {
-      await _surfaceChannel.invokeMethod<void>('detach', {'session': id});
-      return;
-    }
     _texture = (id: next, size: dims);
-    if (size != null) notifyListeners();
+    if (size != null && !_closed) notifyListeners();
   }
 
   // Keep hit testing and the Flutter text overlay in logical units.
@@ -242,23 +239,24 @@ class GameCanvas extends ChangeNotifier {
             !_session.handles(NativeEvent.input))) {
       return;
     }
-    _move = packet;
-    _moveCallback ??= SchedulerBinding.instance.scheduleFrameCallback((_) {
-      _moveCallback = null;
-      _flushMove();
-    });
+    final frame =
+        _move?.frame ??
+        SchedulerBinding.instance.scheduleFrameCallback(
+          (_) => _flushMove(fromFrame: true),
+        );
+    _move = (frame: frame, event: packet);
   }
 
   // Keep only the last drag sample per display frame. A release, cancellation
   // or other command is an ordering boundary and must follow that last sample.
-  void _flushMove() {
-    if (_moveCallback case final int id) {
-      SchedulerBinding.instance.cancelFrameCallbackWithId(id);
-      _moveCallback = null;
-    }
-    final event = _move;
+  void _flushMove({bool fromFrame = false}) {
+    final move = _move;
+    if (move == null) return;
     _move = null;
-    if (event == null || _closed) return;
+    if (!fromFrame)
+      SchedulerBinding.instance.cancelFrameCallbackWithId(move.frame);
+    if (_closed) return;
+    final event = move.event;
     if (_web != null) {
       unawaited(_webEvent('input', event));
     } else {
@@ -323,7 +321,7 @@ class GameCanvas extends ChangeNotifier {
       if (_closed) return;
       try {
         final result = await _session.send(event);
-        if (!_closed && result['stale'] != true) await _show(result);
+        if (!_closed && !result.stale) await _show(result);
       } catch (error) {
         _report(error.toString());
       }
@@ -335,12 +333,12 @@ class GameCanvas extends ChangeNotifier {
     });
   }
 
-  Future<void> _loadFont(Map<String, dynamic> spec) async {
+  Future<void> _loadFont(FrameFont spec) async {
     final name = 'OchaGame$id-${++_fontVersion}';
-    final file = await File(spec['file'] as String).open();
+    final file = await File(spec.file).open();
     try {
-      await file.setPosition((spec['offset'] as num).toInt());
-      final bytes = await file.read((spec['length'] as num).toInt());
+      await file.setPosition(spec.offset);
+      final bytes = await file.read(spec.length);
       final font = FontLoader(name)
         ..addFont(Future.value(ByteData.sublistView(bytes)));
       await font.load();
@@ -354,7 +352,7 @@ class GameCanvas extends ChangeNotifier {
     if (!_closed) notify(error);
   }
 
-  Future<void> _show(Map<String, dynamic> result) {
+  Future<void> _show(NativeFrame result) {
     // A font load may yield while a later input response is on the way.
     return _display = _display
         .then((_) async {
@@ -363,49 +361,45 @@ class GameCanvas extends ChangeNotifier {
         .catchError((Object error) => _report(error.toString()));
   }
 
-  Future<void> _present(Map<String, dynamic> result) async {
-    if (result['panel'] case final Map data) panel.value = PluginPanel(data);
-
-    if (result['font'] case final Map<String, dynamic> fontSpec) {
-      await _loadFont(fontSpec);
-    } else if (result.containsKey('font')) {
+  Future<void> _present(NativeFrame result) async {
+    if (result.panel case final controls?) panel.value = controls;
+    if (result.font case final spec?) {
+      await _loadFont(spec);
+    } else if (result.fontChanged) {
       _font = null;
     }
-
-    if (result['notifications'] case final List notifications) {
-      for (final event in notifications) {
-        if (_closed) return;
-        switch (event) {
-          case ['message', final String message]:
-            notify(message);
-          case ['fullscreen', final String mode] when mode == '0' || mode == '1':
-            fullscreen = mode == '1';
-            onDisplayMode?.call();
-          case ['surface_size', final String size]:
-            await _resizeSurface(size);
-          case ['close_game', '1']:
-            onCloseGame?.call();
-          case ['haptic', '1']:
-            unawaited(HapticFeedback.lightImpact());
-          case ['haptic', '2']:
-            unawaited(HapticFeedback.mediumImpact());
-          case ['haptic', '3']:
-            unawaited(HapticFeedback.heavyImpact());
-        }
+    for (final event in result.notifications) {
+      if (_closed) return;
+      switch ((event.kind, event.value)) {
+        case ('message', final message):
+          notify(message);
+        case ('fullscreen', '0' || '1'):
+          fullscreen = event.value == '1';
+          onDisplayMode?.call();
+        case ('surface_size', final size):
+          await _resizeSurface(size);
+        case ('close_game', '1'):
+          onCloseGame?.call();
+        case ('haptic', '1'):
+          unawaited(HapticFeedback.lightImpact());
+        case ('haptic', '2'):
+          unawaited(HapticFeedback.mediumImpact());
+        case ('haptic', '3'):
+          unawaited(HapticFeedback.heavyImpact());
       }
     }
-
     if (_closed) return;
-    final texts = result['texts'];
-    if (texts is List) _texts = texts.cast<List>();
-    modal = result['modal'] == true;
-    if (texts is List || result.containsKey('font')) notifyListeners();
+    if (result.texts case final rows?) _texts = rows;
+    modal = result.modal;
+    if (result.texts != null || result.fontChanged) notifyListeners();
   }
 
   Future<void> _shutdown() async {
     try {
       try {
         await _pending;
+        // Let any in-flight resize finish before detaching and retiring the session ID.
+        await _display;
         await _detachSurface();
       } finally {
         await _session.send(const SessionEvent(NativeEvent.stop));
@@ -442,30 +436,26 @@ class ScenePainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     canvas.save();
-    canvas.scale(size.width / GameCanvas.width, size.height / GameCanvas.height);
+    canvas.scale(
+      size.width / GameCanvas.width,
+      size.height / GameCanvas.height,
+    );
     for (final t in game._texts) {
-      final centered = (t[0] as num).toInt() != 0;
-      final x = (t[1] as num).toDouble();
-      final y = (t[2] as num).toDouble();
-      final fontSize = (t[3] as num).toDouble();
-      final maxW = (t[4] as num).toDouble();
-      final color = Color((t[5] as num).toInt());
-      final text = t[6] as String;
       final painter = TextPainter(
         text: TextSpan(
-          text: text,
+          text: t.text,
           style: TextStyle(
             fontFamily: game._font,
-            fontSize: fontSize,
-            color: color,
+            fontSize: t.size,
+            color: Color(t.color),
             height: 1.16,
           ),
         ),
         textDirection: TextDirection.ltr,
-        textAlign: centered ? TextAlign.center : TextAlign.left,
+        textAlign: t.centered ? TextAlign.center : TextAlign.left,
       );
-      painter.layout(minWidth: maxW, maxWidth: maxW);
-      painter.paint(canvas, Offset(x, y));
+      painter.layout(minWidth: t.width, maxWidth: t.width);
+      painter.paint(canvas, Offset(t.x, t.y));
       painter.dispose();
     }
     canvas.restore();

@@ -32,48 +32,52 @@ class DirectionPad extends StatefulWidget {
 class _DirectionPadState extends State<DirectionPad> {
   int? _owner;
   Offset _thumb = Offset.zero;
-  Set<int> _active = {};
+
+  bool _pressed(PadDirection d) =>
+      widget.router.buttonPressed(widget.button.directionId(d), 0);
+
   @override
   void dispose() {
-    for (final i in _active) {
-      widget.router.releaseButton(_id(i), 0, cancel: true);
+    for (final d in PadDirection.values) {
+      widget.router.releaseButton(
+        widget.button.directionId(d),
+        0,
+        cancel: true,
+      );
     }
     super.dispose();
   }
 
-  String _id(int index) =>
-      widget.button.directionId(PadDirection.values[index]);
-
   void _update(Offset vector, {bool cancel = false}) {
-    final dist = vector.distance;
-    final next = <int>{};
-    if (dist > .21) {
-      // Half of a 45-degree sector on either side of the diagonal.
-      for (final (i, d) in [
-        -vector.dy,
-        vector.dx,
-        vector.dy,
-        -vector.dx,
-      ].indexed) {
-        if (d / dist > .3826834) next.add(i);
+    final distance = vector.distance;
+    // Half of a 45-degree sector on either side of the diagonal.
+    final limit = distance * .3826834;
+    final next = [
+      if (distance > .21) ...[
+        if (vector.dy < -limit) PadDirection.up,
+        if (vector.dx > limit) PadDirection.right,
+        if (vector.dy > limit) PadDirection.down,
+        if (vector.dx < -limit) PadDirection.left,
+      ],
+    ];
+    final button = widget.button;
+    final router = widget.router;
+    for (final direction in PadDirection.values) {
+      if (!next.contains(direction)) {
+        router.releaseButton(button.directionId(direction), 0, cancel: cancel);
       }
     }
-    for (final i in _active.difference(next)) {
-      widget.router.releaseButton(_id(i), 0, cancel: cancel);
-    }
-    for (final i in next.difference(_active)) {
-      final direction = PadDirection.values[i];
-      final keys = widget.button.directions[direction.name];
+    for (final d in next) {
+      if (_pressed(d)) continue;
+      final id = button.directionId(d);
+      final keys = button.directions[d.name];
       if (keys == null) {
-        widget.router.press((_id(i), 0), direction.code(widget.button.pad!));
+        router.press((id, 0), d.code(button.pad!));
       } else {
-        widget.router.pressButton(_id(i), 0, keys, preview: widget.preview);
+        router.pressButton(id, 0, keys, preview: widget.preview);
       }
     }
-    setState(() {
-      _active = next;
-      _thumb = vector / math.max(1, dist);
-    });
+    setState(() => _thumb = vector / math.max(1, distance));
   }
 
   void _end(PointerEvent e) {
@@ -86,6 +90,7 @@ class _DirectionPadState extends State<DirectionPad> {
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (ctx, box) {
       final side = box.biggest.shortestSide;
+      final active = PadDirection.values.where(_pressed).toList();
       void move(PointerEvent event) {
         if (_owner == event.pointer && mounted) {
           _update(
@@ -135,7 +140,7 @@ class _DirectionPadState extends State<DirectionPad> {
                       height: side * .23,
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
-                        color: _active.contains(i)
+                        color: active.contains(PadDirection.values[i])
                             ? widget.accent
                             : Colors.transparent,
                       ),
@@ -167,9 +172,7 @@ class _DirectionPadState extends State<DirectionPad> {
                     height: side * .36,
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
-                      color: _active.isNotEmpty
-                          ? widget.accent
-                          : Colors.white24,
+                      color: active.isNotEmpty ? widget.accent : Colors.white24,
                       border: Border.all(color: Colors.white60),
                     ),
                   ),

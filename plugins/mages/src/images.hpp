@@ -26,6 +26,9 @@ struct Book : Package, Directory {
     string previewDir;
     // All three mouth states reference the same PNG. Decode it only once
     // while a character is talking, independent of the stage texture cache.
+    struct ActorBox {int x=0,y=0,w=0,h=0;};
+    mutable map<u32, ActorBox> actorBoxes;
+    ActorBox actorBox(u32 id) const;
     mutable Image atlas;
     mutable u32 atlasId = UINT32_MAX;
     u32 initial = 0, messages = 0;
@@ -108,6 +111,9 @@ struct Book : Package, Directory {
 
     bool loadFont();
     static constexpr int messageWidth = 1440, messagePitch = 75;
+    // Remote speech uses 36 px cells. Wrap and pitch are expressed
+    // in the 48 px units of the original glyph atlas.
+    static constexpr int callWidth = 20 * 48, callPitch = 72;
     struct Edge {
         int x, top, bottom;
     };

@@ -54,7 +54,8 @@ void main() {
 }
 bool wipeScene() {
     const auto &t=player.transition;
-    if (!t.ticks || t.mask>=256 || pc.cueTime>=t.ticks || pc.cueTime>=pc.cueTicks ||
+    float at=storyTime();
+    if (!t.ticks || t.mask>=256 || at>=t.ticks || pc.cueTime>=pc.cueTicks ||
         !arc.find("mask/"+to_string(t.mask)) || !prepareWipe() ||
         !stage.captureScene(arc,player,previous,u64(previousTime))) return false;
     stage.compose(arc,player,player.scene,previous,fade*player.scene.duration(),u64(elapsed));
@@ -64,7 +65,7 @@ bool wipeScene() {
     glBindTexture(GL_TEXTURE_2D,stage.snapshot);
     glActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D,mask.id);
-    glUniform3f(wipeParams,pc.cueTime/t.ticks,max(1u,t.softness)/255.f,t.inverse?1.f:0.f);
+    glUniform3f(wipeParams,at/t.ticks,max(1u,t.softness)/255.f,t.inverse?1.f:0.f);
     glDrawArrays(GL_TRIANGLES,0,3);
     glBindTexture(GL_TEXTURE_2D,0);
     glActiveTexture(GL_TEXTURE0);
@@ -94,12 +95,23 @@ void movieLayer(bool advance) {
     if (player.videoLayer==Player::empty) return;
     if (playingLayer && advance)
         cinema.show(stage,arc.film(player.videoLayer),layerTime,true,player.videoLayer!=28);
-    else if (cinema.texture && cinema.route==arc.film(player.videoLayer))
-        stage.drawQuad(cinema.texture,0,0,1280,720,white,false);
+    else if (cinema.route==arc.film(player.videoLayer))
+        cinema.paint(stage);
 }
 void sceneWithMovie(bool advance) {
     stage.scene(arc,player,previous,fade,u64(elapsed),u64(previousTime));
     movieLayer(advance);
+}
+float storyTime() const {
+    if (windowSwap()) return max(0.f,pc.cueTime-windowOut);
+    auto &card=player.card;
+    if (!card.active() || pc.cueTime<card.start) return pc.cueTime;
+    return max(float(card.start),pc.cueTime-card.rise);
+}
+bool chapterVisible() const {
+    auto &card=player.card;
+    return card.active() && pc.cueTime<pc.cueTicks && pc.cueTime>=card.start &&
+           pc.cueTime<float(card.rise+card.end+player.transition.cover);
 }
 void storyStage() {
     const auto &t=player.transition;
@@ -108,20 +120,70 @@ void storyStage() {
         u32 a=u32(roundf(255*clamp(opacity,0.f,1.f)));
         if (a) stage.drawColorRect(0,0,1280,720,(a<<24)|(rgb&0xffffff));
     };
-    if (enteringPage && t.cover && pc.cueTime<t.cover) {
-        stage.compose(arc,player,previous,previous,previous.duration(),u64(previousTime));
-        shade(t.color,pc.cueTime/t.cover);
+    if (chapterVisible()) {
+        const auto &card=player.card;
+        stage.drawColorRect(0,0,1280,720,0xff000000);
+        stage.picture(arc,"bg/"+to_string(card.image),0,0,1280,720);
+        float exposure=pc.cueTime-card.start;
+        if (exposure<card.rise) shade(0,1-exposure/card.rise);
+        else if (t.cover) shade(t.color,(pc.cueTime-card.rise-card.end)/t.cover);
         return;
     }
-    float tick=pc.cueTime-t.cover-player.waitTicks();
+    if (enteringPage && windowSwap() && pc.cueTime<windowOut) {
+        stage.compose(arc,player,previous,previous,previous.duration(),u64(previousTime));
+        return;
+    }
+    float coverTime=windowSwap()?storyTime():pc.cueTime;
+    if (enteringPage && t.cover && coverTime<t.cover) {
+        // The final article is still the active GUI surface while
+        // MACROSYS 763 fades to black. The underlying scene contains
+        // the earlier homepage, without article text.
+        if (postMove.closingId>=23 && postMove.closingId<arc.threads.size()) {
+            drawBoard(postMove.closingId,postMove.oldRow,255);
+            u32 alpha=u32(floorf(pc.cueTime+.001f))*256/t.cover;
+            stage.drawColorRect(0,0,1280,720,(min(255u,alpha)<<24)|(t.color&0xffffff));
+            return;
+        }
+        stage.compose(arc,player,previous,previous,previous.duration(),u64(previousTime));
+        shade(t.color,coverTime/t.cover);
+        return;
+    }
+    float tick=storyTime()-t.cover-player.waitTicks();
+    if (enteringPage && draftTransition()) {
+        float at=storyTime()-draftFadeStart();
+        float duration=max(1.f,roundf(player.scene.fadeMs*.06f));
+        stage.scene(arc,player,previous,clamp(at/duration,0.f,1.f),u64(elapsed),u64(previousTime));
+        movieLayer(true);
+        return;
+    }
+    if (enteringPage && foldAfterSend()) {
+        if (tick<=0) {
+            stage.compose(arc,player,previous,previous,previous.duration(),u64(previousTime));
+        } else {
+            // The first two ticks are the open handset and its hinge.
+            float span=max(1.f,roundf(player.scene.duration()*.06f)-1);
+            float progress=clamp((floorf(tick+.001f)-2)/span,0.f,1.f);
+            stage.scene(arc,player,previous,progress,u64(elapsed),u64(previousTime));
+        }
+        movieLayer(true);
+        return;
+    }
     if (enteringPage && tick<0 && (t.cover||t.reveal)) {
         shade(t.color,1);
         return;
     }
     if (!wipeScene()) {
-        if (enteringPage && t.total())
+        if (enteringPage && windowSwap() && !t.total())
+            stage.scene(arc,player,previous,min(1.f,storyTime()/max(1u,t.ticks)),u64(elapsed),u64(previousTime));
+        else if (enteringPage && t.total())
             stage.compose(arc,player,player.scene,previous,player.scene.duration(),u64(elapsed));
-        else
+        else if (enteringPage && t.moveTicks && player.scene.duration()>0) {
+            // Match the discrete SC3 tick used to build the keyframe
+            // times, even on a 90 or 120 Hz display.
+            float frame=clamp(floorf(tick+.001f),0.f,float(t.moveTicks));
+            float ms=roundf(frame*1000.f/60.f);
+            stage.scene(arc,player,previous,ms/player.scene.duration(),u64(elapsed),u64(previousTime));
+        } else
             stage.scene(arc,player,previous,fade,u64(elapsed),u64(previousTime));
     }
     movieLayer(true);

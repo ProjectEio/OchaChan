@@ -30,6 +30,7 @@ struct UnityBridge {
     std::atomic<size_t> count{0};
     std::atomic<bool> failed{false};
     std::atomic<bool> rendering{false};
+    std::once_flag playerLoaded;
 #ifdef FUSION_DIAGNOSTICS
     FILE *trace=nullptr;
     std::atomic<uint64_t> step{0};
@@ -111,9 +112,20 @@ struct UnityBridge {
         if(!game.image.forEachExport([this](auto name,uint32_t rva) {
             symbols.emplace(name,game.image.base()+rva);
         })) return false;
-        return game.boot();
+        if (!game.boot()) return false;
+        // Unity installs its own crash reporter while loading libunity.so.
+        // Let it chain to Android, then put FEX first once Unity calls us.
+        // Otherwise Unity treats a recovered JIT alignment fault as fatal.
+        game.beforePlayerLoad();
+        return true;
     }
     uint64_t dispatch(std::string_view name, std::array<uint64_t,5> p) {
+        std::call_once(playerLoaded, [this] {
+            if (!game.afterPlayerLoad()) {
+                guestNote("Cannot install the FEX alignment handler");
+                failed = true;
+            }
+        });
         if(failed || !game.enter()) {
             if (!failed) log("thread-failed",name,0,0);
             return 0;

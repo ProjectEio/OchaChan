@@ -73,9 +73,11 @@ struct Game : Story, Settings, Resources {
         if (path.empty() || path[0] == '/' || path.find(':') != path.npos ||
             path.find("../") != path.npos)
             return {};
+        for(auto ext:extensions)
+            if(path.ends_with(ext))return files.contains(path)?path:string{};
         string match;
         for (auto ext : extensions) {
-            auto candidate = path.ends_with(ext) ? path : path + ext;
+            auto candidate = path + ext;
             if (!files.contains(candidate))
                 continue;
             if (!match.empty())

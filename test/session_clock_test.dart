@@ -10,6 +10,7 @@ import 'package:ocha_engine/widgets/game_canvas.dart';
 void main() {
   if (!Platform.isWindows) return;
   late Directory temp;
+  late Engine engine;
   late String plugin, game;
   setUpAll(() async {
     temp = Directory.systemTemp.createTempSync('ocha-clock-');
@@ -28,8 +29,8 @@ void main() {
       plugin,
     ]);
     expect(build.exitCode, 0, reason: build.stderr.toString());
-    await Engine.initialize(temp, true);
-    game = Engine.storage.game('g-1');
+    engine = Engine(temp, developerMode: true);
+    game = engine.storage.game('g-1');
     Directory('$game/data').createSync(recursive: true);
     File('$game/data/a.arc').writeAsStringSync('data');
     File('$game/index.tsv').writeAsStringSync('4\ta.arc\n');
@@ -53,7 +54,7 @@ void main() {
         player,
       ]);
       expect(build.exitCode, 0, reason: build.stderr.toString());
-      final root = Engine.storage.game('g-2');
+      final root = engine.storage.game('g-2');
       Directory('$root/data').createSync(recursive: true);
       File('$root/data/a.probe').writeAsStringSync('data');
       File('$root/index.tsv').writeAsStringSync('4\ta.probe\n');
@@ -61,9 +62,9 @@ void main() {
       final session = NativeSession();
       final opening = await session.open('', root, player);
       try {
-        expect(opening.containsKey('panel'), isFalse);
-        expect(opening['notifications'], [
-          ['open_player', 'a.probe', 'test_player'],
+        expect(opening.panel, isNull);
+        expect(opening.notifications, [
+          (kind: 'open_player', value: 'a.probe', engine: 'test_player'),
         ]);
         expect(session.handles(NativeEvent.frame), isFalse);
         final errors = <String>[];
@@ -119,11 +120,11 @@ void main() {
     addTearDown(() => session.send(const SessionEvent(NativeEvent.stop)));
     final alarm = Completer<void>();
     final painted = Completer<void>();
-    final updates = <Map<String, dynamic>>[];
+    final updates = <NativeFrame>[];
     final errors = <String>[];
     session.drive((result) async {
       updates.add(result);
-      if (result['notifications'] != null && !alarm.isCompleted) {
+      if (result.notifications.isNotEmpty && !alarm.isCompleted) {
         alarm.complete();
         await painted.future;
       }
@@ -137,15 +138,15 @@ void main() {
           code: 'Stats',
         ),
       );
-      final text = snapshot['notifications'].single.last as String;
+      final text = snapshot.notifications.single.value;
       return text.split(' ').map(int.parse).toList();
     }
 
     expect(session.handles(NativeEvent.down), isFalse);
     expect(session.handles(NativeEvent.input), isTrue);
     await alarm.future.timeout(const Duration(seconds: 4));
-    expect(updates.single['notifications'], [
-      ['message', 'alarm'],
+    expect(updates.single.notifications, [
+      (kind: 'message', value: 'alarm', engine: null),
     ]);
     final atAlarm = await stats();
     expect(atAlarm[0], greaterThan(0));
@@ -201,7 +202,9 @@ void main() {
     (tester) async {
       await tester.runAsync(() async {
         final messages = <String>[];
-        final canvas = await GameCanvas.open('g-1', [plugin], messages.add);
+        final canvas = await GameCanvas.open(engine, 'g-1', [
+          plugin,
+        ], messages.add);
         int paints = 0;
         canvas.addListener(() => paints++);
         try {
@@ -245,7 +248,7 @@ void main() {
     });
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
     await tester.runAsync(() async {
-      final canvas = await GameCanvas.open('g-1', [plugin], fail);
+      final canvas = await GameCanvas.open(engine, 'g-1', [plugin], fail);
       try {
         canvas.connectWeb(42, () {});
         for (final phase in ['hover', 'down', 'move', 'move', 'up']) {

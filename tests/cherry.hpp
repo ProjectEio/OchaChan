@@ -23,7 +23,7 @@ static string lzss(const string &data) {
     }
     return out;
 }
-static string scene(int bad, bool compress, bool media = false) {
+static string scene(int bad, bool compress, bool media = false, bool choose = false) {
     string text, strIndex, code, opIndex;
     for (string word :
          {"UnusedImage", "Harbour", "Day ", "one", "Night", "face.bmp", "voice.wav"}) {
@@ -37,6 +37,12 @@ static string scene(int bad, bool compress, bool media = false) {
     };
     show(bad == 1 ? 0x1ce : 0x1b8,
          little(0x2ff00) + little(16) + little(2) + little(0x100) + little(bad == 2 ? 7 : 3));
+    if (choose) {
+        string terms;
+        for (unsigned id : {1u, 1u, 4u, 4u})
+            terms += little(0x1ff00) + little(16) + little(id);
+        show(0x1ce, terms);
+    }
     if (media) {
         auto param = [](unsigned type, unsigned value) {
             return little(0x1ff00) + little(type) + little(value);
@@ -92,9 +98,90 @@ static string cherry(string scw) {
     h.resize(48);
     return h + little(unsigned(scw.size())) + scw;
 }
+#include "cherry_fixture.hpp"
 } // namespace cherry_fixture
 static void playCherry(ocha::Engine &host, const fs::path &root) {
     using namespace cherry_fixture;
+    for (int i = 0; i < 14; ++i) {
+        Game game(host, root / ("gs3-" + to_string(i)));
+        game.add("START.SCW", Gs3::start(i));
+        if (i != 9)
+            game.add("PRE.SCW", Gs3::prepare(i));
+        Gs3 end;
+        end.say("Last");
+        end.end();
+        if (i != 11)
+            game.add("next.scw", end.build());
+        if (i != 12)
+            game.add("voice.wav", wave());
+        if (i == 13)
+            game.add("old.scw", scene(0, false));
+        game.check("cherry", i == 0 || i == 10);
+        if (i == 0 || i == 10) {
+            game.expect("Enter", i ? "Closed" : "Open");
+            game.expect("Enter", "Climb");
+            game.key("F5");
+            game.expect("Enter", "Summit");
+            game.expect("Enter", "Last");
+            game.expect("F9", "Swim");
+            game.key("ArrowDown");
+            game.expect("Enter", "Pier");
+            game.key("F5");
+            game.expect("Enter", "Last");
+            game.expect("F9", "Pier");
+            game.expect("Enter", "Last");
+            game.expect("Enter", "剧本已结束");
+            game.stop();
+        }
+    }
+    for (int i = 0; i < 3; ++i) {
+        Game game(host, root / ("grid" + to_string(i)));
+        game.add("START.scw", Gs3::grid(i == 1));
+        if (i != 2)
+            game.add("button.bmp", bitmap(true));
+        game.check("cherry", !i);
+        if (!i) {
+            game.key("Enter");
+            game.key("F5");
+            game.key("ArrowRight");
+            game.expect("Enter", "Blue");
+            game.key("F9");
+            game.expect("Enter", "Red");
+            game.expect("Enter", "剧本已结束");
+            game.stop();
+        }
+    }
+    for (int i = 0; i < 5; ++i) {
+        Game game(host, root / ("links5-" + to_string(i)));
+        game.add("START.SCW", scene(0, i == 1, false, true));
+        game.add("Harbour.SCW", scene(0, true));
+        if (i != 2)
+            game.add("Night.scw", scene(i == 3 ? 2 : 0, false));
+        if (i == 4)
+            game.add("other.pak", cherry(scene(0, true)).replace(28, 9, "NIGHT.SCW"));
+        game.check("cherry", i < 2);
+        if (i < 2) {
+            game.expect("Enter", "Day one");
+            game.expect("Enter", "Harbour");
+            game.key("F5");
+            game.key("ArrowDown");
+            game.expect("Enter", "Day one");
+            game.expect("F9", "Night");
+            game.expect("Enter", "Day one");
+            game.expect("Enter", "Harbour");
+            game.expect("Enter", "Night");
+            game.expect("Enter", "剧本已结束");
+            game.stop();
+        }
+    }
+
+    for (int flags = 1; flags <= 2; ++flags) {
+        Game game(host, root / ("protected-" + to_string(flags)));
+        auto bytes = pack(scene(0, false), true, false);
+        bytes[56] = char(flags);
+        game.add("scr.pak", bytes);
+        game.check("cherry", false);
+    }
     for (int i = 0; i < 19; ++i) {
         Game game(host, root / to_string(i));
         auto scw = scene(i >= 5 && i < 15 ? i - 4 : 0, i == 1 || i == 3 || i == 12 || i == 13);

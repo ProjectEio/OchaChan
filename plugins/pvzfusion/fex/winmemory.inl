@@ -38,6 +38,9 @@ inline bool WinRuntime::memory(std::string_view name, HostCall &a) {
         if(!r) current->error(487);
     }
     else if (name=="VirtualQuery") {
+        // Android may tag native heap pointers. VirtualQuery compares page
+        // addresses, while allocator callbacks must keep the original tag.
+        const uintptr_t query = x & 0x00ff'ffff'ffff'ffffULL;
         struct Info {
             uintptr_t address,allocation;
             uint32_t initial,pad;
@@ -45,26 +48,26 @@ inline bool WinRuntime::memory(std::string_view name, HostCall &a) {
             uint32_t state,protection,type,pad2;
         };
         static_assert(sizeof(Info)==48);
-        if(z<sizeof(Info) || x>0x7ffffffeffff) { current->error(87); return true; }
+        if(z<sizeof(Info) || query>0x7ffffffeffff) { current->error(87); return true; }
         auto &m=current->machine;
-        Region result{x&~uintptr_t(4095),0,1,0x10000,0,false};
+        const auto address=query&~uintptr_t(4095);
+        Region result{address,0,1,0x10000,0,false};
         uintptr_t next=0x7fffffff0000;
-        if(x>=m.stackLow() && x<m.stackHigh()) result={m.stackLow(),m.stackHigh()-m.stackLow(),4,0x1000,0x20000,false};
+        if(query>=m.stackLow() && query<m.stackHigh()) result={m.stackLow(),m.stackHigh()-m.stackLow(),4,0x1000,0x20000,false};
         else {
             for(auto &[id,h]:handles) {
-                if(x>=h->low && x<h->high) {
+                if(query>=h->low && query<h->high) {
                     result={h->low,h->high-h->low,4,0x1000,0x20000,false};
                     break;
                 }
             }
             for(auto &reg:regions) {
-                if (reg.contains(x)) { result=reg; break; }
-                if (reg.addr>x) next=std::min(next,reg.addr);
+                if (reg.contains(query)) { result=reg; break; }
+                if (reg.addr>query) next=std::min(next,reg.addr);
             }
         }
         if (!result.size) result.size=next-result.addr;
         auto base=result.state==0x10000?0:result.addr;
-        auto address=x&~uintptr_t(4095);
         *a.ptr<Info>(1)={address,base,result.protection,0,result.size-(address-result.addr),result.state,result.protection,result.type,0};
         r=sizeof(Info);
     }

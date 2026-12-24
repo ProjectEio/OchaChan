@@ -1,6 +1,6 @@
 """Compare the plug-in's PC hit regions to a local STEINS;GATE Game.exe.
 
-Only reads numeric layout, media indices and glyph advances. Does not load the executable, load DLLs or
+Only reads numeric layout, media indices, colors and glyph advances. Does not load the executable, load DLLs or
 access installed software. The generated header is sufficient for Android.
 """
 import argparse
@@ -89,6 +89,20 @@ def generate(data):
         lines.append(f"inline constexpr unsigned char {label}[] = {{")
         lines.extend("    " + ", ".join(map(str, row)) + "," for row in batched(indices, 12))
         lines.append("};")
+    # SC3 inline styles index foreground and outline colors separately.
+    # The PC stores 24-bit RGB pairs. The Android renderer also uses RGB
+    # tints but writes cached glyphs into little-endian RGBA pixels.
+    signature = Struct("<6I").pack(0xffffff, 0, 0x5080ff, 0, 0xff7080, 0)
+    pos = data.find(signature)
+    colors = Struct("<80I")
+    if pos < 0 or pos + colors.size > len(data) or data.find(signature, pos + 1) >= 0:
+        raise ValueError("Unrecognised PC text palette")
+    values = colors.unpack_from(data, pos)
+    if max(values) > 0xffffff:
+        raise ValueError("Invalid PC text palette")
+    lines.append("inline constexpr unsigned textColors[][2] = {")
+    lines.extend(f"    {{0x{ink:06x}, 0x{edge:06x}}}," for ink, edge in batched(values, 2))
+    lines.append("};")
     # Latin and punctuation widths, in 1/32 em. The CJK range is uniformly full width.
     sig = bytes([32] + [17] * 127 + [22, 14, 20, 20, 21])
     base = data.find(sig)

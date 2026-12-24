@@ -1,3 +1,4 @@
+#include "frame_json.hpp"
 // Exercise the installed trial through the normal host and real plugin DLL.
 // No game assets or text are emitted by this test.
 #include "trial_display.hpp"
@@ -21,7 +22,7 @@ int main(int argc, char **argv) {
     }
     assert(game.compile() && Player::verify(game));
     auto poll = [&](float dt) {
-        auto s = host.frameResponseJson(1, dt);
+        auto s = ocha::test::frameJson(host, 1, dt);
         display.consume();
         assert(s.find("无法合成") == s.npos && s.find("无法解码") == s.npos &&
                s.find("遇到暂不支持") == s.npos && s.find("无法读取该存档") == s.npos &&

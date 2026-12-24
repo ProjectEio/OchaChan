@@ -10,6 +10,10 @@
 #define OCHA_MAX_FORMATS 128u
 #define OCHA_MAX_PREFIX 64u
 #define OCHA_MAX_FILENAME 255u
+/* Logical canvas size for normalized pointer/input coordinates and text overlays.
+   Surface, start and frame events carry physical view dimensions instead. */
+#define OCHA_LOGICAL_WIDTH 1280
+#define OCHA_LOGICAL_HEIGHT 720
 
 /* API helper error (distinct from OchaParseResult values). */
 #define OCHA_API_ERROR (-1)
@@ -170,8 +174,8 @@ typedef struct OchaEvent {
     int type;         /* OCHA_START .. OCHA_CONFIG */
     int action;       /* Resolved action ID (0 if raw pointer/unbound) */
     int phase;        /* OCHA_PHASE_* */
-    float dt, x, y;
-    float width, height;
+    float dt, x, y;   /* Logical canvas coords [0..OCHA_LOGICAL_WIDTH/HEIGHT] for input events */
+    float width, height; /* Physical view size on START/SURFACE/FRAME; logical size on input events */
     void *window;     /* Valid on OCHA_SURFACE (NULL when surface is destroyed) */
     const char *code; /* Optional raw input code (UTF-8) */
     int value;        /* OCHA_CONFIG value; action is the control ID */

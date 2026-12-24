@@ -26,10 +26,11 @@ void main() {
       File('${temp.path}/index.tsv').writeAsStringSync('4\ta.arc\n');
       File('${temp.path}/title.txt').writeAsStringSync('Example');
       final session = NativeSession();
-      await session.open('', temp.path, plugin);
+      final opening = await session.open('', temp.path, plugin);
+      final original = opening.panel!;
       addTearDown(() => session.send(const SessionEvent(NativeEvent.stop)));
 
-      Future<Map<String, dynamic>> set(int action, int value, int revision) =>
+      Future<NativeFrame> set(int action, int value, int revision) =>
           session.send(
             SessionEvent(
               NativeEvent.config,
@@ -41,35 +42,50 @@ void main() {
           );
 
       final changed = await set(103, 4, 1);
-      expect(changed['texts'], [
-        [1, 32.0, 18.0, 24.0, 500.0, 0xfe123456, 'Pipeline / 测试'],
-      ]);
-      expect(changed['panel']['items'].last['options'], ['slow', 'fast']);
-      expect(await session.send(const SessionEvent(NativeEvent.frame)), {
-        'animating': true,
-        'modal': false,
-      });
+      FrameText line(double x) => (
+        centered: true,
+        x: x,
+        y: 18,
+        size: 24,
+        width: 500,
+        color: 0xfe123456,
+        text: 'Pipeline / 测试',
+      );
+      expect(changed.texts, [line(32)]);
+      final panel = changed.panel!;
+      expect(panel.revision, 2);
+      expect(panel.actions, same(original.actions));
+      expect(panel.pointerCodes, same(original.pointerCodes));
+      expect(panel.items.first, same(original.items.first));
+      expect(panel.items[2], isNot(same(original.items[2])));
+      expect(panel.items.last.options, ['slow', 'fast']);
+      final tick = await session.send(const SessionEvent(NativeEvent.frame));
+      expect(tick.animating, isTrue);
+      expect(tick.modal, isFalse);
+      expect(tick.texts, isNull);
+      expect(tick.fontChanged, isFalse);
+      expect(tick.panel, isNull);
+      expect(tick.notifications, isEmpty);
       final font = await set(104, 1, 2);
-      expect(font.containsKey('texts'), isFalse);
-      expect(font['font'], {
-        'file': 'fixture.font',
-        'offset': 0x100000001,
-        'length': 1024,
-      });
+      expect(font.texts, isNull);
+      expect(font.fontChanged, isTrue);
+      expect(font.font, (
+        file: 'fixture.font',
+        offset: 0x100000001,
+        length: 1024,
+      ));
       final clear = await set(104, 0, 3);
-      expect(clear.containsKey('font'), isTrue);
-      expect(clear['font'], isNull);
+      expect(clear.fontChanged, isTrue);
+      expect(clear.font, isNull);
       await set(103, 8, 4);
       final moved = await session.send(
         const SessionEvent(NativeEvent.frame, x: .016),
       );
-      expect(moved['texts'], [
-        [1, 16.0, 18.0, 24.0, 500.0, 0xfe123456, 'Pipeline / 测试'],
-      ]);
-      expect(changed['texts'].single[1], 32.0);
-      expect(changed['panel']['items'][2]['value'], 4);
-      expect((await set(103, 0, 5))['texts'], isEmpty);
-      Future<Map<String, dynamic>> button(int phase) => session.send(
+      expect(moved.texts, [line(16)]);
+      expect(changed.texts!.single.x, 32.0);
+      expect(panel.items[2].value, 4);
+      expect((await set(103, 0, 5)).texts, isEmpty);
+      Future<NativeFrame> button(int phase) => session.send(
         SessionEvent(
           NativeEvent.input,
           device: 1,
@@ -78,15 +94,15 @@ void main() {
           revision: 6,
         ),
       );
-      expect((await button(3))['stale'], isTrue);
+      expect((await button(3)).stale, isTrue);
       await button(1);
       final release = await button(3);
-      expect(release['notifications'], [
-        ['message', 'released'],
+      expect(release.notifications, [
+        (kind: 'message', value: 'released', engine: null),
       ]);
-      expect((await button(2))['stale'], isTrue);
+      expect((await button(2)).stale, isTrue);
       // Data from the first packet must outlive reuse of the native buffer.
-      expect(changed['texts'].single.last, 'Pipeline / 测试');
+      expect(changed.texts!.single.text, 'Pipeline / 测试');
     },
     skip: !Platform.isWindows,
   );

@@ -397,7 +397,7 @@ static void deepControls(Game &game) {
     game.select(508);
     game.action(Game::Explore);
     game.action(Game::NextFile);
-    game.action(OCHA_ACT_CONFIRM);
+    game.action(Pc::PhoneApply);
     assert(game.fileMenu && game.collection.wallpaper!=14);
     game.action(Pc::PhoneReturn);
     assert(!game.fileMenu && game.fileIndex==1);
@@ -413,6 +413,12 @@ static void deepControls(Game &game) {
     game.action(Game::BackToMail);
     game.list(Game::Forum);
     assert(game.rows.size() == 3 && game.rows[0] == 14 && game.rows[2] == 16);
+    game.action(OCHA_ACT_DOWN);
+    game.action(OCHA_ACT_DOWN);
+    game.action(OCHA_ACT_CONFIRM);
+    assert(game.detail==16 && game.boardId==16);
+    game.action(Pc::PhoneReturn);
+    assert(game.tab==Game::Forum && game.detail<0 && game.focus==2);
     for (int i = 207; i < 218; ++i)
         game.collection.gallery[i] = 1;
     game.list(Game::Album);
@@ -443,6 +449,8 @@ static void deepControls(Game &game) {
     assert(game.pages.size()==2 && game.postPages==vector<int>({0,1}));
     assert(book.threadInk[0][0].size()==2 && book.threadInk[0][0][0].index==14);
     assert(book.threadInk[0][8][0].index==12 && book.threadInk[0][12][0].index==32);
+    game.forumPages(23);
+    assert(game.pages.size()==47 && game.postPages==vector<int>({0,13,19,24,30,36,46}));
     game.forumPages(24);
     assert(game.postPages.size() == 9 && game.pages.size()==68);
     game.list(Game::Forum);
@@ -466,22 +474,612 @@ static void deepControls(Game &game) {
         game.tickPost(.25f);
     assert(!game.scrolling && game.sheet + 1 == int(game.pages.size()) && p.mark.page == savedPage);
     game.list(Game::Closed);
+    auto oldPlayer=p;
+    auto settings=game.pc.settings;
+    auto recent=game.pc.recentTips;
+    game.pc.tipSeconds=0;game.pc.tipQueue.clear();
+    game.pc.settings.tips=true;
+    game.collection={};
+    p.ask(Player::Menu::Forum,23,1023);
+    game.forumPages(23);
+    game.sheet=17;game.postTips();
+    assert(!game.collection.tips[65] && game.pc.tipSeconds==0);
+    game.sheet=18;game.postTips();
+    assert(game.collection.tips[65] && game.pc.noticeTip==65 && game.pc.tipSeconds==3);
+    game.sheet=19;game.postTips();
+    assert(game.pc.tipQueue.empty());
+    p.ask(Player::Menu::Forum,24,1024);
+    game.forumPages(24);
+    game.sheet=40;game.postTips();
+    assert(game.pc.tipQueue==deque<u32>({121,194}) && !game.collection.tips[114]);
+    game.pc.settings.tips=false;
+    game.sheet=45;game.postTips();
+    assert(game.collection.tips[114] && game.pc.tipQueue.size()==2);
+    game.pc.tipQueue.clear();game.pc.nextNotice();
+    game.pc.settings=settings;
+    game.pc.recentTips=std::move(recent);
+    p=std::move(oldPlayer);
     game.slotPage = 0;
     game.collection = {};
     game.progress = {};
+}
+
+static void chapterSaves(Game &game) {
+    auto &p=game.player;
+    auto previous=std::move(game.pc.book);
+    game.pc.book=make_unique<ExtraSlots>();
+    auto history=game.pc.history;
+    auto latest=game.saves.quick;
+    auto config=game.pc.settings;
+    game.pc.reset();
+    game.atTitle=false;
+    game.list(Game::Closed);
+    game.pc.settings.autoSave=1;
+    game.pc.startPending=true;
+    assert(p.restore(game.arc,"",Bookmark{1}));
+    game.onPage();
+    while(p.script<16) {
+        assert(p.step(p.choices.empty()?-1:0));
+        if(!p.currentLine || !p.choices.empty() || !p.mark.line || p.mark.page<6)
+            game.onPage();
+        if (p.card.active()) {
+            assert(p.card.image==487 && p.card.start==0 && p.card.rise==128 && p.card.end==128);
+            assert(p.transition.cover==64 && p.transition.reveal==32);
+            assert(p.script==13 && p.currentLine==0);
+        }
+    }
+    assert(game.pc.book->head==1);
+    auto first=game.pc.book->quick[0];
+    auto chapter=game.pc.book->quick[1];
+    assert(first.chapterId==12 && chapter.chapterId==13 && (chapter.line&StoryMark::chapterOpening));
+    assert(game.pc.book->recent[1].bg==487);
+    assert(game.chapterCaption(first)==108 && game.chapterCaption(chapter)==110);
+    assert(p.restore(game.arc,"",chapter) && p.card.image==487 && p.card.rise==0);
+    game.onPage();
+    assert(game.pc.book->head==1);
+    auto manual=p.mark;
+    assert(!(manual.line&StoryMark::chapterOpening) && p.restore(game.arc,"",manual));
+    assert(!p.card.active() && !p.waitTicks() && !p.transition.total());
+    game.onPage();
+    assert(game.pc.book->head==1);
+    // A physical quick slot and a chapter slot can have the same SC3 line.
+    game.saveQuick(true);
+    assert(game.pc.book->head==2 && !(game.saves.quick.line&StoryMark::chapterOpening));
+    game.pc.book=std::move(previous);
+    game.pc.history=history;
+    game.saves.quick=latest;
+    game.pc.settings=config;
+    game.pc.reset();
+}
+
+static void sendDraft(Game &game) {
+    assert(game.composing>=0);
+    auto id=game.player.replies[game.composing];
+    game.action(Game::Send);
+    assert(game.pc.phonePopup==Pc::ConfirmSend);
+    game.action(OCHA_ACT_CONFIRM);
+    assert(game.pc.phonePopup==Pc::Sending);
+    bool active=false;
+    for(int i=0;i<240;i++)
+        game.tickPhone(1.f/60,active);
+    assert(game.pc.phonePopup==Pc::Sending && game.pc.sendTime>=1);
+    game.action(OCHA_ACT_CONFIRM);
+    assert(active && game.pc.phonePopup!=Pc::Sending && game.player.phone.has(id,0));
+}
+static void openDraft(Game &game,int cmd=Option) {
+    game.action(cmd);
+    assert(game.pc.phonePopup==Pc::ConfirmReply);
+    game.action(OCHA_ACT_CONFIRM);
+    assert(game.composing>=0 && game.pc.phonePopup==Pc::NoPopup);
+}
+
+static void handsetTriggers(Game &game) {
+    auto &p=game.player;
+    auto settings=game.pc.settings;
+    game.pc.settings.autoSave=0;
+    game.atTitle=false;
+    game.list(Game::Closed);
+    assert(p.restore(game.arc,"",StoryMark{1}));
+    auto go=[&](u32 script,u32 line) {
+        while (p.script!=script || p.currentLine!=line || p.text.empty()) {
+            assert(p.mark.page<8000 && p.step(p.choices.empty()?-1:0));
+        }
+    };
+    auto start=[&](const StoryMark &mark) {
+        game.pc.reset();
+        game.list(Game::Closed);
+        assert(p.restore(game.arc,"",mark));
+        game.onPage();
+        game.pc.revealed=true;
+    };
+    auto reload=[&] {
+        Player other;
+        assert(other.restore(game.arc,"",p.mark));
+        assert(other.script==p.script && other.currentLine==p.currentLine &&
+               other.text==p.text && other.phone.log==p.phone.log &&
+               other.handset.screen==p.handset.screen && other.handset.raised==p.handset.raised);
+        return other;
+    };
+    // Incoming mail can be acted on at any of the five 2606 tests.
+    // Reading from the inbox must not produce a second prompt.
+    go(22,164);
+    auto first=p.mark;
+    for (u32 delay: {0u,1u,4u}) {
+        start(first);
+        for(u32 i=0;i<delay;i++) {
+            assert(p.signal()==46 && p.currentLine==164+i);
+            game.pc.revealed=true;
+            game.action(OCHA_ACT_CONFIRM);
+        }
+        assert(p.signal()==46 && p.currentLine==164+delay && p.handset.incoming);
+        game.action(Pc::Handset);
+        assert(game.pc.phone==Pc::NewMail);
+        game.action(OCHA_ACT_CONFIRM);
+        assert(game.rows.front()==17);
+        game.action(OCHA_ACT_CONFIRM);
+        assert(game.detail==17 && game.pc.receivedTrigger);
+        game.action(OCHA_ACT_DOWN);
+        assert(game.pc.mailOffset==1);
+        game.action(Pc::PhoneBottom);
+        assert(game.pc.mailOffset==13);
+        game.action(delay?int(Pc::Handset):int(OCHA_ACT_CONFIRM));
+        assert(p.menu==Player::Menu::None && p.currentLine==169 && p.phone.has(17,1));
+        assert(p.handset.raised && !p.handset.incoming && p.handset.screen==5);
+        assert(p.handset.row==29 && p.transition.mailStride==20);
+        assert(reload().handset.row==29 && p.phone.has(17,1));
+    }
+    go(22,174);
+    game.onPage();
+    game.pc.settings.phoneStop=1;
+    game.automatic=2;
+    game.pc.resumeSkip=false;
+    game.onTimer(nullptr,nullptr);
+    assert(p.currentLine==175 && p.menu==Player::Menu::None && !game.automatic);
+    assert(p.signal()==46 && !p.handset.incoming);
+    auto reply=p.mark;
+    start(reply);
+    game.pc.settings.phoneStop=0;
+    game.automatic=2;
+    game.onTimer(nullptr,nullptr);
+    assert(p.currentLine==176 && p.menu==Player::Menu::None && !game.mobilePanel());
+    game.automatic=0;
+    start(reply);
+    // Old saves can stop on the internal choice after the line.
+    assert(p.step() && p.menu==Player::Menu::Phone);
+    game.onPage();
+    game.action(Pc::Handset);
+    assert(p.currentLine==184 && p.handset.draft==18 && !game.pc.ringing);
+    for (int delay : {0, 3, 8}) {
+        start(reply);
+        game.onPage();
+        for(int i=0;i<delay;++i) {
+            game.pc.revealed=true;
+            game.action(OCHA_ACT_CONFIRM);
+        }
+        const u32 before=p.currentLine;
+        assert(before==175u+delay && p.signal()==46);
+        game.action(Pc::Handset);
+        assert(game.pc.phone==Pc::Standby && p.currentLine==before);
+        game.action(Pc::Handset);
+        assert(!game.mobilePanel() && p.currentLine==before);
+        game.action(Pc::Handset);
+        for (int i=0;i<4;++i) game.action(OCHA_ACT_CONFIRM);
+        assert(game.tab==Game::Inbox && game.detail==17 && game.storyReply() && !game.pc.receivedTrigger);
+        game.action(OCHA_ACT_CONFIRM);
+        assert(game.pc.phonePopup==Pc::ConfirmReply);
+        game.action(OCHA_ACT_DOWN);
+        assert(game.pc.phoneChoice==1);
+        game.action(OCHA_ACT_BACK);
+        assert(game.pc.phonePopup==Pc::NoPopup && p.currentLine==before && game.detail==17);
+        game.action(Pc::SelectMail);
+        assert(game.pc.phonePopup==Pc::ConfirmReply && game.pc.phoneChoice==0);
+        game.action(delay ? int(Pc::SelectMail) : int(OCHA_ACT_CONFIRM));
+        assert(p.currentLine==184 && p.handset.draft==18);
+        reload();
+    }
+    go(33,102);
+    assert(p.signal()==46 && p.phone.last==61);
+    assert(p.step() && p.menu==Player::Menu::Phone && p.step(0));
+    assert(p.transition.mailStride==30 && p.handset.row+9==layoutMail(game.arc.mail[61]).size());
+    // Decide during a later line of the same call. A late answer
+    // follows the very same SC3 target as an immediate answer.
+    go(34,14);
+    auto call=p.mark;
+    start(call);
+    assert(p.signal()==47 && game.pc.ringing);
+    game.action(Pc::Handset);
+    auto answered=p.script;
+    assert(answered==35 && !game.pc.ringing);
+    reload();
+    start(call);
+    game.action(OCHA_ACT_CONFIRM);
+    assert(p.script==34 && p.currentLine==15 && p.signal()==47 && game.pc.ringing);
+    game.action(Pc::Handset);
+    assert(p.script==answered && !game.pc.ringing);
+    reload();
+    // Work[6807] identifies a selection, not necessarily the most recent
+    // delivery. The remaining scripted reads depend on this selection.
+    go(43,44);
+    assert(p.shownLetter()==70 && p.phone.has(70,2) && p.phone.has(70,3));
+    go(46,278);
+    assert(p.phone.last==83 && p.shownLetter()==84 && p.handset.screen==5);
+    assert(any_of(p.holds.begin(),p.holds.end(),[](auto &h){return h.gate==33 && h.letter==83;}));
+    go(46,284);
+    assert(p.shownLetter()==83);
+    auto readGroup=[&](u32 script,u32 line,vector<u32> ids) {
+        go(script,line);
+        auto prompt=p.mark;
+        for (u32 firstId:ids) {
+            start(prompt);
+            assert(p.phone.has(firstId,3) && !p.phone.has(firstId,2));
+            game.action(Pc::Handset);
+            for (int k=0;k<3 && game.tab!=Game::Inbox;++k) game.action(OCHA_ACT_CONFIRM);
+            assert(game.tab==Game::Inbox);
+            auto it=find(game.rows.begin(),game.rows.end(),firstId);
+            assert(it!=game.rows.end());
+            game.setPhoneChoice(int(it-game.rows.begin()));
+            game.action(OCHA_ACT_CONFIRM);
+            assert(game.pc.receivedTrigger && game.detail==int(firstId) && p.shownLetter()==firstId);
+            auto chosen=reload();
+            assert(chosen.shownLetter()==firstId && chosen.step() && chosen.step(0));
+            game.action(OCHA_ACT_CONFIRM);
+            assert(p.menu==Player::Menu::None && !game.mobilePanel());
+            vector<u32> order;
+            for (auto &h:p.holds) if (h.gate==33) order.push_back(h.letter);
+            if (script==46) assert(order==vector<u32>{51-firstId});
+            if (script==51) assert(order.empty() && p.shownLetter()==firstId && p.handset.raised);
+            if (script==55) {
+                vector<u32> expected{firstId};
+                for (u32 id:ids) if (id!=firstId) expected.push_back(id);
+                assert(p.mailVisits==7 && order==expected);
+            }
+            auto other=reload();
+            // A completed read resumes on the following dialogue. Restoring at
+            // the choice itself must produce the exact same pauses.
+            assert(other.shownLetter()==p.shownLetter() && other.mailVisits==p.mailVisits &&
+                   other.phone.state==p.phone.state && other.holds.empty());
+            assert(chosen.holds.size()==p.holds.size());
+            for (size_t i=0;i<p.holds.size();++i)
+                assert(chosen.holds[i].letter==p.holds[i].letter && chosen.holds[i].gate==p.holds[i].gate);
+        }
+    };
+    readGroup(46,296,{25,26});
+    readGroup(51,6,{116,117,118,119,120});
+    readGroup(55,55,{138,137,136});
+    game.pc.settings=settings;
+    game.pc.reset();
+}
+
+static void seededMail(Game &game) {
+    const auto &arc=game.arc;
+    set<unsigned> deliveries;
+    for (u32 seed: {1u,2u,3u,7u,97u,209u,302u,32767u}) {
+        Player p;
+        auto start=StoryMark::start(seed);
+        assert((start.line>>14)==seed && !(start.line&StoryMark::lineMask));
+        assert(p.restore(arc,"",start));
+        auto reach=[&](unsigned id) {
+            while(p.menu!=Player::Menu::Letter) {
+                assert(p.mark.page<1700 && p.step(p.choices.empty()?-1:0));
+            }
+            assert(p.target==id && (p.mark.line&StoryMark::seedMask)==start.line);
+        };
+        reach(388);
+        auto first=p.mark;
+        assert(p.step(1));
+        assert(p.script==16 && p.currentLine<=14 && p.available==388);
+        deliveries.insert(p.currentLine);
+        if(seed==302)assert(p.currentLine==14);
+        auto reply=[&] {
+            assert(p.readInbox(388) && p.browseMail(388) && p.sendMail(0));
+            p.leaveMail();
+            reach(391);
+        };
+        reply();
+        auto second=p.mark;
+        assert(p.step(1) && p.script==19 && p.currentLine>=15 && p.currentLine<=24);
+        if(seed==302)assert(p.currentLine==19);
+        auto at=p.currentLine;
+        assert(p.restore(arc,"",second) && p.step(1) && p.currentLine==at);
+        assert(p.restore(arc,"",first) && p.step(1));
+        reply();
+        assert(p.mark.page==second.page && p.step(1) && p.currentLine==at);
+    }
+    assert(deliveries.size()>=3);
+}
+
+static void messageTiming(Game &game) {
+    auto &p=game.player;
+    auto cfg=game.pc.settings;
+    game.pc.settings.autoSave=0;
+    assert(p.restore(game.arc,"",Bookmark{1}));
+    while(p.script!=16 || p.currentLine!=13) {
+        assert(p.mark.page<1100);
+        assert(p.step(p.choices.empty()?-1:0));
+    }
+    const auto justBefore=p.mark;
+    auto reset=[&] {
+        game.pc.reset();
+        game.atTitle=false;
+        game.list(Game::Closed);
+        assert(p.restore(game.arc,"",justBefore));
+        game.onPage();
+        game.pc.revealed=true;
+        game.pc.settings.phoneStop=1;
+    };
+    reset();
+    game.automatic=2;
+    game.onTimer(nullptr,nullptr);
+    assert(p.menu==Player::Menu::Letter && p.target==388 && !game.automatic);
+    auto delivery=p.mark;
+    OchaEvent hold{};
+    hold.action=Pc::HoldSkip;
+    hold.phase=OCHA_PHASE_DOWN;
+    game.onInput(nullptr,&hold);
+    assert(p.menu==Player::Menu::None && p.currentLine==14 && p.available==388);
+    assert(game.automatic==2 && game.pc.force && game.phoneUnseen() && game.pc.smsAlert>0);
+    auto deferred=p.mark;
+    hold.phase=OCHA_PHASE_UP;
+    game.onInput(nullptr,&hold);
+    assert(!game.automatic && !game.pc.force);
+    reset();
+    hold.phase=OCHA_PHASE_DOWN;
+    game.onInput(nullptr,&hold);
+    game.onTimer(nullptr,nullptr);
+    assert(p.mark.page==deferred.page && p.mark.count==deferred.count && p.available==388);
+    assert(game.automatic==2 && game.pc.force);
+    hold.phase=OCHA_PHASE_UP;
+    game.onInput(nullptr,&hold);
+    for (int mode:{1,2}) {
+        reset();
+        game.pc.settings.phoneStop=0;
+        game.automatic=mode;
+        game.onTimer(nullptr,nullptr);
+        assert(p.mark.page==deferred.page && p.available==388 && !game.pc.force);
+        assert(!p.phone.has(388,1));
+    }
+    Player check;
+    assert(check.restore(game.arc,"",delivery) && check.menu==Player::Menu::Letter);
+    assert(check.step(0) && check.replies.size()==2 && check.step(0));
+    const auto pending=check.phone.pending;
+    assert(check.phone.has(388,4) && find(pending.begin(),pending.end(),391)!=pending.end());
+    auto immediate=check.mark;
+    assert(check.restore(game.arc,"",immediate) && check.phone.pending==pending);
+    assert(check.restore(game.arc,"",deferred));
+    while(check.available==388) {
+        assert(check.script==16 && check.step());
+    }
+    assert(check.currentLine==28 && !check.reopen(388) && check.readInbox(388));
+    auto expired=check.mark;
+    assert(check.restore(game.arc,"",expired) && check.phone.has(388,1) && !check.phone.has(388,4));
+    assert(!check.reopen(388) && check.phone.pending!=pending);
+    for (auto mode:{0,1,2}) {
+        reset();
+        if (mode) {
+            game.automatic=mode;
+            game.onTimer(nullptr,nullptr);
+        } else {
+            game.action(OCHA_ACT_CONFIRM);
+        }
+        assert(p.menu==Player::Menu::Letter && game.pc.pendingMail);
+        bool more=false;
+        game.tickPhone(.016f,more);
+        assert(more && p.menu==Player::Menu::None && p.available==388 && !game.automatic);
+        assert(p.script==16 && p.currentLine==14 && !p.text.empty());
+        assert(game.phoneUnseen() && !game.mobilePanel());
+        game.action(Pc::Handset);
+        assert(game.pc.phone==Pc::NewMail);
+        game.action(OCHA_ACT_CONFIRM);
+        game.action(OCHA_ACT_CONFIRM);
+        assert(p.menu==Player::Menu::Reply && p.browsing && p.currentLine==14);
+        game.action(Pc::Handset);
+        assert(!game.mobilePanel() && p.currentLine==14);
+    }
+    reset();
+    assert(p.restore(game.arc,"",deferred));
+    while(p.currentLine<24) assert(p.step());
+    assert(p.available==388);
+    game.onPage();
+    game.action(Pc::Handset);
+    assert(game.pc.phone==Pc::NewMail);
+    game.action(OCHA_ACT_CONFIRM);
+    assert(game.tab==Game::Inbox && game.rows.front()==388);
+    game.action(OCHA_ACT_CONFIRM);
+    assert(p.menu==Player::Menu::Reply && p.target==388 && p.replies.size()==2);
+    assert(p.browsing && p.currentLine==24 && !p.text.empty());
+    auto reading=p.mark;
+    auto backlog=p.backlog.size();
+    assert(check.restore(game.arc,"",reading) && check.currentLine==24);
+    assert(check.menu==Player::Menu::None && check.available==388 && check.phone.has(388,1));
+    // Cancelling and reopening must leave the same reply available.
+    // Browsing other mail must not insert extra pages or duplicate reads.
+    for (int i=0;i<4;++i) {
+        game.action(OCHA_ACT_BACK);
+        assert(game.tab==Game::Inbox && game.detail<0 && !p.browsing);
+        assert(p.menu==Player::Menu::None && p.mark.page==reading.page);
+        game.action(OCHA_ACT_CONFIRM);
+        assert(p.browsing && p.mark.count==reading.count && p.available==388);
+    }
+    game.action(Pc::Handset);
+    assert(!game.mobilePanel() && p.menu==Player::Menu::None);
+    game.action(Pc::Handset);
+    if (game.pc.phone==Pc::Standby) game.action(OCHA_ACT_CONFIRM);
+    assert(game.pc.phone==Pc::Home);
+    game.action(OCHA_ACT_CONFIRM);
+    game.action(OCHA_ACT_CONFIRM);
+    assert(game.tab==Game::Inbox && game.rows[0]==388);
+    game.action(OCHA_ACT_CONFIRM);
+    assert(p.menu==Player::Menu::Reply && p.browsing);
+    assert(game.focus==2);
+    game.action(OCHA_ACT_DOWN);
+    assert(!game.focus);
+    game.action(OCHA_ACT_DOWN);
+    assert(game.focus==1);
+    game.action(OCHA_ACT_CONFIRM);
+    assert(game.pc.phonePopup==Pc::ConfirmReply && game.composing<0);
+    game.action(OCHA_ACT_BACK);
+    assert(game.pc.phonePopup==Pc::NoPopup && game.focus==1);
+    openDraft(game,OCHA_ACT_CONFIRM);
+    assert(game.composing==1);
+    game.action(OCHA_ACT_BACK);
+    assert(game.composing<0 && game.focus==1);
+    game.action(OCHA_ACT_UP);
+    openDraft(game,OCHA_ACT_CONFIRM);
+    game.action(OCHA_ACT_CONFIRM);
+    assert(game.pc.phonePopup==Pc::ConfirmSend && !p.phone.has(389,0));
+    game.action(Pc::PhoneReturn);
+    assert(game.composing==0 && game.pc.phonePopup==Pc::NoPopup);
+    sendDraft(game);
+    assert(p.phone.pending==pending && p.phone.has(388,4));
+    assert(game.tab==Game::Inbox && game.detail==388 && !p.browsing && p.currentLine==24);
+    assert(p.mark.page==reading.page && p.backlog.size()==backlog && p.mark.count==reading.count+6);
+    auto sent=p.mark;
+    assert(check.restore(game.arc,"",sent) && check.currentLine==24 && check.phone.has(388,4));
+    assert(!check.browseMail(388) && !check.reopen(388));
+    --sent.count;
+    assert(!check.restore(game.arc,"",sent));
+    sent=p.mark;
+    sent.answers[sent.count-1]=20;
+    assert(!check.restore(game.arc,"",sent));
+    game.action(OCHA_ACT_BACK);
+    game.action(OCHA_ACT_CONFIRM);
+    assert(game.detail==388 && p.menu==Player::Menu::None && !p.browsing);
+    game.action(Pc::Handset);
+    assert(game.isReading() && !game.mobilePanel());
+    assert(check.restore(game.arc,"",p.mark) && check.phone.pending==pending && check.phone.log==p.phone.log);
+    while(check.menu!=Player::Menu::Letter){
+        assert(check.script<=19 && check.step(check.choices.empty()?-1:0));
+    }
+    assert(check.target==391 && game.arc.mail[391].attachment==8);
+    game.pc.settings=cfg;
+    game.pc.reset();
 }
 
 static void interfaceTest(Game &game) {
     auto &p = game.player;
     assert(p.restore(game.arc, "", Bookmark{1}));
     game.atTitle = false;
+    assert(p.restore(game.arc, "", Bookmark{1}));
+    while (p.script==12 || p.script==13 || p.script==14 || (p.script==15 && p.currentLine<81)) {
+        if(p.script==13 && p.currentLine==49) {
+            assert(p.pageTips==vector<u32>({101,20}));
+            game.pc.tipSeconds=0;game.pc.tipQueue.clear();
+            game.collection.tips[101]=game.collection.tips[20]=0;
+            game.pc.settings.tips=1;game.onPage();
+            assert(game.pc.noticeTip==101 && game.pc.tipQueue.front()==20);
+            game.pc.nextNotice();game.pc.nextNotice();
+        }
+        assert(p.step(p.choices.empty()?-1:0));
+    }
+    // Ctrl advances to the line at the mandatory retry label. It must
+    // leave us with an operable phone, even on unread text.
+    auto callWindow=p.mark;
+    OchaEvent ctrl{};
+    ctrl.action=Pc::HoldSkip;
+    ctrl.phase=OCHA_PHASE_DOWN;
+    game.onPage();
+    game.onInput(nullptr,&ctrl);
+    for(int i=0;i<5 && game.automatic;++i)game.onTimer(nullptr,nullptr);
+    assert(!game.automatic && !game.pc.force && p.menu==Player::Menu::None);
+    assert(p.currentLine==84 && p.offers().size()==1 && !p.dialRetries);
+    ctrl.phase=OCHA_PHASE_CANCEL;
+    game.onInput(nullptr,&ctrl);
+    assert(!game.automatic && !game.pc.force);
+    assert(p.restore(game.arc,"",callWindow) && p.currentLine==81);
+    auto offered=p.offers();
+    assert(!p.text.empty() && offered.size()==1 && offered[0].flag==54 && offered[0].contact==3);
+    assert(p.step() && p.menu==Player::Menu::Phone);
+    auto firstChoice=p.mark;
+    assert(p.step(1) && !p.text.empty() && p.currentLine==82);
+    assert(p.step() && p.currentLine==83 && p.offers().size()==1);
+    game.onPage();
+    game.action(Pc::Handset);
+    if (game.pc.phone==Pc::Standby) game.action(OCHA_ACT_CONFIRM);
+    game.action(Pc::BookList);
+    auto contacts=game.visibleContacts();
+    auto row=find(contacts.begin(),contacts.end(),3u);
+    assert(row!=contacts.end());
+    game.action(Pc::DeviceRow+int(row-contacts.begin()));
+    assert(game.pc.phonePopup==Pc::DialContact);
+    game.action(Pc::PhoneReturn);
+    assert(game.pc.phone==Pc::Contacts && game.pc.phonePopup==Pc::NoPopup);
+    game.action(OCHA_ACT_CONFIRM);
+    game.action(Pc::PhoneCall);
+    assert(p.currentLine==86 && p.phone.selected==3 && p.phone.caller==3 && p.handset.raised);
+    Player replay;
+    assert(replay.restore(game.arc,"",p.mark) && replay.currentLine==86 &&
+           replay.phone.caller==3 && replay.pc==p.pc && replay.phone.selected==3);
+    assert(replay.restore(game.arc,"",firstChoice) && replay.step(0));
+    assert(replay.currentLine==86 && replay.phone.selected==3 && replay.pc==p.pc);
+    // On the microwave tutorial the missed call deliberately loops.
+    assert(p.restore(game.arc,"",firstChoice) && p.step(1));
+    game.onPage();
+    for(int retryCount=1;retryCount<=3;retryCount++) {
+        for(int guard=0;p.currentLine!=85 && guard<8;++guard)game.action(OCHA_ACT_CONFIRM);
+        assert(p.currentLine==85);
+        game.action(OCHA_ACT_CONFIRM);
+        assert(p.currentLine==84 && int(p.dialRetries)==retryCount);
+    }
+    assert(game.pc.dialHelp && !game.arc.dialInstructions[0].empty());
+    game.action(OCHA_ACT_CONFIRM);
+    assert(!game.pc.dialHelp && p.currentLine==84);
+    assert(replay.restore(game.arc,"",p.mark) && replay.currentLine==84 && replay.dialRetries==3);
+    assert(p.dialLate(54,3) && p.step() && p.currentLine==86);
+    auto effectAt = [&](u32 n,u32 t,bool looping) {
+        return any_of(p.effectCues.begin(),p.effectCues.end(),[&](auto &cue) {
+            return cue.sample==n && cue.tick==t && cue.bus==2 && cue.repeat==looping;
+        });
+    };
+    assert(effectAt(158,0,true) && effectAt(157,60,false));
+    assert(replay.restore(game.arc,"",p.mark) && replay.currentLine==86 && replay.phone.caller==3);
+    assert(replay.effectCues.empty() && replay.loops[2].empty());
+    auto line=PcText::split(game.arc.story.at(15).lines.at(78)).second;
+    Image sample;
+    vector<Book::Edge> edges;
+    assert(game.arc.bitmapText(line,sample,&edges,Book::messageWidth,Book::messagePitch));
+    auto second=find_if(edges.begin(),edges.end(),[](auto edge){return edge.bottom>48;});
+    assert(second!=edges.end() && second!=edges.begin() && prev(second)->x==1358);
+    line=PcText::split(game.arc.story.at(15).lines.at(81)).second;
+    edges.clear();
+    assert(game.arc.bitmapText(line,sample,&edges,Book::messageWidth,Book::messagePitch));
+    // PhoneWave (temporary name) has two 13/32-wide brackets. Keep their
+    // fractional advances until the next Chinese character is positioned.
+    assert(edges.size()>9 && edges[8].x==7*48+39);
+    line=PcText::split(game.arc.story.at(23).lines.at(7)).second;
+    edges.clear();
+    assert(game.arc.bitmapText(line,sample,&edges,Book::messageWidth,Book::messagePitch));
+    size_t email=line.find(PcText::latin("Email",true))/2;
+    assert(email && email+4<edges.size() && edges[email-1].bottom==48);
+    assert(edges[email].bottom==48+Book::messagePitch && edges[email].x==30 &&
+           edges[email+4].x==126);
+    auto ruby=PcText::split(game.arc.story.at(22).lines.at(172)).second;
+    assert(PcText::hasRuby(ruby) && !PcText::hasRuby(string("\x80\x09\x04\x09",4)));
+    assert(game.arc.bitmapText(ruby,sample,&edges,Book::messageWidth,Book::messagePitch));
+    assert(edges.front().bottom==72 && edges.back().bottom==72);
+    assert(game.arc.bitmapText(ruby,sample,nullptr,Book::messageWidth,Book::messagePitch,1280));
+    assert(sample.h==50);
+    bool whiteReading=false;
+    for (int i=0;i<int(sample.w)*16;++i) {
+        u32 px=sample.rgba[i];
+        if ((px>>24)>128) {
+            assert((px&255)==(px>>24) && (px>>16&255)==(px>>24));
+            whiteReading=true;
+        }
+    }
+    assert(whiteReading);
+    assert(p.restore(game.arc,"", Bookmark{1}));
     bool sawDraft=false;
     while (p.menu != Player::Menu::Timer) {
         if (p.script==12 && p.currentLine==512 && !p.text.empty()) {
             assert(p.handset.screen==22 && p.handset.draft==8 && p.phone.draft==8);
             assert(p.holds.size()==6 && p.waitTicks()==720);
             for (unsigned i=0; i<6; ++i) {
-                assert(p.holds[i].pose.draft==2+i && p.holds[i].until==120*(i+1));
+                auto stroke=find_if(p.effectCues.begin(),p.effectCues.end(),[&](auto &e){
+                    return e.bus==2 && e.tick==120*i && e.sample>=172 && e.sample<=174;
+                });
+                assert(stroke!=p.effectCues.end() && stroke+1!=p.effectCues.end());
+                assert((stroke+1)->sample==Player::empty && (stroke+1)->tick==120*(i+1));
+                assert(p.holds[i].typing && p.holds[i].pose.draft==2+i && p.holds[i].until==120*(i+1));
                 assert(!p.phone.has(2+i,0));
             }
             sawDraft=true;
@@ -490,6 +1088,27 @@ static void interfaceTest(Game &game) {
         assert(p.step(p.choices.empty() ? -1 : 0));
     }
     assert(sawDraft && game.buttons().size() == 12);
+    const auto timerStart=p.mark;
+    game.focus=0;
+    game.action(OCHA_ACT_CONFIRM);
+    game.action(OCHA_ACT_RIGHT);game.action(OCHA_ACT_CONFIRM);
+    game.action(OCHA_ACT_UP);game.action(OCHA_ACT_CONFIRM);
+    game.action(OCHA_ACT_RIGHT);
+    assert(game.digits=="120" && game.focus==11 && game.buttons().size()==13);
+    game.action(OCHA_ACT_RIGHT);
+    assert(game.focus==9);
+    game.action(OCHA_ACT_LEFT);game.action(OCHA_ACT_BACK);
+    assert(game.focus==11 && game.digits=="12");
+    game.action(OCHA_ACT_RIGHT);game.action(OCHA_ACT_CONFIRM);
+    assert(game.digits=="12*");
+    game.action(Pc::Digit+10);
+    assert(p.currentLine==105 && p.timerInput=="12**");
+    assert(replay.restore(game.arc,"",p.mark) && replay.timerInput==p.timerInput);
+    auto brokenTimer=p.mark;
+    brokenTimer.count--;
+    assert(!replay.restore(game.arc,"",brokenTimer));
+    assert(p.restore(game.arc,"",timerStart));
+    game.onPage();
     for (int trial = 0; trial < 10; ++trial) {
         for (int k : {11, 0, 1, 10})
             game.action(Game::Pad + k);
@@ -508,12 +1127,12 @@ static void interfaceTest(Game &game) {
     }
     auto before = p.mark.page;
     auto reply = p.replies[0];
-    game.action(Option);
+    openDraft(game);
     assert(game.composing == 0 && !p.phone.has(reply, 0));
     game.action(Game::Edit);
     assert(game.composing == -1 && before == p.mark.page);
-    game.action(Option);
-    game.action(Game::Send);
+    openDraft(game);
+    sendDraft(game);
     assert(p.phone.has(reply, 0) && p.phone.has(reply, 1));
     game.list(Game::Sent);
     assert(find(game.rows.begin(), game.rows.end(), reply) != game.rows.end());
@@ -523,15 +1142,15 @@ static void interfaceTest(Game &game) {
     assert(!game.pages.empty());
     game.list(Game::Closed);
 
-    // The second keyword in message 473 spans two lines. Each hit
+    // The second keyword in message 391 spans two lines. Each hit
     // rectangle needs a distinct ID and must select the same response.
     assert(p.restore(game.arc, "", Bookmark{1}));
-    while (p.menu!=Player::Menu::Reply || p.target!=473) {
+    while (p.menu!=Player::Menu::Reply || p.target!=391) {
         assert(p.script<=20 && p.mark.page<2000);
         assert(p.step(p.choices.empty()?-1:0));
     }
     game.onPage();
-    assert(p.replies.size()==3);
+    assert(p.replies.size()==2);
     set<int> controls;
     int fragment=-1;
     for (const auto &button:game.buttons()) {
@@ -542,11 +1161,19 @@ static void interfaceTest(Game &game) {
     assert(controls.contains(Option+1) && fragment>=0);
     auto original=p.mark;
     for (int command:{Option+1,fragment}) {
-        game.action(command);
+        openDraft(game,command);
         assert(game.composing==1 && !p.phone.has(p.replies[1],0));
         game.action(Game::Edit);
         assert(game.composing<0 && p.mark.page==original.page && p.mark.count==original.count);
     }
+    while(p.menu!=Player::Menu::Reply || p.target!=473) {
+        assert(p.script<=20 && p.mark.page<2000 && p.step(p.choices.empty()?-1:0));
+    }
+    assert(p.replies.size()==3);
+    game.onPage();
+    controls.clear();
+    for (const auto &button:game.buttons()) assert(controls.insert(button.command).second);
+    for (int i=0;i<3;++i)assert(controls.contains(Option+i));
 }
 
 // Run every collectible chain from fresh data through the same menus used
@@ -683,8 +1310,10 @@ static void completion(Game &game) {
 
             assert(pick >= 0 && size_t(pick) < p.choices.size());
             game.action(Option + pick);
-            if (game.composing >= 0)
-                game.action(Game::Send);
+            if (game.pc.phonePopup==Pc::ConfirmReply) {
+                game.action(Pc::SelectMail);
+                sendDraft(game);
+            }
             if (game.readingMail) {
                 openFile(p.phone.last);
                 game.action(Game::ContinueMail);
@@ -725,7 +1354,7 @@ static void completion(Game &game) {
     assert(count(game.progress.boards.begin(), game.progress.boards.end(), u8(1)) == 27);
 }
 
-static void regression(const string &folder) {
+static void regression(const string &folder, int schedules=1) {
     Game game;
     auto &book = game.arc;
     for (string name : {"script", "bg", "chara", "system", "bgm", "voice", "se"})
@@ -745,6 +1374,29 @@ static void regression(const string &folder) {
                    page.h == 1080);
     }
     assert(book.messages == 32317 && book.story.size() == 176);
+    assert(book.visuals.lighting.size()==145);
+    assert(book.visuals.actorTint(78)==0xfffbdb);
+    assert(book.visuals.actorTint(29)==0xc7cfcf);
+    assert(book.visuals.actorTint(23)==0xffffff);
+    assert(book.visuals.actorTint(418)==0);
+    assert(book.visuals.actorTint(99999)==0xffffff);
+    size_t pixels=0;
+    for(auto &[i,name]:book.cast) {
+        auto box=book.actorBox(i);
+        assert(box.w>0 && box.h>0 && !(box.w%3 || box.h%3 || box.x%3 || box.y%3));
+        pixels+=size_t(box.w)*box.h;
+    }
+    auto hat=book.actorBox(40);
+    // The crown, uncovered when Daru moves down, lies above y=-540.
+    assert(hat.y<=-669 && hat.y+hat.h>=741 && pixels<book.cast.size()*1920*1080);
+    assert(book.actorBox(UINT32_MAX).w==0);
+    for(auto lips:{0u,1u,2u}) {
+        Image frame;
+        assert(book.character(40,3,frame,lips));
+        assert(frame.w==u32(hat.w) && frame.h==u32(hat.h));
+        assert(any_of(frame.rgba.begin(),frame.rgba.begin()+(-540-hat.y)*hat.w,
+                      [](u32 p){return (p>>24)>200;}));
+    }
     // Check source text through the actual bitmap font. Parsed data alone
     // cannot tell whether a ruby pair or a wrapping boundary draws correctly.
     Image rendered;
@@ -788,6 +1440,17 @@ static void regression(const string &folder) {
                 if (chunk.key >= 0)
                     keys.at(chunk.key) += chunk.text;
         assert(keys == letter.keywords);
+        for (bool preview:{true,false}) {
+            int n=int(lines.size());
+            Game::MailViewport bottom(preview,n,n);
+            assert(bottom.end==n && bottom.start>=0);
+            for (int offset=0;offset<=bottom.offset;++offset) {
+                Game::MailViewport view(preview,offset,n);
+                assert(view.start>=0 && view.end<=n && view.end-view.start<=12);
+                for(int i=view.start;i<view.end;++i)
+                    assert(view.top(i)>=261 && view.top(i)+36<=693);
+            }
+        }
     }
     assert(book.bitmapText(start.text, image) && image.h > 48);
     assert(loadImage(book, start.scene.background, image) && image.w == 1920);
@@ -820,6 +1483,10 @@ static void regression(const string &folder) {
     assert(book.bitmapText(string("\x09\x81\0\x0a\x81\x01\x0b", 7), image) && image.h == 72);
     deepControls(game);
     interfaceTest(game);
+    messageTiming(game);
+    seededMail(game);
+    handsetTriggers(game);
+    chapterSaves(game);
     auto movies = filesystem::path(folder) / "movie/1280x720";
     if (!filesystem::is_directory(movies))
         movies = filesystem::path(folder) / "movie/1920x1080";
@@ -835,11 +1502,17 @@ static void regression(const string &folder) {
         assert(intro.step() && !intro.filmActive() && !intro.text.empty());
     }
     set<u32> endings, visited, clips, unlocked, boards, layers;
-    for (int pass = 0; pass < 7; ++pass) {
-        int route = min(pass, 5);
+    for (int pass = 0; pass < 7+6*schedules; ++pass) {
+        int route = pass>=7 ? (pass-7)%6 : min(pass, 5);
         Player p;
         Bookmark old{};
-        assert(p.restore(book, "", Bookmark{1}));
+        // Repeat the six paths using new-game delivery schedules. The
+        // first seven also cover pre-schedule files and v2 migration.
+        if(pass>=7) {
+            u32 trial=1+(pass-7)/6;
+            u32 key=trial==1 ? 931*pass : (trial*773+route*821)%32767+1;
+            assert(p.restore(book,"",StoryMark::start(key)));
+        } else assert(p.restore(book, "", Bookmark{1}));
         if (pass == 6)
             p.legacyMail = true;
         do {
@@ -855,6 +1528,17 @@ static void regression(const string &folder) {
             }
             if (!p.text.empty())
                 visited.insert(p.script);
+            if (pass<6 && !p.text.empty()) {
+                // Some deliberately black lines use an explicit solid
+                // backdrop. Others have a negative plate or an IMV layer.
+                bool painted=p.videoLayer!=Player::empty ||
+                    !p.scene.background.empty() || p.scene.clearColor!=0xff000000;
+                for(auto &plane:p.planes)
+                    if(plane.visible && plane.id!=Player::empty && plane.id>>24==255) painted=true;
+                for(auto &[index,s]:p.scene.sprites)
+                    if(!s.file.starts_with("actor/")) painted=true;
+                if (!book.movies.empty()) assert(painted);
+            }
             if (p.choices.empty()) {
                 assert(!p.text.empty());
                 for (auto &audio : {p.scene.music, p.scene.voice, p.scene.effect})
@@ -905,8 +1589,16 @@ static void regression(const string &folder) {
             assert(p.phone.has(386, 1) && p.phone.has(386, 4) == (route == 5));
             assert(p.script == (route == 5 ? 187u : 179u));
         }
+        if (pass>=7) {
+            constexpr u32 expected[]={125,141,155,176,179,187};
+            assert(p.script==expected[route]);
+            Player again;
+            assert(again.restore(book,"",p.mark) && again.script==p.script &&
+                   again.phone.state==p.phone.state && again.phone.log==p.phone.log);
+        }
         endings.insert(p.script);
-        cout << "Last script " << book.scripts.at(p.script) << " at page " << p.mark.page << endl;
+        if (pass<13)
+            cout << "Last script " << book.scripts.at(p.script) << " at page " << p.mark.page << endl;
         if (route == 5) {
             Player loaded;
             assert(loaded.restore(book, "", p.mark) && loaded.script == p.script);
@@ -920,6 +1612,7 @@ static void regression(const string &folder) {
                    loaded.mark.count == p.mark.count);
         }
     }
+    cout << "Verified " << schedules*6 << " seeded routes and save replays" << endl;
     assert((endings == set<u32>{125, 141, 155, 176, 179, 187}));
     assert(visited.size() == 175);
     assert(unlocked.size() == book.tips.size());
@@ -948,7 +1641,8 @@ int main(int argc, char **argv) {
     inboxReplay();
     worldlines();
     oldSaves();
-    if (argc == 3)
-        regression(argv[2]);
+    assert(argc<=3 || (argc==4 && string_view(argv[3])=="--mail-schedules"));
+    if (argc >= 3)
+        regression(argv[2],argc==4?32:1);
     cout << "MAGES MPK, SC3, route and bookmark checks passed" << endl;
 }

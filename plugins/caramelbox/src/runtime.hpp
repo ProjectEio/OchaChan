@@ -8,7 +8,7 @@ struct Runtime : ReaderBase {
     Canvas canvas;
     array<unsigned, 6> generations{};
     unsigned lastPage = 0;
-    bool paused = false, queued = false;
+    bool queued = false;
     struct Cue {
         const Animation *source = nullptr;
         int time = -1;
@@ -19,12 +19,12 @@ struct Runtime : ReaderBase {
         canvas = {};
         generations = {};
         lastPage = 0;
-        paused = queued = false;
+        queued = false;
         cues.clear();
         entry = ocha_get(env, OCHA_FIELD_ENTRY);
         if (!ocha_valid_path(entry.c_str()))
             return OCHA_API_ERROR;
-        path = string(ocha_data_dir(env)) + "/";
+        const string path = string(ocha_data_dir(env)) + "/";
         string format;
         auto dir = entry.substr(0, entry.rfind('/') + 1);
         map<string, string> archives;
@@ -137,7 +137,7 @@ struct Runtime : ReaderBase {
         return false;
     }
     bool customFrame(float, bool &playing) {
-        if (atTitle || paused || panel != Panel::None)
+        if (inBackground || !reading())
             return false;
         if (player.delay && elapsed >= player.delay)
             next();
@@ -180,7 +180,7 @@ struct Runtime : ReaderBase {
         return false;
     }
     bool customScreen() {
-        if (atTitle || panel != Panel::None)
+        if (!reading())
             return false;
         if (stage.ready) {
             if (!canvas.render(player, float(elapsed), hidden)) {
@@ -206,18 +206,6 @@ struct Runtime : ReaderBase {
             label(player.message->plain, 205, 491, 26, 870);
         }
         return true;
-    }
-    int onPause(ocha_session env, ocha_event e) {
-        paused = true;
-        return ReaderBase::onPause(env, e);
-    }
-    int onResume(ocha_session env, ocha_event e) {
-        paused = false;
-        return ReaderBase::onResume(env, e);
-    }
-    int onFrame(ocha_session, ocha_event e) {
-        draw(paused || !isfinite(e->dt) ? 0.f : clamp(e->dt, 0.f, .25f));
-        return 0;
     }
     int onStop(ocha_session, ocha_event) {
         stop();

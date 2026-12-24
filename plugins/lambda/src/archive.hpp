@@ -1,9 +1,24 @@
 #pragma once
-#include "messages.hpp"
+#include "library.hpp"
+#include "clips.hpp"
+#include "names.hpp"
 #include "runtime/scene_state.hpp"
 namespace lambda_cls {
 struct Archive : Resources {
     map<string, Entry> members;
+    // A pack may contain distinct media records with the exact same
+    // identifier. Keep their record order. A bare name cannot select one.
+    map<string, vector<Entry>> variants;
+    size_t recordCount = 0;
+    vector<string> catalogs;
+    AssetNames dictionary;
+    AssetNames::Table musicFiles;
+    map<string, string> external;
+    void addAudioPath(string relative, const string &path) {
+        auto [it, added] = external.emplace(lower(std::move(relative)), path);
+        if (!added && it->second != path)
+            it->second.clear();
+    }
     map<string, vector<Frame>> pictures;
     map<unsigned, Section> opening;
     vector<string> introduction;
@@ -51,17 +66,48 @@ struct Archive : Resources {
         MountedPack pack;
         if (!mountArchive<mountLambdaCls>(path.c_str(), pack))
             return fail("Lambda 资源包结构不完整或版本不支持");
-        set<string> names;
+        if ((recordCount += pack.entries.size()) > 200000)
+            return fail("Lambda 资源过多");
+        map<string, string> names;
         vector<pair<u64, u64>> ranges;
+        auto media = [](const Entry &src) {
+            char h[12];
+            if (src.size < 32 ||
+                ocha::runtime::readFileAt(src.path.c_str(), src.offset, h, 12) != 12)
+                return 0;
+            if (!memcmp(h, "CLS_TEXFILE", 12))
+                return 1;
+            if (!memcmp(h, "RIFF", 4) && !memcmp(h + 8, "WAVE", 4))
+                return 2;
+            if (!memcmp(h, "OggS", 4))
+                return 3;
+            return 0;
+        };
         for (auto &item : pack.entries) {
             auto key = lower(utf8(item.name));
             if (!keyName(key) || key.find("\xef\xbf\xbd") != key.npos || item.offset < 32 ||
-                item.offset > UINT32_MAX || !item.size || item.size > UINT32_MAX ||
-                !names.insert(key).second)
-                return fail("Lambda 文件名重复或成员范围无效");
+                item.offset > UINT32_MAX || !item.size || item.size > UINT32_MAX)
+                return fail("Lambda 文件名或成员范围无效");
             ranges.emplace_back(item.offset, item.offset + item.size);
             // A later file in BOOT.DAT is a publisher update of earlier members.
-            members.insert_or_assign(key, Entry{path, u32(item.offset), u32(item.size)});
+            auto [it, inserted] = names.emplace(key, item.name);
+            Entry entry{path, u32(item.offset), u32(item.size)};
+            if (inserted) {
+                members.insert_or_assign(key, entry);
+                variants.erase(key);
+            } else {
+                auto kind = media(entry);
+                if (it->second != item.name || !kind)
+                    return fail("Lambda 文件名重复 " + key);
+                auto &set = variants[key];
+                if (set.empty()) {
+                    set.push_back(members.at(key));
+                    members.erase(key);
+                }
+                if (media(set.front()) != kind)
+                    return fail("Lambda 同名资源类型不一致 " + key);
+                set.push_back(entry);
+            }
             hash(key);
             hash(to_string(item.size));
         }
@@ -69,10 +115,45 @@ struct Archive : Resources {
         for (size_t i = 1; i < ranges.size(); ++i)
             if (ranges[i].first < ranges[i - 1].second)
                 return fail("Lambda 文件数据重叠");
-        return members.size() <= 200000 || fail("Lambda 资源过多");
+        return true;
+    }
+
+    bool lookup(MediaKind kind, const string &name, string &result) {
+        const auto &table = dictionary[kind];
+        auto key = lower(name);
+        string symbol = key;
+        if (auto it = table.find(key); it != table.end()) {
+            if (it->second.empty())
+                return fail("Lambda 资源别名不唯一 " + name);
+            symbol = it->second;
+        }
+        result = symbol;
+        if (kind == MediaKind::Music) {
+            if (auto found = musicFiles.find(symbol); found != musicFiles.end()) {
+                if (found->second.empty() ||
+                    (found->second != symbol &&
+                     (members.contains(symbol) || variants.contains(symbol))))
+                    return fail("Lambda 乐曲标识不唯一 " + symbol);
+                result = found->second;
+            }
+        }
+        if (result != key && (members.contains(key) || variants.contains(key)))
+            return fail("Lambda 资源名称冲突 " + name);
+        return true;
+    }
+    bool link(MediaKind kind, const string &name, string &result) {
+        if (!lookup(kind, name, result))
+            return false;
+        if (result != lower(name)) {
+            hash(name);
+            hash(result);
+        }
+        return bind(result, kind == MediaKind::Picture);
     }
 
     bool bind(const string &key, bool visual) {
+        if (variants.contains(key))
+            return fail("Lambda 同名资源需要目录序号 " + key);
         auto it = members.find(key);
         if (it == members.end())
             return fail("Lambda 缺少原始资源 " + key);
@@ -90,38 +171,39 @@ struct Archive : Resources {
             pictures.emplace(key, std::move(info));
             files.emplace(key, it->second);
         } else {
-            if (b.size() < 58 || b.size() > 32u << 20 || memcmp(b.data(), "OggS", 4))
-                return fail("Lambda 声音资源损坏 " + key);
-            size_t at = 0;
-            bool end = false;
-            while (at < b.size()) {
-                if (end || b.size() - at < 27 || memcmp(b.data() + at, "OggS", 4) || b[at + 4])
-                    return fail("Lambda Ogg 数据页无效 " + key);
-                unsigned count = b[at + 26];
-                if (at + 27 + count > b.size())
-                    return fail("Lambda Ogg 段表越界");
-                size_t length = 0;
-                for (unsigned i = 0; i < count; ++i)
-                    length += b[at + 27 + i];
-                if (at + 27 + count + length > b.size())
-                    return fail("Lambda Ogg 数据不完整");
-                if (!at) {
-                    auto id = b.data() + 27 + count;
-                    if (length < 30 || memcmp(id, "\x01vorbis", 7) || !id[11] || id[11] > 2 ||
-                        le(id + 12) < 8000 || le(id + 12) > 192000)
-                        return fail("Lambda 需要 Vorbis 音轨");
-                }
-                end = b[at + 5] & 4;
-                at += 27 + count + length;
+            auto source = it->second;
+            string reference;
+            if (b.size() >= 12 && !memcmp(b.data(), "CLS_FILENAME", 12)) {
+                if (!fileReference(b, reference))
+                    return fail("Lambda 音频路径表无效 " + key);
+                auto pos = external.find(reference);
+                if (pos == external.end() || pos->second.empty())
+                    return fail("Lambda 外部音频缺失或不唯一 " + reference);
+                auto size = fileSize(pos->second);
+                if (!size || size > 32u << 20)
+                    return fail("Lambda 外部音频长度无效 " + reference);
+                source = Entry{pos->second, 0, u32(size)};
+                b = source.read();
+                hash(reference);
+                hash(to_string(size));
             }
-            if (!end)
-                return fail("Lambda Ogg 缺少末页");
-            files.emplace(key + ".ogg", it->second);
+            if (b.size() > 32u << 20)
+                return fail("Lambda 音频过大 " + key);
+            bool pcm = b.size() >= 4 && !memcmp(b.data(), "RIFF", 4);
+            const char *ext = pcm ? ".wav" : ".ogg";
+            if (pcm)
+                source.size = waveExtent(b, reference.empty());
+            if ((!reference.empty() && !reference.ends_with(ext)) ||
+                !(pcm ? source.size != 0 : vorbisStream(b)))
+                return fail("Lambda 音频结构无效 " + key);
+            if (!files.emplace(key + ext, std::move(source)).second)
+                return fail("Lambda 音频名称冲突 " + key);
         }
         assets.insert(key);
         return true;
     }
     bool load() {
+        MessageLibrary library;
         u64 total = 0;
         decodeImage = [](const Resources &arc, const string &key, Image &image) {
             auto &self = static_cast<const Archive &>(arc);
@@ -134,6 +216,19 @@ struct Archive : Resources {
             if (src.size < 4 ||
                 ocha::runtime::readFileAt(src.path.c_str(), src.offset, head, 4) != 4)
                 continue;
+            if (!memcmp(head, "CLS_", 4) && src.size <= 65536) {
+                char t[8];
+                if (src.size >= 12 &&
+                    ocha::runtime::readFileAt(src.path.c_str(), src.offset + 4, t, 8) == 8 &&
+                    !memcmp(t, "FILENAME", 8)) {
+                    if ((total += src.size) > (128u << 20))
+                        return fail("Lambda 音乐索引过大");
+                    string relative, symbol;
+                    if (fileReference(src.read(), relative, &symbol))
+                        AssetNames::add(musicFiles, symbol, key);
+                }
+                continue;
+            }
             bool binary = !memcmp(head, "CLS\0", 4);
             if (!binary && memcmp(head, "MBT0", 4))
                 continue;
@@ -166,18 +261,30 @@ struct Archive : Resources {
                 Messages book;
                 if (!book.parse(b))
                     return fail("Lambda MBT0 消息表无效 " + key);
-                for (auto &group : book.groups) {
-                    if (!group.count || book.lines[group.first] != "#TYPE_OP")
-                        continue;
-                    if (!introduction.empty())
-                        return fail("Lambda 有多个 #TYPE_OP 入口");
-                    auto it = book.lines.begin() + group.first;
-                    introduction.assign(it, it + group.count);
-                }
+                if (!library.add(std::move(book)))
+                    return fail(library.error);
             }
         }
+        if (!library.opening(introduction))
+            return fail(library.error);
         if (opening.empty() == introduction.empty())
             return fail("Lambda 需要唯一的开场脚本或 #TYPE_OP 消息组");
+        if (!introduction.empty()) {
+            u64 bytes = 0;
+            for (auto &program : catalogs) {
+                auto size = fileSize(program);
+                if (size > (32u << 20))
+                    continue;
+                if ((bytes += size) > (128u << 20))
+                    return fail("Lambda 资源名称表过大");
+                AssetNames names;
+                if (!names.read(program))
+                    continue;
+                if (dictionary.rows && dictionary.aliases != names.aliases)
+                    return fail("Lambda 当前目录有不同的资源名称表");
+                dictionary = std::move(names);
+            }
+        }
         if (!opening.empty()) {
             if (opening.rbegin()->first != opening.size())
                 return fail("Lambda 开场脚本编号不连续");

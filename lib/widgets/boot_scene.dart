@@ -183,7 +183,7 @@ class _BootScenePainter extends CustomPainter {
     // Moving horizontal depth lines.
     final scroll = (animation.value * 4) % 1.0;
     for (int i = 0; i < 8; i++) {
-      final p = ((i + scroll) / 8);
+      final p = (i + scroll) / 8;
       final eased = p * p;
       final y = horizonY + (size.height - horizonY) * eased;
       canvas.drawLine(

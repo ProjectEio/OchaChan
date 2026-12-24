@@ -57,6 +57,13 @@ inline bool parameters(string_view input, Args &out) {
         if (input.front() == '"') {
             input.remove_prefix(1);
             auto q = input.find('"');
+            // In an unblocked LayerDraw the action identifier can end at
+            // the command terminator. This does not apply to quoted paths,
+            // dialogue, transition arguments or other commands.
+            if (q==input.npos && out.size()==2 && out[0]=="#LayerDraw" && token(input)) {
+                out.emplace_back(input);
+                return true;
+            }
             if (q == input.npos || q > 1024)
                 return false;
             out.emplace_back(input.substr(0, q));

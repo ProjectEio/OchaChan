@@ -1,68 +1,111 @@
+import 'dart:collection';
+
 import 'button_ids.dart';
 
-/// An immutable snapshot is delivered only when the plugin changes its controls.
 enum ControlKind { button, toggle, slider, select }
 
+typedef PluginBinding = ({int action, int device, String code, String label});
+
 class PluginControl {
-  PluginControl(String plugin, Map data)
-    : id = data['id'] as int,
-      buttonId = ButtonId.plugin(plugin, data['id'] as int),
-      kind = ControlKind.values[(data['kind'] as int) - 1],
-      label = data['label'] as String,
-      value = data['value'] as int,
-      min = data['min'] as int,
-      max = data['max'] as int,
-      step = data['step'] as int,
-      options = (data['options'] as List).cast<String>();
+  PluginControl(
+    String plugin,
+    this.id,
+    this.kind,
+    this.label, {
+    this.value = 0,
+    this.min = 0,
+    this.max = 1,
+    this.step = 1,
+    List<String> options = const [],
+  }) : buttonId = ButtonId.plugin(plugin, id),
+       options = options.isEmpty ? const [] : List.unmodifiable(options);
+
+  PluginControl._updated(PluginControl source, this.value)
+    : id = source.id,
+      buttonId = source.buttonId,
+      kind = source.kind,
+      label = source.label,
+      min = source.min,
+      max = source.max,
+      step = source.step,
+      options = source.options;
 
   final int id, value, min, max, step;
   final ControlKind kind;
   final String label, buttonId;
   final List<String> options;
+
+  PluginControl _withValue(int next) =>
+      value == next ? this : PluginControl._updated(this, next);
 }
 
+/// A hardware binding can declare an action without a visible button.
+class PluginAction {
+  PluginAction._(this.target, this.id, this.label, {this.buttonId});
+
+  final String target;
+  final int id;
+  final String label;
+  final String? buttonId;
+  final _defaults = <String>[];
+  Iterable<String> get defaults => UnmodifiableListView(_defaults);
+}
+
+/// One snapshot per panel revision, indexed by the same target used in layouts.
 class PluginPanel {
-  PluginPanel(Map data)
-    : plugin = data['plugin'] as String,
-      revision = data['revision'] as int,
-      items = [
-        for (final item in data['items'] as List)
-          PluginControl(data['plugin'], item),
-      ] {
+  PluginPanel({
+    required this.plugin,
+    required this.revision,
+    required List<PluginControl> items,
+    required List<PluginBinding> bindings,
+  }) : items = List.unmodifiable(items) {
+    final index = <String, PluginAction>{};
     for (final item in items) {
       if (item.kind != ControlKind.button) continue;
-      buttonIds[item.id] = item.buttonId;
-      actions[item.id] = item.label;
+      final key = target(item.id);
+      index[key] = PluginAction._(
+        key,
+        item.id,
+        item.label,
+        buttonId: item.buttonId,
+      );
     }
-    for (final binding in data['bindings'] as List) {
-      final id = binding['action'] as int;
-      final device = binding['device'] as int;
-      final code = binding['code'] as String;
-      final label = binding['label'] as String;
-      actions.putIfAbsent(id, () => label.isEmpty ? code : label);
-      (defaults[id] ??= []).add(code);
-      if (device == 1) pointerCodes.add(code);
+    final pointers = <String>{};
+    for (final binding in bindings) {
+      final key = target(binding.action);
+      final action = index.putIfAbsent(
+        key,
+        () => PluginAction._(
+          key,
+          binding.action,
+          binding.label.isEmpty ? binding.code : binding.label,
+        ),
+      );
+      action._defaults.add(binding.code);
+      if (binding.device == 1) pointers.add(binding.code);
     }
+    actions = UnmodifiableMapView(index);
+    pointerCodes = UnmodifiableSetView(pointers);
   }
+
+  // A value-only packet keeps the control order, bindings and labels.
+  PluginPanel.withValues(
+    PluginPanel previous,
+    this.revision,
+    int Function() read,
+  ) : plugin = previous.plugin,
+      actions = previous.actions,
+      pointerCodes = previous.pointerCodes,
+      items = UnmodifiableListView([
+        for (final item in previous.items) item._withValue(read()),
+      ]);
 
   final String plugin;
   final int revision;
   final List<PluginControl> items;
-  final buttonIds = <int, String>{};
-  final actions = <int, String>{};
-  final defaults = <int, List<String>>{};
-  final pointerCodes = <String>{};
+  late final Map<String, PluginAction> actions;
+  late final Set<String> pointerCodes;
 
   String target(int id) => ButtonId.target(plugin, id);
-  late final Map<String, String> targets = {
-    for (final entry in actions.entries) target(entry.key): entry.value,
-  };
-
-  int? action(String code) {
-    if (!code.startsWith('$plugin:')) return null;
-    final id = int.tryParse(code.substring(plugin.length + 1));
-    return id != null && code == '$plugin:$id' && actions.containsKey(id)
-        ? id
-        : null;
-  }
+  int? action(String code) => actions['action:$code']?.id;
 }

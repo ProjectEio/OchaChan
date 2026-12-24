@@ -81,6 +81,32 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
     float layerTime = 0;
     bool playingLayer = false;
     array<string, 4> running{};
+    size_t effectIndex=0;
+    void playEffects(bool starting=false) {
+        // Collapsing several elapsed cues on the same bus is important
+        // when the player skips a transition or seeks to a bookmark.
+        array<const Player::EffectCue*,4> due{};
+        float tick=storyTime()-player.transition.cover;
+        while (effectIndex<player.effectCues.size()) {
+            auto &cue=player.effectCues[effectIndex];
+            if (entering() && cue.tick && cue.tick>tick) break;
+            due[cue.bus]=&cue;
+            ++effectIndex;
+        }
+        for (int i=0;i<4;++i) {
+            if (player.ended) {
+                if (starting) sound.play(arc,2+i,{});
+                running[i].clear();
+            } else if (auto *cue=due[i]) {
+                auto clip=cue->sample==Player::empty ? string{} : "se/"+to_string(cue->sample);
+                sound.play(arc,2+i,clip,cue->repeat);
+                running[i]=cue->repeat?clip:string{};
+            } else if (starting && !player.changed[i] && player.loops[i]!=running[i]) {
+                running[i]=player.loops[i];
+                sound.play(arc,2+i,running[i],!running[i].empty());
+            }
+        }
+    }
     Collection collection;
     Progress progress;
     Pc pc;
@@ -154,7 +180,7 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
     bool seen = false, readingMail = false;
     int returnSheet = 0;
     u32 watching = Player::empty;
-    bool missingDecoder = false, inBackground = false;
+    bool missingDecoder = false;
     int pageSize() const { return tab == Album ? 12 : tab == Music || tab == Movies ? mediaRows() : 7; }
     static constexpr const char *extras = "mages-collection-v1";
     static constexpr const char *readFile = "mages-read-v1";
@@ -176,7 +202,6 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
         slotPage = pendingRead = 0;
         closeFile();
         watching = Player::empty;
-        inBackground = false;
         running = {};
         auto directory = ocha_save_dir(h);
         u32 header = 0;
@@ -243,15 +268,14 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
             pc.force = false;
             automatic = 0;
         }
-        inBackground = true;
+        postMove.key=0;
         cinema.suspend(true);
         return Reader::onPause(h, e);
     }
     int onResume(ocha_session h, ocha_event e) {
-        inBackground = false;
         cinema.suspend(false);
-        if (!showing())
-            return Reader::onResume(h, e);
+        if (!showing()) return Reader::onResume(h, e);
+        inBackground = false;
         return 0;
     }
     int onSurface(ocha_session h, ocha_event e) {
@@ -285,7 +309,24 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
         if (automatic == 2 && !pc.settings.phoneStop && panel == Panel::None &&
             player.choices.empty())
             pc.resumeSkip = true;
-        return Reader::onTimer(h, e);
+        if (automatic && isReading() && retryPhoneCall()) return 0;
+        int mode=automatic;
+        bool held=pc.force;
+        bool atSignal=mode && isReading() && player.signalRequest()==player.pc;
+        int result=Reader::onTimer(h, e);
+        if (atSignal && player.menu==Player::Menu::Phone && !player.choices.empty()) {
+            // A timer advancing an offered line takes the same continuation
+            // as Enter. Do not surface an intermediate bookmark as a delivery.
+            automatic=mode;
+            pc.force=held;
+            next(int(player.choices.size())-1);
+        }
+        // A mail delivery can fall between two lines while Ctrl remains
+        // down. Leave the letter unread and keep its reply window open.
+        if (mode && (held || !pc.settings.phoneStop))
+            deferIncoming(mode,held);
+        if (mode) advanceToCall(held);
+        return result;
     }
     int onTouch(ocha_session h, ocha_event e) {
         if (showing()) {
@@ -444,14 +485,17 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
         auto item = attachment();
         if (!item || index < 0 || size_t(index) >= item->count())
             return;
-        if (fileIndex < 0) {
+        bool first=fileIndex<0;
+        if (first) {
             returnSheet = sheet;
             savedMailFocus=focus;
         }
         fileMenu=false;
         pc.toastTime=0;
         fileIndex = index;
-        pc.previewSeconds=pc.videoReturn=0;
+        pc.previewSeconds=pc.videoReturn=pc.photoReturn=0;
+        pc.photo=item->images.empty()?-1:int(item->images[index]);
+        if (!first && pc.photo>=0) pc.previewSeconds=32.f/60;
         pc.phonePopup=Pc::NoPopup;
         if (item->video())
             showVideoLine(item->kind == 0 ? 0 : firstVideoLine);
@@ -466,6 +510,7 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
     }
     void backToMail() {
         pc.videoReturn=videoLine>=0 ? 12.f : 0.f;
+        pc.photoReturn=fileIndex>=0 && pc.photo>=0 ? 32.f : 0.f;
         closeFile();
         focus = savedMailFocus;
         pc.toastTime=0;
@@ -477,6 +522,7 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
     }
 #include "pc_attachment.inl"
     void onPage() {
+        postMove={};
         resetScroll();
         sheet = 0;
         closeFile();
@@ -487,23 +533,13 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
         digits.clear();
         pages.clear();
         lastVoice = player.scene.voice;
-        for (int i = 0; i < 4; ++i) {
-            if (player.ended) {
-                running[i].clear();
-            } else if (player.changed[i] || player.loops[i] != running[i]) {
-                const auto &name = player.changed[i] ? player.effects[i] : player.loops[i];
-                sound.play(arc, 2 + i, name, !player.loops[i].empty());
-                running[i] = player.loops[i];
-            }
-        }
-        postNotices.clear();
+        effectIndex=0;
+        playEffects(true);
         if (player.menu == Player::Menu::Forum) {
             forumPages(player.target);
-            u32 group=player.flag?player.flag:player.target;
-            if (auto it=arc.forumTips.find(group);it!=arc.forumTips.end())
-                for (auto [row,id]:it->second)
-                    if (id<collection.tips.size() && !collection.tips[id])
-                        postNotices.insert(id);
+            if (!player.restoredPage && stage.ready && !pc.force)
+                postMove.opening=float(player.transition.openBoard+
+                    (boardId>=23 && player.transition.openBoard?16:0));
             postTips();
         }
         if (player.menu == Player::Menu::Reply ||
@@ -543,11 +579,16 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
                 if (player.script == ends[i])
                     collection.awards |= u64(1) << (48 + i);
         }
+        // Keep the authored sequence when one line contains more than
+        // one TIP (e.g. SG01_01 line 49 unlocks 101 immediately before 20).
+        if (pc.settings.tips)
+            for (u32 id:player.pageTips)
+                if (id<collection.tips.size() && !collection.tips[id]) {
+                    if (entering() && windowSwap()) delayedTips.push_back(id);
+                    else pc.enqueueNotice(id);
+                }
         for (u32 id : player.unlocked)
             if (id < collection.tips.size() && !collection.tips[id]) {
-                if (id == player.latestTip && pc.settings.tips) {
-                    pc.enqueueNotice(id);
-                }
                 pc.recentTips.push_back(id);
                 collection.tips[id] = 1;
             }
@@ -567,7 +608,7 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
 
     bool showing() const {
         return watching != Player::empty ||
-               (!atTitle && panel == Panel::None && player.filmActive());
+               (reading() && player.filmActive());
     }
     void endMovie() {
         cinema.stop(stage);
@@ -580,12 +621,16 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
     bool customFrame(float dt, bool &playing) {
         tickDesktop(dt, playing);
         tickMusic(dt, playing);
+        if (storyBoard() && !inBackground) {
+            tickForum(dt);
+            playing|=(boardId<23 || postMove.changing() || postMove.target>=0 || pc.force || postMove.key);
+        }
         if (scrolling && inForum() && !inBackground) {
             tickPost(dt);
             playing |= scrolling;
         }
         if (videoLine >= 0) {
-            layerTime = inBackground ? 0 : dt;
+            layerTime = dt;
             playing |=
                 !inBackground && videoLine < clearSignal && !missingDecoder && !arc.film(6).empty();
             return false;
@@ -595,14 +640,14 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
         if (playingLayer && !layer)
             cinema.stop(stage);
         playingLayer = layer;
-        layerTime = inBackground ? 0 : dt;
+        layerTime = dt;
         if (layer && !inBackground && tab == Closed && panel == Panel::None &&
             (atTitle || !cinema.finished || player.videoLayer != 28))
             playing = true;
         if (showing()) {
             u32 id = watching == Player::empty ? player.film : watching;
             sound.pause(true);
-            if (missingDecoder || !cinema.show(stage, arc.film(id), inBackground ? 0 : dt, false, false,
+            if (missingDecoder || !cinema.show(stage, arc.film(id), dt, false, false,
                                               0, [](void *ctx) { static_cast<Game *>(ctx)->beforeSwap(); },
                                               this)) {
                 if (cinema.route.empty())
@@ -616,8 +661,9 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
             ocha_request_frames(host, !inBackground && !cinema.paused);
             return true;
         }
-        if (!atTitle && panel == Panel::None && tab == Closed && !player.scene.voice.empty())
-            playing |= player.animateMouth(u32(min(elapsed, 100000.0) * .006));
+        if (reading() && tab == Closed && !player.scene.voice.empty())
+            playing |= player.animateMouth(u32(min(elapsed, 100000.0) * .006),
+                                            !fastStep() && !entering() && !(pc.settings.skipVoice && automatic==2));
         return false;
     }
     void list(Tab item) {
@@ -681,10 +727,9 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
     void select(u32 id) {
         focus = sheet = 0;
         closeFile();
-        if (tab == Inbox && player.reopen(id)) {
-            tab = Closed;
-            detail = -1;
-            present();
+        if (tab==Inbox && player.menu==Player::Menu::Letter && player.target==id) {
+            list(Closed);
+            next(0);
             return;
         }
         if (tab == Movies) {
@@ -721,6 +766,10 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
                 records.mail(id);
                 syncRecords();
             }
+            if (tab == Inbox && player.signal() == 46 &&
+                ((id == player.phone.last && player.handset.incoming) ||
+                 (player.phone.has(id, 3) && !player.phone.has(id, 2))))
+                pc.receivedTrigger = true;
             if (tab == Inbox && id != bonusMail && player.readInbox(id)) {
                 saves.latest = player.mark;
                 persist();
@@ -729,10 +778,23 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
             saveProgress();
             collection.read[id] = 1;
             saveCollection();
+            if (tab == Inbox && player.browseMail(id)) {
+                tab = Closed;
+                detail = -1;
+                pc.mobileRaised = true;
+                pc.mailOffset = 0;
+                focus = int(player.replies.size());
+                pages = paginate(arc.mail[id].body, 36, 8);
+                records.visit(player);
+                syncRecords();
+            }
         } else if (tab == Tips)
             pages = paginate(arc.tips[id].body, 33);
-        else if (tab == Forum)
+        else if (tab == Forum) {
+            auto it = find(rows.begin(), rows.end(), id);
+            if (it != rows.end()) focus = int(it - rows.begin());
             forumPages(id);
+        }
     }
     void extraButtons(vector<Button> &buttons) const {
         if (desktopButtons(buttons))
@@ -751,7 +813,7 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
             if (player.menu == Player::Menu::Timer) {
                 buttons.clear();
                 static const char *keys[] = {"1", "2", "3", "4",    "5", "6",
-                                             "7", "8", "9", "清除", "0", "#"};
+                                             "7", "8", "9", "*", "0", "#"};
                 for (int i = 0; i < 12; ++i)
                     buttons.push_back(
                         {Pad + i, keys[i], 650.f + 135 * (i % 3), 234.f + 76 * (i / 3), 122, 64});
@@ -868,6 +930,9 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
         if (cmd == NewGame) {
             running = {};
             saveProgress();
+            auto nonce=std::chrono::steady_clock::now().time_since_epoch().count();
+            open(StoryMark::start(1+u32(nonce)%32767),true);
+            return true;
         }
         if (showing()) {
             if (cmd == ToggleFilm)
@@ -961,17 +1026,16 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
             if (player.menu == Player::Menu::Timer) {
                 if (cmd == OCHA_ACT_CONFIRM)
                     cmd = Pad + focus;
-                if (cmd == OCHA_ACT_BACK) {
-                    digits.clear();
+                if (cmd == OCHA_ACT_BACK || cmd == Pc::PhoneReturn) {
+                    if (!digits.empty()) digits.pop_back();
                     return true;
                 }
                 if (cmd >= Pad && cmd < Pad + 12) {
-                    if (cmd == Pad + 9)
-                        digits.clear();
-                    else
-                        digits += "123456789 0#"[cmd - Pad];
-                    if (digits.size() >= 4 || (digits.size() > 1 && digits.back() == '#')) {
-                        int code = digits == "120#" ? 0 : digits == "#120" ? 1 : 2;
+                    focus=cmd-Pad;
+                    digits += "123456789*0#"[focus];
+                    if (digits.size() == 4) {
+                        int code = Player::timerAnswer(digits);
+                        player.timerInput=digits;
                         if (code && records.errors < 10) {
                             ++records.errors;
                             syncRecords();
@@ -981,33 +1045,30 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
                     return true;
                 }
                 if (cmd >= OCHA_ACT_UP && cmd <= OCHA_ACT_RIGHT) {
-                    int delta = cmd == OCHA_ACT_UP     ? -3
-                                : cmd == OCHA_ACT_DOWN ? 3
-                                : cmd == OCHA_ACT_LEFT ? -1
-                                                       : 1;
-                    focus = (focus + delta + 12) % 12;
+                    if (cmd==OCHA_ACT_LEFT || cmd==OCHA_ACT_RIGHT)
+                        focus = focus/3*3 + (focus%3+(cmd==OCHA_ACT_LEFT?2:1))%3;
+                    else
+                        focus = (focus + (cmd==OCHA_ACT_UP?9:3))%12;
                     return true;
                 }
             }
             if (player.menu == Player::Menu::Reply) {
                 if (composing >= 0) {
-                    if (cmd == OCHA_ACT_CONFIRM)
-                        cmd = focus ? Edit : Send;
                     if (cmd == Edit || cmd == OCHA_ACT_BACK) {
-                        composing = -1;
+                        focus=exchange(composing,-1);
                         pages = paginate(arc.mail[player.target].body, 36, 8);
-                        focus = sheet = 0;
-                    } else if (cmd == Send)
-                        next(composing);
-                    else if (cmd >= OCHA_ACT_UP && cmd <= OCHA_ACT_RIGHT)
-                        focus ^= 1;
+                        sheet = 0;
+                        scrollLetter(0,focus);
+                    } else if (cmd == Send || cmd==OCHA_ACT_CONFIRM)
+                        pc.phonePopup=Pc::ConfirmSend;
                     return true;
                 }
                 int index = cmd == OCHA_ACT_CONFIRM ? focus : cmd - Option;
                 if (size_t(index) < player.replies.size()) {
-                    composing = index;
-                    pages = paginate(arc.mail[player.replies[index]].body, 36, 8);
-                    focus = sheet = 0;
+                    focus=index;
+                    scrollLetter(0,focus);
+                    pc.phoneChoice=0;
+                    pc.phonePopup=Pc::ConfirmReply;
                     return true;
                 }
             }
@@ -1096,9 +1157,11 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
             logScreen();
             return true;
         }
-        if (hidden && (playingLayer || player.handset.raised) && stage.ready) {
+        if (hidden && !atTitle && panel==Panel::None && stage.ready) {
             sceneWithMovie(true);
             scriptedPhone();
+            phoneCalendar();
+            if (pc.closing>0) phoneFlip(pc.closing);
             return true;
         }
         if (panel != Panel::None || hidden)
@@ -1244,7 +1307,7 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
             drawQuestion();
             return;
         }
-        if (hidden || atTitle || panel != Panel::None || tab != Closed || fileIndex >= 0)
+        if (hidden || !reading() || tab != Closed || fileIndex >= 0)
             return;
         if (pc.system || mobilePanel() || forumPanel() || pc.help >= 0)
             return;

@@ -43,7 +43,7 @@ struct Chapter {
 struct Story : Symbols {
     map<int, Chapter> chapters;
     map<int, int> order;
-    unsigned lines = 0, phrases = 0, detached = 0;
+    unsigned lines = 0, phrases = 0, detached = 0, annotations = 0;
     Chapter *owner(const Field &id) {
         if (!identifier(id))
             return nullptr;
@@ -180,10 +180,20 @@ struct Story : Symbols {
                 },
                 false))
             return false;
+        map<const Chapter*,vector<int>> notes;
         if (!db.read("line", 4, [&](int64_t, const Row &r) {
                 auto ch = owner(r[0]);
-                if (!ch || !identifier(r[1]) || !identifier(r[2]) || ++lines > 500000)
-                    return false;
+                if (!ch || !identifier(r[1]) || !identifier(r[2]) ||
+                    lines+annotations>=500000)return false;
+                if(r[2].value()==0){
+                    // Authoring notes in the older database are attached
+                    // to a real command by scene and line number.
+                    if(!r[3].nil() && !r[3].text())return false;
+                    notes[ch].push_back(r[1].value());
+                    ++annotations;
+                    return true;
+                }
+                ++lines;
                 auto &l = ch->lines.emplace_back();
                 l.index = r[1].value();
                 l.type = r[2].value();
@@ -219,6 +229,12 @@ struct Story : Symbols {
             // Preserve rowid order inside such a group.
             stable_sort(ch.lines.begin(), ch.lines.end(),
                         [](const Line &a, const Line &b) { return a.index < b.index; });
+            auto rows=notes.find(&ch);
+            if(rows!=notes.end())for(int n:rows->second){
+                auto at=lower_bound(ch.lines.begin(),ch.lines.end(),n,
+                        [](const Line &l,int number){return l.index<number;});
+                if(at==ch.lines.end() || at->index!=n)return fail("GEM 注释指向不存在的剧情行");
+            }
         }
         return true;
     }

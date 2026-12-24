@@ -269,12 +269,11 @@ struct Machine {
 struct Runtime : Reader<Machine, Project> {
     Runtime() : Reader("siglus") {}
     int onParse(ocha_session env) {
-        stop();
-        string menu = ocha_get(env, OCHA_FIELD_ENTRY);
-        if (!ocha_valid_path(menu.c_str()) || !lower(menu).ends_with(".ss"))
+        string menu;
+        if (!beginParse(env, menu) || !lower(menu).ends_with(".ss"))
             return ocha_index_only(env, "Scene.pck 暂不支持，当前仅执行独立 SS 工程");
         auto root = menu.substr(0, menu.rfind('/') + 1);
-        path = ocha_data_dir(env);
+        const string path = ocha_data_dir(env);
         auto list = ocha_list_files(env, ".ss");
         char item[1025];
         while (ocha_next_path(&list, item, sizeof(item)) > 0) {

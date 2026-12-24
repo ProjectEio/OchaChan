@@ -1,5 +1,7 @@
 #pragma once
 #include "flow.hpp"
+#include <compare>
+#include <tuple>
 
 namespace e3 {
 inline unsigned milliseconds(int ticks) { return unsigned(ticks * 1000 + 59) / 60; }
@@ -309,6 +311,29 @@ struct Player : Flow {
         }
         return mark.count == saved.count;
     }
+    // The next input settles all active motions and clears the dialogue.
+    // Validation depends on the script cursors, declared actions and layers,
+    // including their final poses and pending transition destinations. Never
+    // merge two paths on just a menu label or a script position.
+    struct Branch {
+        vector<pair<string_view,size_t>> calls;
+        vector<pair<string,uintptr_t>> actions;
+        vector<tuple<string,Op,int,int,int,string,string,string,Pose>> layers;
+        float width,height;
+        bool hasText,interfaceOn;
+        auto operator<=>(const Branch &)const=default;
+        explicit Branch(const Player &vm):width(vm.width),height(vm.height),
+            hasText(vm.hasText),interfaceOn(vm.interfaceOn){
+            for(const auto &frame:vm.stack)calls.emplace_back(frame.script->path,frame.pc);
+            for(const auto &[key,action]:vm.motions)
+                actions.emplace_back(key,reinterpret_cast<uintptr_t>(action));
+            for(const auto &key:vm.order){
+                auto &layer=vm.layers.at(key);
+                layers.emplace_back(key,layer.kind,layer.n,layer.m,layer.bus,
+                                    layer.source,layer.shown,layer.to,layer.finish);
+            }
+        }
+    };
     static bool verify(Program &game) {
         Player start;
         if (!start.begin(game))
@@ -316,6 +341,7 @@ struct Player : Flow {
         vector<pair<Player, int>> paths;
         paths.emplace_back(std::move(start), -1);
         unsigned limit = 2000000;
+        map<Branch,pair<u32,u32>> explored;
         while (!paths.empty()) {
             auto [vm, answer] = std::move(paths.back());
             paths.pop_back();
@@ -334,6 +360,18 @@ struct Player : Flow {
                 }
                 answer = -1;
                 if (vm.waiting) {
+                    Branch state(vm);
+                    auto it=explored.find(state);
+                    if(it!=explored.end()){
+                        // A visit with more budget cannot cover one with less.
+                        // In particular, cycles must still reach the save limit.
+                        if(vm.mark.page<=it->second.first && vm.mark.count<=it->second.second)
+                            break;
+                        if(vm.mark.page>=it->second.first && vm.mark.count>=it->second.second)
+                            it->second={vm.mark.page,vm.mark.count};
+                    }else if(explored.size()<8192){
+                        explored.emplace(std::move(state),pair{vm.mark.page,vm.mark.count});
+                    }
                     if (paths.size() + vm.choices.size() > 256)
                         return game.fail("待校验分支超过上限");
                     for (size_t i = 1; i < vm.choices.size(); ++i)

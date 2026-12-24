@@ -35,13 +35,13 @@ void main() {
           .lookupFunction<Pointer<Uint8> Function(), Pointer<Uint8> Function()>(
             'ocha_scene_rgba',
           );
-      await Engine.initialize(session, true);
+      final engine = Engine(session, developerMode: true);
       final id = idFile.readAsStringSync().trim();
-      await Engine.installPath(plugin);
+      await engine.installPath(plugin);
       final folder = Directory('local/hoshizora/render')
         ..createSync(recursive: true);
       final messages = <String>[];
-      final game = await GameCanvas.open(id, ['unity'], messages.add);
+      final game = await GameCanvas.open(engine, id, ['unity'], messages.add);
       // Drive time explicitly so the save and reload snapshots have identical
       // transition and wait-icon phases regardless of the build host's speed.
       game.setPaused(true);
@@ -155,7 +155,10 @@ void main() {
       );
       try {
         await frame('title');
-        expect(game.panel.value!.actions.values, contains('开始游戏'));
+        expect(
+          game.panel.value!.actions.values.map((a) => a.label),
+          contains('开始游戏'),
+        );
         await game.send(
           const SessionEvent(
             NativeEvent.down,

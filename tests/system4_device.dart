@@ -7,7 +7,6 @@ import 'package:ocha_engine/widgets/game_canvas.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await Engine.initialize();
   runApp(const MaterialApp(home: _TestHome()));
 }
 
@@ -56,7 +55,8 @@ class _TestState extends State<_TestHome> {
 }
 
 Future<void> _run() async {
-  final store = Engine.storage;
+  final engine = await Engine.open(developerMode: true);
+  final store = engine.storage;
   final logFile = File('${store.base}/checks');
   void log(String value) {
     debugPrint(value);
@@ -68,17 +68,16 @@ Future<void> _run() async {
     if ((await store.catalog()).isEmpty) store.install(plugin);
     final idFile = File('${store.base}/game.id');
     if (!idFile.existsSync()) {
-      final info = await Engine.inspect('${store.base}/game.zip');
-      if (info?.engine?.id != 'system4')
-        throw StateError('ZIP preview $info');
-      log('PREVIEW ${info!.fileCount}');
-      final summary = await Engine.importGame(info, (n, total, name) {});
+      final info = await engine.inspect('${store.base}/game.zip');
+      if (info.engine?.id != 'system4') throw StateError('ZIP preview $info');
+      log('PREVIEW ${info.fileCount}');
+      final summary = await engine.importGame(info);
       log('IMPORT $summary');
       if (summary['playable'] != 'yes') throw StateError('Not launchable');
       idFile.writeAsStringSync(summary['id']!);
     }
     final id = idFile.readAsStringSync();
-    final canvas = await GameCanvas.open(id, ['system4'], log);
+    final canvas = await GameCanvas.open(engine, id, ['system4'], log);
     try {
       log('OPEN ${canvas.playerEntry}');
       await canvas.runPlayer(id, () => log('FRAME'));

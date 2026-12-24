@@ -1,13 +1,26 @@
 import hashlib
+import subprocess
+import sys
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
-from tools import demo
+from tools import artifacts, demo
 
 
 class DemoTest(unittest.TestCase):
+    def test_release_sdk_runs_outside_the_checkout(self):
+        with TemporaryDirectory() as temp:
+            output = Path(temp) / 'sdk.zip'
+            artifacts.package_sdk(demo.ROOT, output, signing=True)
+            with ZipFile(output) as sdk:
+                self.assertIn('sdk/include/ocha.h', sdk.namelist())
+                self.assertIn('sdk/root.pub', sdk.namelist())
+                sdk.extractall(temp)
+            subprocess.run([sys.executable, '-B', 'tools/signing.py', '--help'],
+                           cwd=temp, check=True, stdout=subprocess.DEVNULL)
+
     def test_release_contents_and_checksums(self):
         with TemporaryDirectory() as temp:
             root = Path(temp)

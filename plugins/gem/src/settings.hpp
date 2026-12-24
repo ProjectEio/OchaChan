@@ -24,6 +24,7 @@ struct Settings {
     map<string, u32> colors;
     map<string, int> depths;
     map<string, Location> locations;
+    map<string,string> events;
     map<string, LayerDef> layers;
     map<int, LayerDef> modes;
     map<string, string> times;
@@ -65,8 +66,10 @@ struct Settings {
             }))
             return false;
         if (!optional("envVariable", 2, [&](auto &name, const Row &r) {
-                if (r[1].integer())
-                    depths.emplace(name, r[1].value());
+                if (r[1].integer()) {
+                    if(abs(int64_t(r[1].value()))>1000000 ||
+                       !depths.emplace(name, r[1].value()).second)return false;
+                }
                 return true;
             }))
             return false;
@@ -87,7 +90,7 @@ struct Settings {
                 l.z = it->second;
             } else if (level.integer())
                 l.z = level.value();
-            int offset = row[pos + 5].value(0);
+            int offset = row.size()>pos+5 ? row[pos+5].value(0) : 0;
             if (abs(int64_t(l.z)) > 1000000 || abs(int64_t(offset)) > 1000000 ||
                 abs(int64_t(l.x)) > 1000000 || abs(int64_t(l.y)) > 1000000)
                 return false;
@@ -130,7 +133,31 @@ struct Settings {
                 return layers.emplace(name, std::move(def)).second;
             }))
             return false;
-        if (!optional("envStage", 8, [&](auto &name, const Row &r) {
+        // Version 1.00 embeds the source image, dimensions and mode in
+        // LayerInit. Later scene data separates these into Image/envLayer.
+        if(version==100 && !optional("LayerInit",12,[&](auto &name,const Row &r) {
+            if(!numberOrNull(r[2]) || !numberOrNull(r[3]) || !numberOrNull(r[4]) ||
+               !numberOrNull(r[5]) || !identifier(r[6]) || !numberOrNull(r[10]) ||
+               (!numberOrNull(r[11]) && !r[11].text()))return false;
+            if(u32(r[2].value())>16384 || u32(r[3].value())>16384 ||
+               u32(r[5].value())>255 || u32(r[10].value())>8)return false;
+            LayerDef def;
+            def.mode=r[6].value();
+            if(!asString(r[1],def.image,true) || !setLayer(def,r,7,true))return false;
+            if(def.image.empty()){
+                if(!r[4].integer())return false;
+                def.image=name;
+                if(!colors.emplace(name,(u32(r[4].value())&0xffffff)|0xff000000u).second)
+                    return false;
+            }
+            return layers.emplace(name,std::move(def)).second;
+        }))return false;
+        if(!optional("envEvent",5,[&](auto &name,const Row &r){
+            string file;
+            return asString(r[1],file) && !file.empty() &&
+                   events.emplace(name,std::move(file)).second;
+        }))return false;
+        if (!optional("envStage", version==100 ? 7 : 8, [&](auto &name, const Row &r) {
                 Location loc;
                 loc.x = r[3].value();
                 loc.y = r[4].value();

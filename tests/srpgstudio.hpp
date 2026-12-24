@@ -1,4 +1,5 @@
 #pragma once
+#include "frame_json.hpp"
 namespace native_scenarios {
 static void playSrpg(ocha::Engine &host, const fs::path &root) {
     const string project = "SRPG\1\0\0\1"s + little(1216) + string(64, '\0');
@@ -58,12 +59,12 @@ static void playSrpg(ocha::Engine &host, const fs::path &root) {
         return game;
     };
     auto game = make("order", dispatcher, true);
-    assert(host.frameResponseJson(1, .1f).find("Stage 0") != string::npos);
+    assert(ocha::test::frameJson(host, 1, .1f).find("Stage 0") != string::npos);
 #ifdef __ANDROID__
     Output output;
     host.setSurface(output.window, 640, 360);
     assert(output.pixel(320, 180) == 0xff00);
-    host.frameResponseJson(1, .1f);
+    ocha::test::frameJson(host, 1, .1f);
     assert(output.pixel(140, 100) == 0xff0000);
 #endif
     game.expect("Enter", "Stage 1 🌙");
@@ -87,7 +88,7 @@ static void playSrpg(ocha::Engine &host, const fs::path &root) {
     touch.x = 640;
     touch.y = 360;
     host.dispatch(touch);
-    assert(host.frameResponseJson(1, .1f).find("Stage 8") != string::npos);
+    assert(ocha::test::frameJson(host, 1, .1f).find("Stage 8") != string::npos);
     game.expect("F9", "Stage 1");
     game.stop();
     host.open(game.root.string());
@@ -168,7 +169,7 @@ static void playSrpg(ocha::Engine &host, const fs::path &root) {
     touch.x = 160 + 1.5f * 428;
     touch.y = 1.5f * 354;
     host.dispatch(touch);
-    assert(host.frameResponseJson(1, .1f).find("All dark!") != string::npos);
+    assert(ocha::test::frameJson(host, 1, .1f).find("All dark!") != string::npos);
     puzzle.stop();
 
     make("bad-material",

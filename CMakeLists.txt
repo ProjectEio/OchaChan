@@ -47,9 +47,17 @@ file(GLOB manifests CONFIGURE_DEPENDS "plugins/*/ocha.ini")
 foreach(manifest IN LISTS manifests)
     get_filename_component(folder "${manifest}" DIRECTORY)
     get_filename_component(id "${folder}" NAME)
-    # A plugin with its own Android toolchain owns the complete module target.
-    if(ANDROID AND EXISTS "${folder}/android/CMakeLists.txt")
-        add_subdirectory("${folder}/android" "${id}-android")
+    # FEX modules need their private generated headers and link targets.
+    if(ANDROID AND EXISTS "${folder}/fex/android.cmake")
+        file(GLOB_RECURSE inputs CONFIGURE_DEPENDS
+            "${folder}/*" "sdk/include/*.h" "plugins/shared/*.h" "plugins/shared/*.hpp")
+        set(builder "${CMAKE_CURRENT_SOURCE_DIR}/tools/${id}_fex.py")
+        add_custom_command(OUTPUT "${id}.so" "${id}.zip"
+            COMMAND "${Python3_EXECUTABLE}" -B "${builder}" -j 4 --output "${CMAKE_CURRENT_BINARY_DIR}"
+            DEPENDS ${inputs} "${builder}" tools/pvz_fex.py tools/engine_pack.py tools/android_env.py
+                    tools/plugin_manifest.py tools/charsets.py
+            VERBATIM)
+        add_custom_target(${id} ALL DEPENDS "${id}.so" "${id}.zip")
         continue()
     endif()
     file(GLOB sources CONFIGURE_DEPENDS "${folder}/src/*.cpp" "${folder}/src/*.c")

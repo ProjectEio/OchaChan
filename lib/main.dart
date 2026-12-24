@@ -18,7 +18,9 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   final preferences = await SharedPreferences.getInstance();
-  await Engine.initialize(null, preferences.getBool('ocha.developer') ?? false);
+  final engine = await Engine.open(
+    developerMode: preferences.getBool('ocha.developer') ?? false,
+  );
   runApp(
     const MaterialApp(
       debugShowCheckedModeBanner: false,
@@ -36,60 +38,37 @@ Future<void> main() async {
       ),
     ),
   );
-  await Engine.updates!.refresh();
+  await engine.updates.refresh();
   List<OchaPlugin> plugins = const [];
   try {
-    plugins = await Engine.plugins();
+    plugins = await engine.plugins();
   } catch (error) {
     debugPrint('Plugin catalog load failed at startup: $error');
   }
-  runApp(OchaApp(preferences: preferences, plugins: plugins));
+  final store = OchaStore(engine, preferences: preferences, available: plugins);
+  runApp(OchaApp(store: store));
 }
 
-class OchaApp extends StatefulWidget {
-  const OchaApp({super.key, this.preferences, this.plugins = const []});
-  final List<OchaPlugin> plugins;
-  final SharedPreferences? preferences;
+class OchaApp extends StatelessWidget {
+  const OchaApp({super.key, required this.store});
+  final OchaStore store;
 
   @override
-  State<OchaApp> createState() => _OchaAppState();
-}
-
-class _OchaAppState extends State<OchaApp> {
-  late final OchaStore _store = OchaStore(widget.preferences, widget.plugins);
-  late OchaAccentPreset _accent;
-
-  @override
-  void initState() {
-    super.initState();
-    _accent = _store.accent;
-    _store.addListener(_syncAccent);
-  }
-
-  void _syncAccent() {
-    if (_accent != _store.accent) setState(() => _accent = _store.accent);
-  }
-
-  @override
-  void dispose() {
-    _store.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return MaterialApp(
+  Widget build(BuildContext context) => ValueListenableBuilder(
+    valueListenable: store.accentChanges,
+    builder: (_, accent, home) => MaterialApp(
       title: appName,
       debugShowCheckedModeBanner: false,
       supportedLocales: const [Locale('zh', 'CN')],
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
-      theme: buildOchaTheme(_accent),
-      home: ListenableBuilder(
-        listenable: _store,
-        builder: (_, _) => OchaShell(store: _store),
-      ),
-    );
-  }
+      theme: buildOchaTheme(accent),
+      home: home,
+    ),
+    child: ListenableBuilder(
+      listenable: store,
+      builder: (_, _) => OchaShell(store: store),
+    ),
+  );
 }
 
 class OchaShell extends StatefulWidget {
@@ -106,21 +85,16 @@ class _OchaShellState extends State<OchaShell> {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      final updates = Engine.updates;
-      if (updates?.available == true) {
-        showAppUpdate(context);
-      } else if (updates?.error case final String message) {
+      final updates = widget.store.engine.updates;
+      if (updates.available) {
+        showAppUpdate(context, updates);
+      } else if (updates.error case final String message) {
         showNotice(context, message, aboveDock: true);
       }
     });
   }
 
   int _tab = 0;
-  bool _hideDock = false;
-
-  void _setDockHidden(bool value) {
-    if (_hideDock != value) setState(() => _hideDock = value);
-  }
 
   final _scroll = List.generate(
     OchaDock.tabs.length,
@@ -138,8 +112,12 @@ class _OchaShellState extends State<OchaShell> {
   void _switch(int next) {
     FocusManager.instance.primaryFocus?.unfocus();
     widget.store.selectionHaptic();
-    if (next == _tab && _scroll[next].hasClients) {
-      _scroll[next].animateTo(0, duration: shortMotion, curve: Curves.easeOut);
+    if (next == _tab) {
+      final scroll = _scroll[next];
+      if (scroll.hasClients) {
+        scroll.animateTo(0, duration: shortMotion, curve: Curves.easeOut);
+      }
+      return;
     }
     setState(() => _tab = next);
   }
@@ -155,14 +133,11 @@ class _OchaShellState extends State<OchaShell> {
   @override
   Widget build(BuildContext context) {
     final store = widget.store;
+    final localMode = ModalRoute.of(context)!.willHandlePopInternally;
+    final backToLibrary = _tab != 0 && !localMode;
     final pages = [
-      LibraryScreen(
-        store: store,
-        onOpen: _open,
-        active: _tab == 0,
-        onHideDock: _setDockHidden,
-      ),
-      PluginsScreen(store: store, onHideDock: _setDockHidden),
+      LibraryScreen(store: store, onOpen: _open, active: _tab == 0),
+      PluginsScreen(store: store),
       CatalogScreen(store: store),
       SettingsScreen(store: store),
     ];
@@ -173,9 +148,9 @@ class _OchaShellState extends State<OchaShell> {
         systemNavigationBarContrastEnforced: false,
       ),
       child: PopScope(
-        canPop: _tab == 0,
+        canPop: !backToLibrary,
         onPopInvokedWithResult: (popped, _) {
-          if (!popped && !_hideDock && _tab != 0) _switch(0);
+          if (!popped && backToLibrary) _switch(0);
         },
         child: Scaffold(
           body: SafeArea(
@@ -201,7 +176,7 @@ class _OchaShellState extends State<OchaShell> {
                           ),
                       ],
                     ),
-                    if (!_hideDock &&
+                    if (!localMode &&
                         MediaQuery.viewInsetsOf(context).bottom == 0)
                       Positioned(
                         left: 20,

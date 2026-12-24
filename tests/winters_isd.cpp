@@ -1,94 +1,87 @@
-// Run against SCR.IFP from the publisher's 080725_SCR update. No game data
-// or dialogue is stored in this test. The target checksum is over instruction
-// numbers in menu order, calculated independently from the source label tables.
+// Original SCR.IFP from the publisher's 080725_SCR update. Only aggregate
+// counters are printed. The menu hash is over PC values in answer order.
 #include "formats.hpp"
-#include "../plugins/winters/src/package.hpp"
 #include "../plugins/winters/src/isd.hpp"
-#include "runtime/sound.hpp"
 #include "stb_vorbis.c"
 #include <cassert>
 #include <iostream>
+
 int main(int argc, char **argv) {
-    using namespace ocha::pack;
     using namespace winters;
     assert(argc == 2 || argc == 3);
-    MountedPack pack;
-    assert(mountArchive<mountWintersIfp>(argv[1], pack));
-    assert(pack.entries.size() == 104);
-    size_t menus = 0, answers = 0, direct = 0, jumps = 0, voices = 0;
+    Program program;
+    assert(program.scripts(argv[1]));
+    auto &u = program.unit;
+    assert(program.chapters.size() == 103 && program.registers() && program.gallery.size() == 103);
+    assert(u.code.size() == 21801 && u.messages.size() == 13229);
+    size_t answers = 0, voiceId = 0, jumps = 0, direct = 0;
     u32 hash = 2166136261u;
-    for (auto &entry : pack.entries) {
-        assert(entry.name.ends_with(".isd"));
-        auto bytes = Entry{argv[1], u32(entry.offset), u32(entry.size)}.read();
-        Program p;
-        if (entry.name != "entry_0.isd") {
-            assert(p.unit.parse(bytes));
+    for (size_t i = 0; i < u.code.size(); ++i) {
+        auto &cmd = u.code[i];
+        if (cmd.op == 0x40) {
+            size_t dest;
+            assert(u.jump(i, dest) && u.code.at(dest).op == 0x4e);
+            ++jumps;
+        }
+        if (cmd.op == 0x60 && cmd.b != 0xffff)
+            assert(cmd.b == voiceId++);
+        if (cmd.op != 0x68)
             continue;
-        }
-        assert(!p.parse(bytes) && p.unsupported == 16 && p.unit.code.front().op == 0x88);
-        auto &u = p.unit;
-        if (argc == 3) {
-            // The publisher supplies the matching voice in a separate correction.
-            constexpr unsigned clip = 3548;
-            assert(u.voices.at(clip) == "iza_0501");
-            p.files.emplace(u.voices[clip] + ".ogg", Entry{argv[2], 0, u32(fileSize(argv[2]))});
-            assert(p.voice(clip));
-            Player vm;
-            vm.program = &p;
-            while (vm.pc < u.code.size() && (u.code[vm.pc].op != 0x60 || u.code[vm.pc].b != clip))
-                ++vm.pc;
-            assert(vm.step() && vm.scene.voice == u.voices[clip] && !vm.text.empty());
-            Vorbis decoder{nullptr,
-                           stb_vorbis_open_memory,
-                           stb_vorbis_close,
-                           stb_vorbis_get_info,
-                           stb_vorbis_seek_start,
-                           stb_vorbis_get_samples_float_interleaved};
-            Track audio(decoder);
-            assert(audio.open(p, vm.scene.voice, false) && audio.refill() && audio.frames > 0);
-            std::cout << "PASS ISD voice " << clip << ", " << audio.rate << " Hz, "
-                      << audio.channels << " channel(s)\n";
-        }
-        assert(u.code.size() == 21801 && u.messages.size() == 13229);
-        for (size_t i = 0; i < u.code.size(); ++i) {
-            auto cmd = u.code[i];
-            if (cmd.op == 0x40) {
-                size_t dest;
-                assert(u.jump(i, dest) && u.code[dest].op == 0x4e);
-                ++jumps;
+        Machine start;
+        start.begin(program);
+        start.cursor.pc = i;
+        assert(start.tick() == Signal::Choice && start.options);
+        for (size_t j = 0; j < start.options->answers.size(); ++j) {
+            auto vm = start;
+            auto target = size_t(vm.options->answers[j].result);
+            hash = (hash ^ u32(target)) * 16777619u;
+            assert(vm.choose(int(j)) && vm.cursor.pc == target && u.code.at(target).op == 0x4e);
+            assert(vm.tick() == Signal::Continue && vm.cursor.pc == target + 1);
+            if (u.code.at(target + 1).op == 0x60) {
+                assert(vm.tick() == Signal::Dialogue && vm.cursor.pc == target + 2);
+                assert(!u.messages.at(vm.instruction().a).empty());
+                ++direct;
             }
-            if (cmd.op == 0x60 && cmd.b != 0xffff) {
-                assert(cmd.b == voices++);
-            }
-            if (cmd.op != 0x68)
-                continue;
-            ++menus;
-            assert(u.menu(i, p.menus[i]));
-            Player start;
-            start.program = &p;
-            start.pc = i;
-            assert(start.step() && !start.choices.empty());
-            for (size_t j = 0; j < start.choices.size(); ++j) {
-                auto vm = start;
-                size_t target = size_t(vm.choices[j].result);
-                hash = (hash ^ u32(target)) * 16777619u;
-                assert(u.code[target].op == 0x4e);
-                auto first = u.code[target + 1];
-                bool show = vm.step(int(j));
-                assert(vm.mark.answers[0] == j && vm.mark.count == 1 && !vm.ended);
-                if (first.op == 0x60) {
-                    assert(show && vm.pc == target + 2 && vm.text == u.messages[first.a]);
-                    ++direct;
-                } else {
-                    assert(!show && vm.pc == target + 1);
-                }
-                ++answers;
-            }
+            ++answers;
         }
     }
-    assert(menus == 49 && answers == 106 && hash == 0x76c7fc17u);
-    assert(jumps == 328 && voices == 5572 && direct == 37);
-    std::cout << "PASS 104 ISD structures, " << menus << " menus, " << answers << " targets, "
-              << direct << " immediate pages, " << jumps << " jumps and " << voices
-              << " voice references\n";
+    assert(u.menus.size() == 49 && answers == 106 && hash == 0x76c7fc17u);
+    assert(jumps == 328 && voiceId == 5572 && direct == 37);
+    if (argc == 3) {
+        constexpr unsigned id = 3548;
+        assert(u.voices.at(id) == "iza_0501");
+        assert(program.file(u.voices[id] + ".ogg", Entry{argv[2], 0, u32(fileSize(argv[2]))}));
+        size_t location = 0;
+        while (location < u.code.size() &&
+               (u.code[location].op != 0x60 || u.code[location].b != id))
+            ++location;
+        assert(location < u.code.size());
+        assert(program.clip(u.voices[id], u.media[location]));
+        Player player;
+        player.game = &program;
+        player.run.begin(program);
+        player.run.cursor.pc = location;
+        assert(player.step() && player.scene.voice == u.voices[id] && !player.text.empty());
+        Vorbis lib;
+        lib.open = stb_vorbis_open_memory;
+        lib.close = stb_vorbis_close;
+        lib.rewind = stb_vorbis_seek_start;
+        lib.info = stb_vorbis_get_info;
+        lib.samples = stb_vorbis_get_samples_float_interleaved;
+        Track audio(lib);
+        assert(audio.open(program, player.scene.voice, false));
+        unsigned decoded = 0;
+        while (audio.refill()) {
+            decoded += audio.frames;
+            audio.cursor = audio.frames;
+        }
+        assert(decoded);
+        std::cout << "PASS ISD voice " << id << " rate=" << audio.rate << " samples=" << decoded
+                  << std::endl;
+    }
+    // This update lacks the graphic pack. Never present it as an installation.
+    assert(!program.prepare() && !program.unsupported);
+    assert(program.error.find("图像编号") != string::npos);
+    std::cout << "PASS 104 ISD scripts, " << u.menus.size() << " menus, " << answers << " targets, "
+              << direct << " immediate pages, " << jumps << " jumps and " << voiceId << " voices\n";
 }

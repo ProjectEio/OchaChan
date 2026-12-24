@@ -259,11 +259,10 @@ struct Machine {
 struct Runtime : Reader<Machine, Script> {
     Runtime() : Reader("noesis") {}
     int onParse(ocha_session env) {
-        stop();
-        string boot = ocha_get(env, OCHA_FIELD_ENTRY);
-        if (!ocha_valid_path(boot.c_str()) || !lower(boot).ends_with(".s"))
+        string boot;
+        if (!beginParse(env, boot) || !lower(boot).ends_with(".s"))
             return ocha_index_only(env, "需要独立的 IGScript start.s，暂不支持 IGA0 包");
-        path = ocha_data_dir(env);
+        const string path = ocha_data_dir(env);
         auto base = boot.substr(0, boot.rfind('/') + 1);
         entry = resourceName(boot.substr(base.size()));
         auto list = ocha_list_files(env, ".s");

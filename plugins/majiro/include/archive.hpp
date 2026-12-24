@@ -29,10 +29,12 @@ inline string scriptFormat(const Entry &file) {
 }
 
 struct Program;
+struct Player;
 struct Archive : Resources {
     // Script code is immutable. Bookmarks and call frames keep separate cursors.
     mutable unordered_map<string, shared_ptr<const Program>> programs;
     mutable size_t codeBytes = 0;
+    mutable vector<shared_ptr<const Player>> bookmarks;
     string root, entry, environment;
     vector<string> scripts;
     // Function directories are part of the MJO header. The resolved owner
@@ -71,7 +73,8 @@ struct Archive : Resources {
     }
     const string *owner(u32 id) const {
         auto it = functions.find(id);
-        return it != functions.end() && it->second < scripts.size() ? &scripts[it->second] : nullptr;
+        return it != functions.end() && it->second < scripts.size() ? &scripts[it->second]
+                                                                    : nullptr;
     }
     static const char *movieFormat(string_view name) {
         if (name.ends_with(".avi"))
@@ -160,8 +163,8 @@ struct Archive : Resources {
             u64 n = fileSize(path);
             if (!n || n > UINT32_MAX)
                 continue;
-            if (name.ends_with(".ttf") && n <= 32u << 20 &&
-                (font.empty() || name.ends_with("cnjp.ttf"))) {
+            if (font.empty() && (name.ends_with(".ttf") || name.ends_with(".otf")) &&
+                n <= 32u << 20) {
                 font = path;
                 fontSize = u32(n);
             }
@@ -221,11 +224,12 @@ struct Archive : Resources {
                 roots.insert(folder);
             } else if (name.ends_with(".arc") || name.ends_with(".mjo"))
                 roots.insert(rel.substr(0, rel.rfind('/') + 1));
-            else if (!(name.ends_with(".ttf") || name.ends_with(".cfg") || name.ends_with(".rct") ||
-                       name.ends_with(".png") || name.ends_with(".webp") ||
-                       name.ends_with(".jpg") || name.ends_with(".jpeg") ||
-                       name.ends_with(".rc8") || name.ends_with(".bmp") || name.ends_with(".ogg") ||
-                       name.ends_with(".wav") || movieFormat(name)))
+            else if (!(name.ends_with(".ttf") || name.ends_with(".otf") || name.ends_with(".cfg") ||
+                       name.ends_with(".rct") || name.ends_with(".png") ||
+                       name.ends_with(".webp") || name.ends_with(".jpg") ||
+                       name.ends_with(".jpeg") || name.ends_with(".rc8") ||
+                       name.ends_with(".bmp") || name.ends_with(".ogg") || name.ends_with(".wav") ||
+                       movieFormat(name)))
                 continue;
             paths.push_back(std::move(rel));
         }

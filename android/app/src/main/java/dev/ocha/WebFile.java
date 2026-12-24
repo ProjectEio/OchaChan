@@ -8,8 +8,10 @@ import java.util.regex.Pattern;
 import java.util.zip.GZIPInputStream;
 
 /** Local GET and HEAD responses. The caller owns the returned stream. */
-record WebFile(String name, boolean partial, Map<String, String> headers, InputStream body) {
+record WebFile(String name, Map<String, String> headers, InputStream body) {
     private static final Pattern RANGE = Pattern.compile("bytes=([0-9]*)-([0-9]*)");
+
+    boolean partial() { return headers.containsKey("Content-Range"); }
 
     static WebFile open(File file, boolean head, String range) throws IOException {
         String name = file.getName();
@@ -19,7 +21,6 @@ record WebFile(String name, boolean partial, Map<String, String> headers, InputS
         if (compressed) {
             // Byte offsets and lengths of a gzip file do not describe its decoded bytes.
             name = name.substring(0, name.length() - 3);
-            range = null;
         } else {
             headers.put("Accept-Ranges", "bytes");
             if (range != null) {
@@ -31,12 +32,12 @@ record WebFile(String name, boolean partial, Map<String, String> headers, InputS
             }
             headers.put("Content-Length", Long.toString(count));
         }
-        if (head) return new WebFile(name, range != null, headers, InputStream.nullInputStream());
+        if (head) return new WebFile(name, headers, InputStream.nullInputStream());
         FileInputStream input = new FileInputStream(file);
         try {
             if (start != 0) input.getChannel().position(start);
             InputStream body = compressed ? new GZIPInputStream(input) : new Chunk(input, count);
-            return new WebFile(name, range != null, headers, body);
+            return new WebFile(name, headers, body);
         } catch (IOException e) {
             input.close();
             throw e;

@@ -160,13 +160,20 @@ bool Book::bitmapText(string_view run, Image &out, vector<Edge> *edges, int wrap
     };
     vector<Glyph> glyphs;
     constexpr u32 white = 0xffffff, accent = 0xffd8a3;
-    int x = 0, y = 0, width = 0;
+    // ADV has room for a reading above its first baseline. Subsequent
+    // rows already reserve space for the same reading in the line pitch.
+    bool stageRuby=((wrapPixels==messageWidth && pitch==messagePitch) ||
+                    (wrapPixels==callWidth && pitch==callPitch)) && PcText::hasRuby(run);
+    int x=0,y=stageRuby?24:0,width=0;
     bool name = false;
     u32 ink = white;
-    const int wrap = wrapPixels ? wrapPixels : (run.size() > 240 ? 48 : 40) * cell;
+    // A proportionally spaced PC glyph advances by n/32 of a cell.
+    // Keep the half pixels on the 48 px design grid until the entire
+    // prefix has been positioned. Two 13/32 brackets advance 39 px.
+    constexpr int units = 2;
+    const int wrap = units * (wrapPixels ? wrapPixels : (run.size() > 240 ? 48 : 40) * cell);
     auto advance = [handset](int id) {
-        // PHONE uses fixed half-width cells for numbers and e-mail addresses.
-        return handset ? PcText::phoneAdvance(id) : PcText::advance(id);
+        return handset ? PcText::phoneAdvance(id, cell*units) : PcText::advance(id, cell*units);
     };
     auto nextLine = [&] {
         if (x)
@@ -205,7 +212,12 @@ bool Book::bitmapText(string_view run, Image &out, vector<Edge> *edges, int wrap
             if (++i == run.size())
                 return false;
             u8 style = run[i++];
-            ink = style == 2 ? 0x9ae3ff : style == 5 ? 0x96cbff : style == 10 ? 0xffdf87 : white;
+            // High contrast styles (phone, special messages) use the
+            // outline palette. Their ink is tinted when drawn. The log
+            // places the corresponding light ink on its dark background.
+            unsigned index=style>=10 && style<20 ? style-10 : style;
+            u32 rgb=index<std::size(layout::textColors)?layout::textColors[index][0]:white;
+            ink=(rgb>>16)|(rgb&0xff00)|((rgb&255)<<16);
             continue;
         }
         if (c >= 9 && c <= 11) {
@@ -231,19 +243,33 @@ bool Book::bitmapText(string_view run, Image &out, vector<Edge> *edges, int wrap
                 nextLine();
                 lineStart = glyphs.size();
             }
-            if (lifted != y) {
+            if (!stageRuby && lifted != y) {
                 for (size_t k = lineStart; k < glyphs.size(); ++k)
                     glyphs[k].y += 24;
                 y += 24;
                 lifted = y;
             }
-            int size = min(23, span / int(reading.size()));
-            int rx = x + (span - int(reading.size()) * size) / 2;
-            if (size > 0)
+            // Readings use proportional advances at 22 px. In particular,
+            // roman text such as "Shining Finger" fits a five-glyph base
+            // without shrinking each letter into an equal-width square.
+            auto smallAdvance=[](int id,int size){
+                int w=id<int(std::size(layout::advance)) ? layout::advance[id] : 32;
+                return max(1,w*size/32);
+            };
+            int size=22,n=int(reading.size()),space=span/units,runWidth;
+            do {
+                runWidth=0;
+                for(int id:reading) runWidth+=smallAdvance(id,size);
+            } while (runWidth>space && --size);
+            if(size>0) {
+                int extra=space-runWidth;
+                int gap=n==1 ? 0 : extra/(n+2);
+                int rx=x+units*(n==1 ? extra/2 : 2*gap);
                 for (int id : reading) {
-                    glyphs.push_back({id, rx, y - 24, size, accent});
-                    rx += size;
+                    glyphs.push_back({id,rx,y-22,size,name ? accent : ink});
+                    rx+=units*(smallAdvance(id,size)+gap);
                 }
+            }
             for (int id : base) {
                 glyphs.push_back({id, x, y, cell, name ? accent : ink});
                 x += advance(id);
@@ -255,7 +281,37 @@ bool Book::bitmapText(string_view run, Image &out, vector<Edge> *edges, int wrap
         int id = get(i);
         if (id < 0)
             return false;
-        if (x + advance(id) > wrap) {
+        // Keep opening brackets with the following character and
+        // punctuation (including the full-width wave dash) off the
+        // beginning of a wrapped ADV line. These are font cell indices.
+        bool breakBefore=x+advance(id)>wrap;
+        if ((wrapPixels==messageWidth || wrapPixels==callWidth) && x && !breakBefore) {
+            size_t cursor=i;
+            while (cursor+1<run.size() && run[cursor]==4) cursor+=2;
+            int next=get(cursor);
+            bool opening=id>=200 && id<=224 && !(id&1);
+            // Proportional Latin letters in the localized scripts are one word
+            // (e.g. "Email" on the Lab homepage). Only move a whole word
+            // if it fits an empty row. Longer runs still wrap per glyph.
+            auto word=[](int g){return (g>=1 && g<=62) || (g>=128 && g<=189);};
+            auto trailing=[](int g) {
+                return (g>=190 && g<=197) || (g>=201 && g<=225 && (g&1)) ||
+                       (g>=226 && g<=231) || (g>=237 && g<=240);
+            };
+            if(word(id) && word(next) &&
+               (lineStart==glyphs.size() || !word(glyphs.back().id))) {
+                int span=advance(id);
+                do {
+                    span+=advance(next);
+                    while (cursor+1<run.size() && run[cursor]==4) cursor+=2;
+                    next=get(cursor);
+                } while (word(next) && span<=wrap);
+                if (trailing(next) && span+advance(next)<=wrap) span+=advance(next);
+                breakBefore=span<=wrap && x+span>wrap;
+            } else if (next>=0 && (opening || trailing(next)) && x+advance(id)+advance(next)>wrap)
+                breakBefore=true;
+        }
+        if (breakBefore) {
             nextLine();
             lineStart = glyphs.size();
         }
@@ -263,6 +319,8 @@ bool Book::bitmapText(string_view run, Image &out, vector<Edge> *edges, int wrap
         x += advance(id);
         width = max(width, x);
     }
+    int spanWidth=width;
+    width = (width+1)/units;
     if (glyphs.empty() || width <= 0 || y > 16 * pitch || u64(y + cell) * width > 4u * 1024 * 1024 ||
         alpha.size() != fontWidth * fontHeight)
         return false;
@@ -275,7 +333,7 @@ bool Book::bitmapText(string_view run, Image &out, vector<Edge> *edges, int wrap
                     top = last < 0 ? 0 : last + cell;
                     last = g.y;
                 }
-                edges->push_back({g.x + advance(g.id), top, g.y + cell});
+                edges->push_back({(g.x + advance(g.id) + 1) / units, top, g.y + cell});
             }
         return !edges->empty();
     }
@@ -289,13 +347,37 @@ bool Book::bitmapText(string_view run, Image &out, vector<Edge> *edges, int wrap
         // Menus and PHONE position the enlarged glyph about the centre of each
         // cell (51/48 ink, unchanged 48/24 full and half advances).
         int pad=centered?(px(cell)+31)/32:0;
-        out.w = centered?px(width)+2*pad:px(width+3);
+        auto horizontal = [=](int n) { return (n * surface + 960 * units) / (1920 * units); };
+        out.w = centered ? horizontal(spanWidth)+2*pad : horizontal(spanWidth+3*units);
+        // The PC menu renderer advances proportional glyphs in integral
+        // screen pixels. Dialog text and fixed-width phone cells instead
+        // use their original page coordinates.
+        const bool menu = centered && !handset && surface%40==0;
+        if (menu) {
+            int cursor=0,end=0,prevY=0,measure=0;
+            for (auto &g:glyphs) {
+                if (prevY!=g.y || g.x!=end) cursor=horizontal(g.x);
+                prevY=g.y;
+                end=g.x+advance(g.id);
+                g.x=cursor;
+                cursor+=PcText::advance(g.id,32)*px(g.size)/32;
+                measure=max(measure,cursor);
+            }
+            out.w=measure+2*pad;
+        }
         out.h = centered?px(y+cell)+2*pad:px(y+cell+3);
         out.rgba.assign(out.w * out.h, 0);
         for (auto &g : glyphs) {
-            int x0 = px(g.x), y0 = px(g.y);
+            int x0 = menu ? g.x : horizontal(g.x), y0 = px(g.y);
+            if (handset && g.id == 196)
+                x0 += px(10); // Full-width question mark in fixed-width messages.
+            else if (handset && g.id == 204)
+                x0 += px(33); // Opening parenthesis aligns to the next full-width cell.
+            else if (handset && (g.id == 222 || g.id == 223))
+                x0 += px(5); // Centre the angle brackets used in phone emoticons.
             int span = max(1,px(g.size));
-            int size = centered ? span+2*pad : max(1, px(g.size == cell ? 51 : g.size));
+            int size = g.size!=cell ? max(1,g.size*surface/1920) :
+                       centered ? span+2*pad : max(1, px(51));
             int src = (g.id / columns * fontWidth + g.id % columns) * cell;
             struct Filter { int i, f; };
             Filter filter[52];
@@ -331,6 +413,7 @@ bool Book::bitmapText(string_view run, Image &out, vector<Edge> *edges, int wrap
     out.h = y + cell;
     out.rgba.assign(out.w * out.h, 0);
     for (auto g : glyphs) {
+        g.x = (g.x + 1) / units;
         int src = (g.id / columns * fontWidth + g.id % columns) * cell;
         for (int j = 0; j < g.size; ++j) {
             auto row = out.rgba.data() + (g.y + j) * width + g.x;
@@ -358,6 +441,34 @@ bool Book::bitmapText(string_view run, Image &out, vector<Edge> *edges, int wrap
 
 // LAY states index a shared list of 30x30 blocks, with one texel of padding
 // around each block in the PNG. Coordinates are relative to the actor centre.
+// LAY coordinates are relative to an origin, not clipped to the viewport.
+// Portraits can extend above the stage (e.g. Daru's cap) or below it, and
+// these tiles come into view when SC3 scales or moves the actor. Use the
+// union of all poses so changing lips never shifts the registration point.
+Book::ActorBox Book::actorBox(u32 id) const {
+    if (auto it=actorBoxes.find(id);it!=actorBoxes.end()) return it->second;
+    if (id==UINT32_MAX) return {};
+    const auto lay=read("chara/"+to_string(id+1),1<<20);
+    if (lay.size()<8) return {};
+    const u32 states=le(lay.data()),count=le(lay.data()+4);
+    if (!states || states>512 || !count || count>16384 ||
+        8+12*states+16*count>lay.size()) return {};
+    int x1=8192,y1=8192,x2=-8192,y2=-8192;
+    for (u32 i=0;i<count;i++) {
+        auto tile=lay.data()+8+12*states+i*16;
+        float x=runtime::real(tile),y=runtime::real(tile+4);
+        if (!isfinite(x) || !isfinite(y) || abs(x)>8192 || abs(y)>8192) return {};
+        x1=min(x1,int(roundf(x)));y1=min(y1,int(roundf(y)));
+        x2=max(x2,int(roundf(x))+30);y2=max(y2,int(roundf(y))+30);
+    }
+    // Keep a transparent border for bilinear filtering. Align to 3 source
+    // pixels so conversion to the 1280x720 stage has no rounding drift.
+    x1=int(floorf(x1/3.f))*3-3;y1=int(floorf(y1/3.f))*3-3;
+    x2=int(ceilf(x2/3.f))*3+3;y2=int(ceilf(y2/3.f))*3+3;
+    if (x2-x1>4096 || y2-y1>4096 || (x2-x1)*(y2-y1)>(8<<20)) return {};
+    return actorBoxes.emplace(id,ActorBox{x1,y1,x2-x1,y2-y1}).first->second;
+}
+
 bool Book::character(u32 id, u32 face, Image &out, u32 mouth) const {
     const auto lay = read("chara/" + to_string(id + 1), 1 << 20);
     if (lay.size() < 8)
@@ -384,8 +495,10 @@ bool Book::character(u32 id, u32 face, Image &out, u32 mouth) const {
             return false;
         atlasId = id;
     }
-    out.w = 1920;
-    out.h = 1080;
+    const auto box=actorBox(id);
+    if (!box.w) return false;
+    out.w=box.w;
+    out.h=box.h;
     out.rgba.assign(out.w * out.h, 0);
     u32 lips = 0x40000000u | (face << 8);
     if (layers.contains(lips | mouth))
@@ -401,7 +514,7 @@ bool Book::character(u32 id, u32 face, Image &out, u32 mouth) const {
                     return false;
                 pos[k] = int(roundf(v));
             }
-            int x = pos[0] + 960, y = pos[1] + 540, u = pos[2], v = pos[3];
+            int x = pos[0] - box.x, y = pos[1] - box.y, u = pos[2], v = pos[3];
             if (u < 0 || v < 0 || u + 30 > int(atlas.w) || v + 30 > int(atlas.h))
                 return false;
             for (int dy = max(0, -y); dy < min(30, int(out.h) - y); ++dy) {
@@ -500,19 +613,26 @@ bool Book::decode(const Resources &arc, const string &key, Image &image) {
                                Book::messagePitch);
     if (key.starts_with("mask/"))
         return png(book.read(key),image);
-    if (key.starts_with("hand/") || key.starts_with("face/")) {
+    if (key.starts_with("call/") || key.starts_with("hand/") || key.starts_with("face/")) {
         int cellPixels=0;
         auto index=key.find('/',5);
         if(index==string::npos || index>7 || sscanf(key.c_str()+5,"%d/", &cellPixels)!=1 ||
            cellPixels<8 || cellPixels>48) return false;
-        return book.bitmapText(string_view(key).substr(index+1),image,nullptr,0,54,cellPixels*40,key[0]=='h',true);
+        bool call=key[0]=='c';
+        return book.bitmapText(string_view(key).substr(index+1),image,nullptr,
+                               call?Book::callWidth:0,call?Book::callPitch:54,cellPixels*40,key[0]=='h',true);
     }
     if (key.starts_with("text/"))
         return book.bitmapText(string_view(key).substr(5), image);
     if (key.starts_with("actor/")) {
-        unsigned id, face, lips = 0;
-        return sscanf(key.c_str() + 6, "%u/%u/%u", &id, &face, &lips) >= 2 && id < 32768 &&
-               face < 256 && lips <= 2 && book.character(id, face, image, lips);
+        unsigned id, face, lips = 0, strength=0;
+        const char *name=key.c_str()+6;
+        if (sscanf(name,"%u/%u/f%u/%u",&id,&face,&strength,&lips)<3 &&
+            sscanf(name,"%u/%u/%u",&id,&face,&lips)<2) return false;
+        if (id>=32768 || face>=256 || lips>2 || strength>16 ||
+            !book.character(id,face,image,lips)) return false;
+        if (strength) defocus(image,int(strength));
+        return true;
     }
     if (key.starts_with("thumb/")) {
         unsigned id;
@@ -536,11 +656,19 @@ bool Book::decode(const Resources &arc, const string &key, Image &image) {
     unsigned id;
     if(key.starts_with("art/") && sscanf(key.c_str()+4,"%u",&id)==1)
         return artwork(book,id,image);
+    // SC3 blend mode 22 is local to the selected background. Characters
+    // above the negative image retain their original colors and shading.
+    if(key.starts_with("negative/")) {
+        if(sscanf(key.c_str()+9,"%u",&id)!=1 || !png(book.read("bg/"+to_string(id)),image))
+            return false;
+        for(auto &pixel:image.rgba) pixel ^= 0x00ffffff;
+        return true;
+    }
     if(key.starts_with("depth/")) {
         unsigned strength=0;
         if(sscanf(key.c_str()+6,"%u/%u",&strength,&id)!=2 || !strength || strength>16 ||
            !png(book.read("bg/"+to_string(id)),image)) return false;
-        defocus(image,int((strength*5+4)/8));
+        defocus(image,int(strength));
         return true;
     }
     // In the story, transparent CG variants sit on other moving planes.

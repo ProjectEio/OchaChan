@@ -1,4 +1,5 @@
 #pragma once
+#include "frame_json.hpp"
 #include "kscript_fixture.hpp"
 namespace native_scenarios {
 static void playKscript(ocha::Engine &host, const fs::path &root) {
@@ -53,7 +54,7 @@ static void playKscript(ocha::Engine &host, const fs::path &root) {
                 input.type = OCHA_TOUCH;
                 input.phase = OCHA_PHASE_UP;
                 host.dispatch(input);
-                return host.frameResponseJson(1, .1f);
+                return ocha::test::frameJson(host, 1, .1f);
             };
             auto miss = tap(645, 418);
             assert(miss.find("Sea") == string::npos);

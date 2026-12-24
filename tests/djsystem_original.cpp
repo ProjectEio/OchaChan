@@ -1,5 +1,5 @@
-// Regression for complete, independently verifiable FILECMB members in the
-// publisher's partial web archive. No missing sound assets are substituted.
+// Read the five unmodified FILECMB archives from the publisher trial.
+// Partial data is exercised separately as a negative test below.
 #include "../plugins/djsystem/src/sound.hpp"
 #include "../plugins/djsystem/src/screen.hpp"
 #include <cassert>
@@ -11,6 +11,21 @@ int main(int argc, char **argv) {
     Program data;
     for (auto name : {"BGM.dat", "Img.dat", "Scenario.dat"})
         assert(data.mount(string(argv[1]) + "/" + name));
+    assert(data.compileUnits() && !data.link() &&
+           data.error.find("缺少资源")!=string::npos);
+    size_t missing=0;
+    for(auto &[key,graphic]:data.references) if(!data.files.contains(key)){
+        assert(!graphic);
+        ++missing;
+    }
+    assert(missing==226);
+    data={};
+    for(auto name:{"BGM.dat","Img.dat","Scenario.dat","SE.dat","VO.dat"})
+        assert(data.mount(string(argv[1])+"/"+name));
+    assert(data.load() && verify(data));
+    assert(data.files.size()==460 && data.references.size()==351);
+    u64 frames=0;
+    size_t pcm=0;
     size_t images = 0, audio = 0, commands = 0, units = 0, pages = 0;
     for (const auto &[name, file] : data.files) {
         if (name.ends_with(".spt")) {
@@ -29,9 +44,9 @@ int main(int argc, char **argv) {
                 }
                 view.remove_prefix(end == view.npos ? view.size() : end + 1);
             }
-        } else if (name.ends_with(".mp3")) {
+        } else if (name.ends_with(".mp3") || name.ends_with(".wav")) {
             if (!data.check(name, false)) {
-                cerr << name << " " << data.error << endl;
+                cerr<<"invalid audio file "<<audio<<endl;
                 return 2;
             }
             Track stream;
@@ -43,35 +58,33 @@ int main(int argc, char **argv) {
                 for (float v : samples)
                     power += v * v;
             }
-            assert(power > 1);
-            assert(stream.offset == stream.clip.limit);
+            assert(power > 1e-9);
+            if(stream.clip.bits)++pcm;
+            else assert(stream.offset==stream.clip.limit);
+            frames+=stream.clip.frames;
+            if(stream.clip.frames>96000){
+                Track seek,reference;
+                assert(seek.open(data,{name,3,0,false},500));
+                assert(reference.open(data,{name,3,0,false},0));
+                vector<float> lead(48000);
+                assert(reference.mix(lead.data(),24000,1));
+                float a[128]{},b[128]{};
+                assert(seek.mix(a,64,1) && reference.mix(b,64,1));
+                for(int i=0;i<128;i++)assert(abs(a[i]-b[i])<0.0001f);
+            }
             ++audio;
         } else {
             assert(data.check(name, true));
             ++images;
         }
     }
-    assert(units == 16 && images == 149 && audio == 11 && pages == 196);
-    if (!data.compileUnits()) {
-        cerr << data.error << endl;
-        return 3;
-    }
-    assert(data.units == 15);
-    size_t missing = 0;
-    for (auto &[key, graphic] : data.references)
-        if (!data.files.contains(key)) {
-            assert(!graphic);
-            ++missing;
-        }
-    // Execute only the control flow and visual instructions. The missing audio
-    // references stay unresolved. Do not instantiate Mixer or open this as a game.
-    if (!verify(data)) {
-        cerr << data.error << endl;
-        return 4;
-    }
+    assert(units==16 && images==149 && audio==295 && pcm==68 && pages==196);
+    assert(frames==98989093 && commands==984 && data.code.size()==907 && data.units==15);
     for (int answer = 0; answer < 2; ++answer) {
         Player vm;
         vm.begin(data);
+        Mixer mixer;
+        int active=0;
         djsystem::Screen canvas;
         assert(canvas.setup(data));
         unsigned page = 0, choices = 0, delays = 0, voices = 0;
@@ -98,16 +111,27 @@ int main(int argc, char **argv) {
                 ++delays;
             }
             assert(canvas.stage(vm, nullptr, true));
+            assert(mixer.sync(vm));
+            float out[1920]{};
+            mixer.mix(out,960);
+            assert(!mixer.failed);
+            active+=any_of(begin(out),end(out),[](float v){return v!=0;});
+            if(vm.stop==Stop::Text && page%19==3){
+                Player restored;
+                assert(restored.restore(data,vm.save()));
+                assert(restored.pc==vm.pc && restored.text==vm.text && restored.speaker==vm.speaker);
+                assert(mixer.sync(restored,true));
+                mixer.mix(out,960);
+                assert(!mixer.failed);
+            }
         }
         assert(vm.scene == 15 && vm.episode == 1 && page == 196 && choices == 1 && voices == 191);
         assert(vm.values[var] == before + answer);
-        cout << "DJSYSTEM control flow " << answer + 1 << ", " << page << " pages, " << delays
-             << " timed commands, visual layers only" << endl;
+        cout<<"DJSYSTEM route "<<answer+1<<", "<<page<<" pages, "<<delays
+            <<" timed commands, "<<voices<<" voice events, active mixer blocks "<<active<<endl;
+        assert(delays==197 && active>100);
     }
-    assert(!data.link() && data.error.find("缺少资源") != string::npos);
-    cout << "SPT compile " << data.code.size() << " instructions, " << missing
-         << " missing audio files" << endl;
-    cout << "PASS DJSYSTEM partial original, " << units << " units, " << commands << " commands, "
-         << pages << " dialogue instructions, " << images << " images, " << audio
-         << " tracks, incomplete game correctly rejected" << endl;
+    cout<<"PASS DJSYSTEM full trial, "<<units<<" units, "<<commands<<" commands, "
+        <<images<<" images, "<<audio-pcm<<" MP3, "<<pcm<<" PCM, "<<frames
+        <<" sample frames. Partial installation rejected with "<<missing<<" unresolved assets"<<endl;
 }

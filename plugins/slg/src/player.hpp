@@ -135,6 +135,7 @@ struct Runtime : Reader<Machine, Program> {
         string name;
         if (!beginParse(env, name))
             return OCHA_API_ERROR;
+        const string path = ocha_data_dir(env);
         if (lower(name).ends_with(".sd")) {
             string root = name.substr(0, name.rfind('/') + 1);
             registerLooseAsset(arc, name.substr(root.size()), path + "/" + name);

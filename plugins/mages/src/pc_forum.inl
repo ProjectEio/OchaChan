@@ -27,6 +27,10 @@ void forumPages(u32 id) {
     const auto &lines=arc.threads[id];
     int limit=max(0,int(lines.size())-boardLines(id));
     if (auto it=arc.forumStops.find(id);it!=arc.forumStops.end()) {
+        // Titor's first article deliberately leaves a blank line at
+        // the bottom. The authored last stop (46) wins over 70-25.
+        if (id>=23 && !it->second.empty() && it->second.back()<lines.size())
+            limit=int(it->second.back());
         for (unsigned row:it->second)
             if (row<=unsigned(limit)) postPages.push_back(int(row));
     }
@@ -36,6 +40,84 @@ void forumPages(u32 id) {
     // sheet index for arrows, the script's stops and continuous scrolling.
     for (int row=0;row<=limit;++row)
         pages.push_back(lines.empty()?string{}:lines[row]);
+}
+// MACROSYS2 172/173 move one row, then wait four ticks before
+// sampling the same key again. 175..178 walk to the next script stop
+// at one row per tick. Preserve the outgoing sheet during a dissolve.
+struct ForumMotion {
+    int target=-1, key=0, oldRow=0;
+    float ticks=0, repeat=0, fade=0, opening=0;
+    u32 closingId=UINT32_MAX;
+    u32 oldId=UINT32_MAX;
+    bool changing() const {return oldId!=UINT32_MAX;}
+} postMove;
+bool storyBoard() const {return tab==Closed && inForum();}
+bool forumKey(ocha_event e) {
+    if (e->action!=OCHA_ACT_UP && e->action!=OCHA_ACT_DOWN) return false;
+    if (e->phase==OCHA_PHASE_UP || e->phase==OCHA_PHASE_CANCEL) {
+        if (e->action!=postMove.key) return false;
+        postMove.key=0;
+        return true;
+    }
+    if (!storyBoard()) return false;
+    if (e->phase==OCHA_PHASE_DOWN && e->action!=postMove.key) {
+        postMove.key=e->action;
+        postMove.repeat=0;
+        action(e->action);
+    }
+    return true;
+}
+void leavePost() {
+    const u32 old=boardId;
+    const int row=sheet;
+    if (pc.force) automatic=2;
+    next(0);
+    if ((player.transition.closeBoard ||
+         (old>=23 && !storyBoard() && player.transition.cover)) && entering()) {
+        postMove.closingId=old;
+        postMove.oldRow=row;
+    }
+    if (storyBoard() && stage.ready && !pc.force && player.transition.total() &&
+        (player.transition.cover || player.transition.reveal)) {
+        postMove.oldId=old;
+        postMove.oldRow=row;
+        postMove.fade=0;
+    }
+}
+void tickForum(float dt) {
+    if (!storyBoard() || inBackground || !isfinite(dt)) return;
+    float ticks=clamp(dt,0.f,.25f)*60;
+    if (postMove.opening>0) {
+        postMove.opening=pc.force?0:max(0.f,postMove.opening-ticks);
+        if(postMove.opening>0) return;
+    }
+    if (postMove.changing()) {
+        postMove.fade+=ticks;
+        if (!pc.force && postMove.fade<player.transition.cover+player.transition.reveal) return;
+        postMove.oldId=UINT32_MAX;
+    }
+    if (pc.force || postMove.target>sheet) {
+        postMove.ticks+=ticks;
+        while(postMove.ticks+.001f>=1) {
+            postMove.ticks=max(0.f,postMove.ticks-1);
+            if (sheet+1>=int(pages.size())) {
+                if (pc.force) leavePost();
+                return;
+            }
+            ++sheet;
+            postTips();
+            if (!pc.force && sheet>=postMove.target) {
+                postMove.target=-1;
+                break;
+            }
+        }
+    } else if (postMove.key) {
+        postMove.repeat+=ticks;
+        while (postMove.repeat+.001f>=5) {
+            postMove.repeat-=5;
+            action(postMove.key);
+        }
+    }
 }
 void tickPost(float dt) {
     if (!scrolling || inBackground || !inForum() || !isfinite(dt)) return;
@@ -48,15 +130,23 @@ void tickPost(float dt) {
     if (sheet+1>=int(pages.size())) resetScroll();
 }
 void postTips() {
-    if (tab!=Closed || player.menu!=Player::Menu::Forum || !pc.settings.tips) return;
-    auto it=arc.forumTips.find(boardId<23?boardId:1000+boardId);
+    if (tab!=Closed || player.menu!=Player::Menu::Forum) return;
+    auto it=arc.forumTips.find(player.flag?player.flag:boardId);
     if (it==arc.forumTips.end()) return;
-    for (auto [row,id]:it->second)
-        if (row<unsigned(sheet+boardLines(boardId)) && postNotices.erase(id)) {
-            pc.enqueueNotice(id);
-        }
+    // The table describes scroll offsets, not row numbers within
+    // the page. TIP 65 appears as the top row crosses offset 18.
+    bool changed=false;
+    for (auto [row,id]:it->second) {
+        if (row>unsigned(sheet) || id>=collection.tips.size()) continue;
+        player.unlocked.insert(id);
+        if (collection.tips[id]) continue;
+        collection.tips[id]=1;
+        pc.recentTips.push_back(id);
+        if (pc.settings.tips) pc.enqueueNotice(id);
+        changed=true;
+    }
+    if (changed && host) saveCollection();
 }
-set<u32> postNotices;
 int threadFirst() const {
     return clamp(focus-11,0,max(0,int(rows.size())-12));
 }
@@ -82,6 +172,11 @@ bool forumAction(int cmd) {
         }
         return true;
     }
+    // The story loop consumes Left, Right and Backspace without
+    // leaving the thread. The touch margins still provide direct jumps.
+    if (storyBoard() && (cmd==OCHA_ACT_LEFT || cmd==OCHA_ACT_RIGHT || cmd==OCHA_ACT_BACK))
+        return true;
+    if (postMove.changing() || postMove.target>=0 || postMove.opening>0) return true;
     if (cmd==ScrollPosts) {
         scrolling=!scrolling && sheet+1<int(pages.size());
         return true;
@@ -91,7 +186,7 @@ bool forumAction(int cmd) {
         return true;
     }
     if (back || cmd==Leave || (cmd==OCHA_ACT_CONFIRM && sheet+1>=int(pages.size()))) {
-        if (tab==Closed) next(0);
+        if (tab==Closed) leavePost();
         else {
             int previous=focus;
             list(Forum);
@@ -112,7 +207,15 @@ bool forumAction(int cmd) {
         if (it!=postPages.begin()) sheet=*prev(it);
     } else if (cmd==NextPost || cmd==OCHA_ACT_RIGHT || cmd==OCHA_ACT_CONFIRM || cmd==Pc::PageLater) {
         auto it=upper_bound(postPages.begin(),postPages.end(),sheet);
-        if (it!=postPages.end()) sheet=*it;
+        if (it!=postPages.end()) {
+            if (cmd==OCHA_ACT_CONFIRM && storyBoard() && stage.ready) {
+                postMove.target=*it;
+                postMove.ticks=0;
+                postMove.key=0;
+                return true;
+            }
+            sheet=*it;
+        }
     }
     postTips();
     return true;
@@ -147,14 +250,16 @@ void forumButtons(vector<Button> &b) const {
         {x,y+94,w,h-188});
     hit(Pc::PhoneReturn,tab==Closed?"关闭帖子":"返回列表",{0,1005,1920,75});
 }
-void drawBoardLine(u32 id,int row,int x,int y,int width) {
+void drawBoardLine(u32 id,int row,int x,int y,int width,u32 tint) {
     const auto &line=arc.threads[id][row];
     if (line.empty()) return;
     int start=0,ink=0;
     auto segment=[&](int end){
         end=clamp(end,start,int(line.size()));
         if (end<=start || width<=0) return;
-        u32 color=ink==32?0xff0000ee:ink==14?0xff008000:ink==12?0xffcc0000:0xff000000;
+        u32 color=ink==32?0xff0000ff:ink>=10 && ink<20?
+            0xff000000|layout::textColors[ink][1]:0xff000000;
+        color&=tint;
         string run=line.substr(start,end-start);
         int length=0;
         for (size_t i=0;i+1<run.size();i+=2) {
@@ -163,7 +268,7 @@ void drawBoardLine(u32 id,int row,int x,int y,int width) {
         }
         int visible=min(width,length);
         phoneString(run,x,y,visible,color,30);
-        if (ink==32) phoneRect(x,y+29,visible,1,color);
+        if (ink==32) phoneUnderline(x,y+30,visible,30,color);
         x+=visible;
         width-=visible;
         start=end;
@@ -207,30 +312,90 @@ void boardScreen() {
         threadPicker();
         return;
     }
-    if (boardId>=arc.threads.size()) return;
-    bool browser=boardId>=23;
+    auto &transition=player.transition;
+    bool outgoing=postMove.changing() && postMove.fade<transition.cover;
+    u32 id=outgoing?postMove.oldId:boardId;
+    if (id>=arc.threads.size()) return;
+    int row=outgoing?postMove.oldRow:sheet;
+    u32 alpha=255;
+    if (postMove.opening>0 && transition.openBoard) {
+        if (id>=23) {
+            // All article primitives are below the outgoing website.
+            // The calendar and the old message box first dissolve at
+            // separate speeds, leaving the pending TIPS on top.
+            int duration=int(transition.openBoard);
+            int left=int(ceilf(postMove.opening-.001f));
+            if (left>=duration) {
+                stage.compose(arc,player,previous,previous,previous.duration(),u64(previousTime));
+                int gone=clamp(16+duration-left,0,16);
+                if (gone<8)
+                    phoneCalendar((u32(min(255,256-gone*32))<<24)|0xffffff,true);
+                if (gone<16)
+                    idleDialogue((u32(min(255,256-gone*16))<<24)|0xffffff);
+                tipNotice();
+                return;
+            }
+#if defined(__ANDROID__) || defined(OCHA_TEST_PBUFFER)
+            if (stage.captureScene(arc,player,previous,u64(previousTime))) {
+                drawBoard(id,row,255);
+                u32 cover=u32(left*256/duration);
+                stage.drawQuad(stage.snapshot,0,0,1280,720,(cover<<24)|0xffffff,false,0,true);
+                tipNotice();
+                return;
+            }
+#endif
+        } else {
+            alpha=u32(clamp(256.f*(1-postMove.opening/transition.openBoard),0.f,255.f));
+            stage.compose(arc,player,player.scene,previous,player.scene.duration(),u64(elapsed));
+        }
+    }
+    drawBoard(id,row,alpha);
+    if(tab!=Closed) return;
+    if (postMove.changing()) {
+        int tick=int(postMove.fade);
+        int a=outgoing?tick*256/int(max(transition.cover,1u)):
+            256-(tick-int(transition.cover))*256/int(max(transition.reveal,1u));
+        stage.drawColorRect(0,0,1280,720,(u32(clamp(a,0,255))<<24)|(transition.color&0xffffff));
+    } else if (!postMove.opening) {
+        waitingGear();
+    }
+    tipNotice();
+}
+// Work[6834] applies to each primitive. A single translucent image
+// would incorrectly brighten the white panel and its black lettering.
+void drawBoard(u32 id,int row,u32 alpha) {
+    if (id>=arc.threads.size() || !alpha) return;
+    u32 tint=(min(alpha,255u)<<24)|0xffffff;
+    bool browser=id>=23;
     if (browser)
         stage.picture(arc,"bg/477");
     else {
-        pcChip("phone2",0,0,1920,1080,0,0);
-        pcChip("phone2",1,1081,829,71,545.5f,0);
-        phoneRect(545,71,828,934,0xffffffff);
+        pcChip("phone2",0,0,1920,1080,0,0,tint);
+        pcChip("phone2",1,1081,829,71,545.5f,0,tint);
+        phoneRect(546,71,828,936,tint);
     }
-    int x=browser?340:545,y=browser?235:88,width=browser?1215:828,lines=boardLines(boardId);
+    // The handset uses a 30-unit baseline grid starting at y=72.
+    // The two arrows cover part of the text at either end of the screen.
+    int x=browser?340:546,y=browser?237:72,width=browser?1215:828,lines=boardLines(id);
+    int pad=browser?8:1;
 #if defined(__ANDROID__) || defined(OCHA_TEST_PBUFFER)
     glEnable(GL_SCISSOR_TEST);
-    glScissor(int(x*stage.surfaceW/1920),int((1080-y-lines*postStride)*stage.surfaceH/1080),
-              int(width*stage.surfaceW/1920),int(lines*postStride*stage.surfaceH/1080));
+    int top=browser?y:71,height=browser?lines*postStride:936;
+    glScissor(int(x*stage.surfaceW/1920),int((1080-top-height)*stage.surfaceH/1080),
+              int(width*stage.surfaceW/1920),int(height*stage.surfaceH/1080));
 #endif
-    for (int i=0;i<lines+(postOffset>0);++i)
-        if (unsigned(sheet+i)<arc.threads[boardId].size())
-            drawBoardLine(boardId,sheet+i,x+5,y+i*postStride-int(postOffset),width-10);
+    for (int i=0;i<lines+(!browser || postOffset>0);++i)
+        if (unsigned(row+i)<arc.threads[id].size())
+            drawBoardLine(id,row+i,x+pad,y+i*postStride-int(postOffset),width-2*pad,tint);
 #if defined(__ANDROID__) || defined(OCHA_TEST_PBUFFER)
     glDisable(GL_SCISSOR_TEST);
 #endif
     if (!browser) {
-        if (sheet) pcChip("phone2",2,1228,828,24,545,71);
-        if (sheet+1<int(pages.size())) pcChip("phone2",2,1254,828,24,545,981);
+        if (row) pcChip("phone2",2,1228,828,24,546,69.5f,tint);
+        // The down bar is visible on the first row while the next
+        // page is being revealed. A short page loses it once settled.
+        bool arriving=postMove.changing() && postMove.fade>=player.transition.cover;
+        if (row+lines<int(arc.threads[id].size()) || (arriving && !row))
+            pcChip("phone2",2,1254,828,24,546,982,tint);
     }
-    if (tab==Closed) tipNotice();
 }

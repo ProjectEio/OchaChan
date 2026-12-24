@@ -1,7 +1,7 @@
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ocha_engine/core/manifest.dart';
 import 'package:ocha_engine/core/storage.dart';
 
 void main() {
@@ -12,17 +12,13 @@ void main() {
     final ids = ['majiro', 'unity', ...modules];
     expect(ids.toSet(), hasLength(ids.length));
     final temp = Directory.systemTemp.createTempSync('ocha-single-');
-    final port = ReceivePort();
-    addTearDown(() {
-      port.close();
-      temp.deleteSync(recursive: true);
-    });
+    addTearDown(() => temp.deleteSync(recursive: true));
     for (final id in ids) {
       final store = Storage('${temp.path}/$id', developerMode: true);
       expect(store.install('build/plugins/$id-win.zip'), id);
       final row = (await store.catalog()).single;
-      expect(row[0], 'engines', reason: id);
-      expect(row[1], id);
+      expect(row.kind, PluginKind.engines, reason: id);
+      expect(row.id, id);
       final folder = Directory('${store.plugins}/$id');
       final libraries = folder
           .listSync(recursive: true)
@@ -43,7 +39,7 @@ void main() {
         for (final kind in ['valid', 'negative']) {
           final info = await store.inspect('$fixtures/$id-$kind.zip');
           expect(info.engineIds, [id], reason: id);
-          final result = await store.importGame(info, port.sendPort);
+          final result = await store.importGame(info);
           expect(
             result['engine_id'],
             kind == 'valid' ? id : '',
@@ -59,15 +55,10 @@ void main() {
 
   test('Removing a script engine leaves the other interpreter installed', () async {
     final temp = Directory.systemTemp.createTempSync('ocha-two-');
-    final port = ReceivePort();
-    addTearDown(() {
-      port.close();
-      temp.deleteSync(recursive: true);
-    });
+    addTearDown(() => temp.deleteSync(recursive: true));
     final store = Storage(temp.path, developerMode: true);
     Future<String?> importSample(String id) async => (await store.importGame(
       await store.inspect('$fixtures/$id-valid.zip'),
-      port.sendPort,
     ))['engine_id'];
 
     // These projects use the same first.ks path but different project markers.
@@ -79,7 +70,7 @@ void main() {
     store.remove('tyrano');
     expect(await importSample('tyrano'), '');
     expect(await importSample('kirikiri'), 'kirikiri');
-    expect((await store.catalog()).single[1], 'kirikiri');
+    expect((await store.catalog()).single.id, 'kirikiri');
     store.remove('kirikiri');
     for (final (a, b) in [
       ('electron', 'nwjs'),

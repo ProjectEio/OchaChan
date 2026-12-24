@@ -22,13 +22,13 @@ final class LocalGameView implements PlatformView {
     }
 
     private final MethodChannel channel;
-    private final View view;
-    private LocalGameBrowser browser;
+    private View view;
     private long downAt;
     private int modifiers;
 
     private LocalGameView(Context context, BinaryMessenger messenger, int id, Map<?, ?> args) {
         channel = new MethodChannel(messenger, "dev.ocha/local-web/" + id);
+        final LocalGameBrowser browser;
         try {
             browser = new LocalGameBrowser(context, (String) args.get("game"), (String) args.get("entry"),
                 error -> channel.invokeMethod("error", error));
@@ -58,8 +58,8 @@ final class LocalGameView implements PlatformView {
     }
 
     private void input(Map<?, ?> packet) {
-        if (!(packet.get("phase") instanceof String phase)) return;
-        if (!(packet.get("kind") instanceof String kind)) return;
+        if (!(packet.get("phase") instanceof String phase) ||
+            !(packet.get("kind") instanceof String kind)) return;
         switch (kind) {
             case "key" -> key(packet, phase);
             case "pointer" -> pointer(packet, phase);
@@ -79,7 +79,7 @@ final class LocalGameView implements PlatformView {
         if (source == 0 || code == KeyEvent.KEYCODE_UNKNOWN || action < 0) return;
         modifiers = WebKeys.modifiers(modifiers, code, action);
         long now = SystemClock.uptimeMillis();
-        browser.dispatchKeyEvent(new KeyEvent(now, now, action, code,
+        view.dispatchKeyEvent(new KeyEvent(now, now, action, code,
             "repeat".equals(phase) ? 1 : 0, KeyEvent.normalizeMetaState(modifiers),
             KeyCharacterMap.VIRTUAL_KEYBOARD, 0, "cancel".equals(phase) ? KeyEvent.FLAG_CANCELED : 0,
             source));
@@ -87,7 +87,8 @@ final class LocalGameView implements PlatformView {
 
     private void pointer(Map<?, ?> packet, String phase) {
         if ("scroll".equals(phase)) {
-            browser.scrollBy(((Number)packet.get("scrollX")).intValue(), ((Number)packet.get("scrollY")).intValue());
+            view.scrollBy(((Number) packet.get("scrollX")).intValue(),
+                ((Number) packet.get("scrollY")).intValue());
             return;
         }
         int action = switch (phase) {
@@ -102,9 +103,9 @@ final class LocalGameView implements PlatformView {
         if (action == MotionEvent.ACTION_DOWN) downAt = now;
         if (downAt == 0) return;
         MotionEvent event = MotionEvent.obtain(downAt, now, action,
-            ((Number)packet.get("x")).floatValue() * browser.getWidth(),
-            ((Number)packet.get("y")).floatValue() * browser.getHeight(), 0);
-        try { browser.dispatchTouchEvent(event); }
+            ((Number) packet.get("x")).floatValue() * view.getWidth(),
+            ((Number) packet.get("y")).floatValue() * view.getHeight(), 0);
+        try { view.dispatchTouchEvent(event); }
         finally { event.recycle(); }
         if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) downAt = 0;
     }
@@ -112,13 +113,12 @@ final class LocalGameView implements PlatformView {
     @Override public View getView() { return view; }
 
     @Override public void dispose() {
+        if (!(view instanceof LocalGameBrowser browser)) return;
         channel.setMethodCallHandler(null);
-        if (browser != null) {
-            browser.onFirstFrame = null;
-            browser.stopLoading();
-            browser.onPause();
-            browser.destroy();
-            browser = null;
-        }
+        view = null;
+        browser.onFirstFrame = null;
+        browser.stopLoading();
+        browser.onPause();
+        browser.destroy();
     }
 }

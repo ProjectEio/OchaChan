@@ -161,6 +161,7 @@ struct Machine {
 struct Runtime : Reader<Machine, Script> {
     Runtime() : Reader("digitalworks") {}
     bool locate(ocha_session env, Entry &script) {
+        const string path = ocha_data_dir(env);
         auto pac = path + "/" + entry;
         auto n = fileSize(pac);
         if (lower(entry).ends_with(".bin")) {

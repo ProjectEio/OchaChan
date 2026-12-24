@@ -148,8 +148,14 @@ template <size_t Slots, class Stream = Track> struct SoundMixer {
         lock_guard<mutex> guard(lock);
         return playing && any_of(begin(tracks), end(tracks), [](auto &t) { return bool(t); });
     }
+    bool audible() {
+        lock_guard<mutex> guard(lock);
+        return playing && any_of(begin(volume), end(volume), [](float v) { return v > 0; });
+    }
     void update(ocha_session env, bool attached) {
-        if (!device.update(*this, attached && playing))
+        // Closing the device joins the audio thread, which takes lock in mix().
+        // Always release it before entering the platform audio callback.
+        if (!device.update(*this, attached && audible()))
             ocha_notify(env, OCHA_NOTICE_MESSAGE, "无法打开或写入 Android 音频设备");
     }
     void mix(float *out, int length) {

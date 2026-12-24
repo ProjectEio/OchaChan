@@ -1,7 +1,9 @@
 // Run only against a separate, writable test installation with imported data.
 // Exercises the real module loader, input routing, movie companion and save files.
 #include "engine.hpp"
+#include "frame_json.hpp"
 #include <cassert>
+#include <chrono>
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
@@ -52,7 +54,7 @@ int main(int argc, char **argv) {
     string panel, reply;
     auto tick = [&](int count = 1,float dt=.1f) {
         for (int i = 0; i < count; ++i) {
-            reply = host.frameResponseJson(7, dt);
+            reply = ocha::test::frameJson(host, 7, dt);
             target.drain();
             auto split = reply.find("\"items\":[");
             if (split != string::npos)
@@ -140,6 +142,11 @@ int main(int argc, char **argv) {
         (void)tag;
 #endif
     };
+    auto playSeconds = [&](double seconds){
+        auto start = chrono::steady_clock::now();
+        while (chrono::duration<double>(chrono::steady_clock::now()-start).count()<seconds)
+            tick();
+    };
     start();
     capture("title");
     key("F1", "手柄");
@@ -153,10 +160,10 @@ int main(int argc, char **argv) {
     check(reply, "1280x720");
     key("Backspace", "开始游戏");
     touch(1100, 94, "跳过视频");
-    tick(29);
+    playSeconds(2.9);
     capture("prologue");
     key("Enter", "跳过视频");
-    tick(15);tick(1,.0668f);
+    playSeconds(1.55);
     capture("starfield");
     key("Enter");
     tick(38);

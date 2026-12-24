@@ -191,6 +191,7 @@ struct Runtime : Reader<Player, Scenario> {
     int onParse(ocha_session env) {
         if (!beginParse(env, entry))
             return OCHA_API_ERROR;
+        const string path = ocha_data_dir(env);
         if (!lower(entry).ends_with(".csv"))
             return ocha_index_only(env, "Tanuki 暂不支持打包的 TAC 剧本");
         auto base = entry.substr(0, entry.rfind('/') + 1);

@@ -200,6 +200,7 @@ struct Runtime : Reader<Machine, Gsc> {
     int onParse(ocha_session env) {
         if (!beginParse(env, entry))
             return OCHA_API_ERROR;
+        const string path = ocha_data_dir(env);
         auto folder = entry.substr(0, entry.rfind('/') + 1);
         bool loose = lower(entry).ends_with(".gsc");
         auto list = ocha_list_files(env, loose ? ".gsc" : ".xfl");

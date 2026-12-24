@@ -126,11 +126,9 @@ struct Machine {
 struct Runtime : Reader<Machine, Msc> {
     Runtime() : Reader("propeller") {}
     int onParse(ocha_session env) {
-        stop();
-        entry = ocha_get(env, OCHA_FIELD_ENTRY);
-        if (!ocha_valid_path(entry.c_str()) || !lower(entry).ends_with(".msc"))
+        if (!beginParse(env, entry) || !lower(entry).ends_with(".msc"))
             return ocha_index_only(env, "PAK0 暂不支持运行，需要独立 MSC");
-        path = ocha_data_dir(env);
+        const string path = ocha_data_dir(env);
         auto full = path + "/" + entry;
         auto n = fileSize(full);
         if (!n || n > (16u << 20))

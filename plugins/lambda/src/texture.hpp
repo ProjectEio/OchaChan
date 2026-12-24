@@ -12,6 +12,20 @@ struct Frame {
     int32_t x = 0, y = 0;
     u32 at = 0, size = 0;
 };
+// The exporter represents a fully cropped RGBA layer with zero area,
+// a normal frame header and four aligned, empty plane records.
+inline bool emptyLayer(Slice frame) {
+    if (frame.size() < 112)
+        return false;
+    auto p = frame.data();
+    if (le(p + 28) || le(p + 32) || p[48] != 1 || p[49] != 5 || le(p) < 112 ||
+        u64(le(p)) + 64 != frame.size())
+        return false;
+    for (u32 i = 0; i < 4; ++i)
+        if (le(p + 72 + 4 * i) != le(p) + 16 * i || le(p + 88 + 4 * i) != 2)
+            return false;
+    return all_of(frame.begin() + le(p), frame.end(), [](u8 x) { return x == 0; });
+}
 inline bool frames(Slice b, vector<Frame> &result) {
     if (b.size() < 40 || memcmp(b.data(), "CLS_TEXFILE", 11))
         return false;
@@ -29,10 +43,11 @@ inline bool frames(Slice b, vector<Frame> &result) {
         auto f = p + offset;
         Frame info{le(f + 28),          le(f + 32), int32_t(le(f + 36)),
                    int32_t(le(f + 40)), offset,     le(f + 12)};
-        if (le16(f + 4) != 1 || !info.width || !info.height || info.width > 8192 ||
-            info.height > 8192 || info.size < 112 || info.size > b.size() - offset ||
-            le(f) > info.size || le(f) < 112 || f[48] > 1 ||
+        if (le16(f + 4) != 1 || info.width > 8192 || info.height > 8192 || info.size < 112 ||
+            info.size > b.size() - offset || le(f) > info.size || le(f) < 112 || f[48] > 1 ||
             (f[49] != 2 && f[49] != 4 && f[49] != 5))
+            return false;
+        if ((!info.width || !info.height) && !emptyLayer(b.subspan(offset, info.size)))
             return false;
         auto area = info.width * info.height;
         if (area > 8u << 20 || (pixels += area) > 32u << 20)
@@ -96,6 +111,10 @@ inline bool decode(Slice b, const Frame &frame, Image &image) {
     auto s = b.subspan(frame.at, frame.size);
     auto p = s.data();
     u32 w = frame.width, h = frame.height, n = p[49] - 1;
+    if (!w && !h && emptyLayer(s)) {
+        image = {};
+        return true;
+    }
     if (!w || !h || u64(w) * h > 8u << 20 || (n != 1 && n != 3 && n != 4))
         return false;
     image.w = w;

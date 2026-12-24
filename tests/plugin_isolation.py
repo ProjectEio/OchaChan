@@ -10,14 +10,15 @@ from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools.android_env import ROOT, SDK
-from tools.engine_pack import platform_builder, recipe, verify_entries
+from tools.engine_pack import manifest_fields, platform_builder, recipe, verify_entries
+from tools.plugin_manifest import is_arm64_module
 
 
 def build_one(key):
     with tempfile.TemporaryDirectory(prefix="ocha-single-") as path:
         work = Path(path)
         (work / "tools").mkdir()
-        for name in ("android_env.py", "build.py", "engine_pack.py", "charsets.py"):
+        for name in ("android_env.py", "build.py", "engine_pack.py", "charsets.py", "plugin_manifest.py"):
             shutil.copyfile(ROOT / "tools" / name, work / "tools" / name)
         if builder := platform_builder(key, android=True):
             script = Path("tools") / (builder + ".py")
@@ -55,12 +56,10 @@ def build_one(key):
             raise ValueError(f"{key} did not produce exactly one ZIP")
         with ZipFile(folder / (key + ".zip")) as z:
             verify_entries(key, z)
-            fields = dict(row.split("=", 1) for row in z.read("ocha.ini").decode().splitlines() if row)
-            if fields["id"] != key or fields["entry"] != key + ".so":
-                raise ValueError(f"Wrong manifest for {key}")
-            data = z.read(fields["entry"])
-            if data[:6] != b"\x7fELF\x02\x01" or data[18:20] != b"\xb7\x00":
-                raise ValueError(f"Invalid ARM64 ELF for {key}")
+            fields = manifest_fields(key, z.read("ocha.ini").decode("utf-8-sig"))
+            with z.open(fields["entry"]) as binary:
+                if not is_arm64_module(binary.read(20)):
+                    raise ValueError(f"Invalid ARM64 ELF for {key}")
         print(f"PASS isolated {key}", flush=True)
 
 

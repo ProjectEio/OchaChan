@@ -17,9 +17,11 @@ if __package__:
         recipe,
         verify_entries,
     )
+    from .plugin_manifest import is_arm64_module
 else:
     from android_env import LLVM, ROOT
     from engine_pack import ALL_ENGINES, manifest_fields, native_player, read_manifest, recipe, verify_entries
+    from plugin_manifest import is_arm64_module
 
 OUT = ROOT / "build"
 
@@ -48,7 +50,7 @@ def verify_plugin(key, file, built):
         verify_entries(key, z)
         fields = manifest_fields(key, z.read("ocha.ini").decode("utf-8-sig"))
         data = z.read(binary)
-    if data[:6] != b'\x7fELF\x02\x01' or data[16:20] != b'\x03\x00\xb7\x00':
+    if not is_arm64_module(data):
         raise ValueError(f'Expected an ARM64 shared object in {file}')
     if data != built.read_bytes():
         raise ValueError(f'Stale package {file}')

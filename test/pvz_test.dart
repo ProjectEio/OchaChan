@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart' as zip;
@@ -47,9 +46,7 @@ Uint8List legacyNames(Uint8List bytes) {
 void main() {
   test('PvZ PC ZIP import, edition selection and missing runtime', () async {
     final root = Directory.systemTemp.createTempSync('ocha-pvz-');
-    final port = ReceivePort();
     addTearDown(() {
-      port.close();
       root.deleteSync(recursive: true);
     });
     final store = Storage(root.path, developerMode: true);
@@ -68,7 +65,7 @@ void main() {
         ..writeAsBytesSync(legacy ? legacyNames(encoded) : encoded);
       final info = await store.inspect(file.path);
       if (preview) expect(info.engine?.id, 'pvz');
-      final result = await store.importGame(info, port.sendPort);
+      final result = await store.importGame(info);
       expect(result['playable'], 'no');
       return result;
     }
@@ -108,7 +105,10 @@ void main() {
     expect(mod['metadata'], '游戏/Properties/Resources.xml');
     expect(mod['reason'], contains('FEX'));
     expect(
-      (await check({'屑版/PlantsVsZombies.exe': pe(), '屑版/main.pak': pak}))['format'],
+      (await check({
+        '屑版/PlantsVsZombies.exe': pe(),
+        '屑版/main.pak': pak,
+      }))['format'],
       '植物大战僵尸屑版',
     );
     for (final file in ['植物大战僵尸（屑版）.exe', 'PvZ-屑版重置v1.01.exe']) {
@@ -137,12 +137,18 @@ void main() {
       pe().sublist(0, 200),
     ]) {
       expect(
-        (await check({'PlantsVsZombies.exe': invalid, 'main.pak': pak}))['reason'],
+        (await check({
+          'PlantsVsZombies.exe': invalid,
+          'main.pak': pak,
+        }))['reason'],
         contains('32 位'),
       );
     }
     expect(
-      (await check({'a/PlantsVsZombies.exe': pe(), 'b/main.pak': pak}))['reason'],
+      (await check({
+        'a/PlantsVsZombies.exe': pe(),
+        'b/main.pak': pak,
+      }))['reason'],
       contains('main.pak'),
     );
     expect(
@@ -152,8 +158,14 @@ void main() {
       }))['reason'],
       contains('main.pak'),
     );
-    expect((await check({'Arcade.exe': pe()}, preview: false))['engine_id'], '');
-    expect((await check({'main.pak': pak, 'setup.exe': pe()}))['engine_id'], '');
+    expect(
+      (await check({'Arcade.exe': pe()}, preview: false))['engine_id'],
+      '',
+    );
+    expect(
+      (await check({'main.pak': pak, 'setup.exe': pe()}))['engine_id'],
+      '',
+    );
     expect(
       (await check({'main.pak': Uint8List(4096)}, preview: false))['engine_id'],
       '',

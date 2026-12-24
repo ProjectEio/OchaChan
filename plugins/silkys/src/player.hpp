@@ -228,7 +228,7 @@ struct Runtime : Reader<Machine, Mes> {
             return archive(env);
         if (!ocha_valid_path(entry.c_str()))
             return OCHA_DECLINED;
-        path = ocha_data_dir(env);
+        const string path = ocha_data_dir(env);
         auto full = path + "/" + entry;
         auto n = fileSize(full);
         if (!n || n > (16u << 20))

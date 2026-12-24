@@ -9,22 +9,19 @@ import shutil
 import subprocess
 import time
 from pathlib import Path
-from zipfile import ZIP_DEFLATED, ZipFile
 
 import signing as sig
+from artifacts import checksums, file_sha256, package_sdk
 from engine_pack import ALL_ENGINES, ROOT, read_manifest
 
 
 def metadata(path, version):
-    data = path.read_bytes()
-    return {'size': len(data), 'sha256': sig.digest(data), 'version': version}
+    return {'size': path.stat().st_size, 'sha256': file_sha256(path), 'version': version}
 
 
-def checksums(folder):
+def write_checksums(folder):
     paths = sorted(p for p in folder.iterdir() if p.name != 'SHA256SUMS.txt')
-    (folder / 'SHA256SUMS.txt').write_text(''.join(
-        f'{sig.digest(p.read_bytes())}  {p.name}\n' for p in paths
-    ), encoding='ascii', newline='\n')
+    (folder / 'SHA256SUMS.txt').write_bytes(checksums(paths))
 
 
 def sign_channel(channel, root, dest):
@@ -68,11 +65,7 @@ def prepare(keys, root, previous, output):
     app.mkdir(parents=True)
     plugins.mkdir()
     shutil.copyfile(ROOT / 'dist/Ocha.apk', app / 'Ocha.apk')
-    with ZipFile(app / 'sdk.zip', 'w', ZIP_DEFLATED) as archive:
-        for name in ('sdk/root.pub', 'sdk/README.md', 'sdk/signing.md', 'tools/signing.py'):
-            archive.write(ROOT / name, name)
-        for header in sorted((ROOT / 'sdk/include').rglob('*.h')):
-            archive.write(header, header.relative_to(ROOT).as_posix())
+    package_sdk(ROOT, app / 'sdk.zip', signing=True)
     key = sig.private(keys / 'official.key')
     certificate = json.loads((keys / 'official.cert').read_bytes())
     revoked = previous['revoked'] if previous else []
@@ -98,8 +91,8 @@ def prepare(keys, root, previous, output):
     channel = {'tag': 'v' + version, 'revoked': revoked, 'plugins': entries,
                'app': dict(metadata(app / 'Ocha.apk', version), id='dev.ocha', build=int(code))}
     sign_channel(channel, root, plugins / 'channel.json')
-    checksums(app)
-    checksums(plugins)
+    write_checksums(app)
+    write_checksums(plugins)
     print(f'Prepared {version}+{code} and {len(entries)} signed plugins in {output}')
 
 

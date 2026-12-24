@@ -60,9 +60,10 @@ struct Session : enable_shared_from_this<Session> {
     mutex gate;
     condition_variable wake;
     deque<Command> queue;
-    bool stopping = false, passive = false;
+    enum class Phase { Active, Passive, Stopping };
+    Phase phase = Phase::Active;
     bool driving = false, paused = false;
-    int state = 0, delay = 0;
+    int frameFlags = 0;
     Time nextFrame = Time::max(), alarm = Time::max(), lastFrame;
     FrameBuffer out{};
     shared_ptr<void> surface;
@@ -73,16 +74,17 @@ struct Session : enable_shared_from_this<Session> {
     bool submit(Command &&cmd) {
         {
             lock_guard guard(gate);
-            if (stopping) return false;
-            if (passive) {
-                if (cmd.type != OCHA_STOP) return false;
+            if (phase == Phase::Stopping) return false;
+            const bool stop = cmd.type == OCHA_STOP;
+            if (phase == Phase::Passive) {
+                if (!stop) return false;
                 // A launcher has no loop. Retain its instance until the player closes.
                 thread([self = shared_from_this()] { self->finish(); }).detach();
-                stopping = true;
+                phase = Phase::Stopping;
                 return true;
             }
-            if (cmd.type == OCHA_STOP) stopping = true;
             queue.push_back(std::move(cmd));
+            if (stop) phase = Phase::Stopping;
         }
         wake.notify_one();
         return true;
@@ -126,7 +128,8 @@ struct Session : enable_shared_from_this<Session> {
             nextFrame = alarm = Time::max();
             return;
         }
-        const bool animate = (state & Animating) && (events & FrameEvent);
+        const bool animate = (frameFlags & Animating) && (events & FrameEvent);
+        const int delay = frameFlags >> TimerShift;
         if (!animate) nextFrame = Time::max();
         if (!delay) alarm = Time::max();
         const bool startFrames = animate && nextFrame == Time::max();
@@ -141,18 +144,15 @@ struct Session : enable_shared_from_this<Session> {
     }
 
     void render(int delivery, float dt, bool resetAlarm) {
-        const int flags = engine->framePacket(out, dt);
-        const int previous = state;
-        state = flags & (Animating | Modal);
-        const int ms = flags >> TimerShift;
-        resetAlarm |= delay != ms;
-        delay = ms;
-        schedule(resetAlarm);
+        const int previous = frameFlags;
+        frameFlags = engine->framePacket(out, dt);
+        const int changed = previous ^ frameFlags;
+        schedule(resetAlarm || (changed >> TimerShift));
 
         // Animation and timer state are local to the renderer. Flutter needs
         // only changed overlays, notices, panels and modal/back navigation.
-        if (delivery == Update && !out.length && !((previous ^ state) & Modal)) return;
-        int visible = flags & 0xff;
+        if (delivery == Update && !out.length && !(changed & Modal)) return;
+        int visible = frameFlags & 0xff;
         if (delivery == Update) visible &= ~Animating;
         auto packet = exchange(out, FrameBuffer{});
         sink(id, delivery, visible, events, packet.data, packet.length);
@@ -181,10 +181,10 @@ struct Session : enable_shared_from_this<Session> {
         }
         e.phase = c.phase;
         e.device = c.device;
-        e.width = static_cast<float>(engine->viewWidth());
-        e.height = static_cast<float>(engine->viewHeight());
-        e.x = c.x * 1280.f;
-        e.y = c.y * 720.f;
+        e.width = static_cast<float>(OCHA_LOGICAL_WIDTH);
+        e.height = static_cast<float>(OCHA_LOGICAL_HEIGHT);
+        e.x = c.x * static_cast<float>(OCHA_LOGICAL_WIDTH);
+        e.y = c.y * static_cast<float>(OCHA_LOGICAL_HEIGHT);
         return engine->dispatch(e);
     }
 
@@ -233,7 +233,6 @@ struct Session : enable_shared_from_this<Session> {
 
     bool waitForCommand(unique_lock<mutex> &lock) {
         const auto ready = [&] { return !queue.empty(); };
-        if (ready()) return true;
         const auto deadline = min(nextFrame, alarm);
         if (deadline != Time::max()) return wake.wait_until(lock, deadline, ready);
         wake.wait(lock, ready);
@@ -271,7 +270,7 @@ struct Session : enable_shared_from_this<Session> {
             if (!(events & ~(1u << OCHA_START))) {
                 lock_guard guard(gate);
                 if (queue.empty()) {
-                    passive = true;
+                    phase = Phase::Passive;
                     return;
                 }
             }

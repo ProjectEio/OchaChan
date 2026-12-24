@@ -1,6 +1,5 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../core/cover_files.dart';
 import '../core/models.dart';
 import '../core/store.dart';
 import '../core/theme.dart';
@@ -19,12 +18,10 @@ class LibraryScreen extends StatefulWidget {
     super.key,
     required this.store,
     required this.onOpen,
-    required this.onHideDock,
     required this.active,
   });
   final OchaStore store;
   final ValueChanged<OchaContainer> onOpen;
-  final ValueChanged<bool> onHideDock;
   final bool active;
 
   @override
@@ -92,16 +89,30 @@ class _LibraryScreenState extends State<LibraryScreen> {
     if (target >= 0 && target < tabs.length) _show(tabs[target]);
   }
 
-  void _closeMode() {
-    FocusScope.of(context).unfocus();
+  void _openMode({required bool search}) {
     setState(() {
-      _search?.dispose();
-      _search = null;
-      _selection = null;
+      if (search) {
+        _search = TextEditingController();
+        _toTop();
+      } else {
+        _selection = {};
+      }
     });
-    widget.onHideDock(false);
-    _revealGroup(animate: false);
+    ModalRoute.of(context)!.addLocalHistoryEntry(
+      LocalHistoryEntry(
+        onRemove: () {
+          _search?.dispose();
+          setState(() {
+            _search = null;
+            _selection = null;
+          });
+          _revealGroup(animate: false);
+        },
+      ),
+    );
   }
+
+  void _closeMode() => Navigator.pop(context);
 
   void _toggle(String id) {
     final selected = _selection!;
@@ -277,11 +288,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         IconButton(
           tooltip: '搜索',
           icon: const Icon(Icons.search_rounded, size: 26),
-          onPressed: () {
-            widget.onHideDock(true);
-            setState(() => _search = TextEditingController());
-            _toTop();
-          },
+          onPressed: () => _openMode(search: true),
         ),
         if (!inlineAdd)
           IconButton(
@@ -314,15 +321,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
         wideCovers &&
         entries.length.isOdd;
     final safeBottom = MediaQuery.paddingOf(context).bottom;
+    final backToGroups = widget.active && _browsing && store.inGroup;
     return PopScope(
-      canPop: !widget.active || (_browsing && !store.inGroup),
+      canPop: !backToGroups,
       onPopInvokedWithResult: (popped, _) {
-        if (popped || !widget.active) return;
-        if (!_browsing) {
-          _closeMode();
-        } else if (store.inGroup) {
-          _show(store.groupParent);
-        }
+        if (!popped && backToGroups) _show(store.groupParent);
       },
       child: Stack(
         fit: StackFit.expand,
@@ -441,7 +444,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       onTap: _add,
       child: AspectRatio(
         aspectRatio: 3 / 4,
-        child: Container(
+        child: DecoratedBox(
           decoration: BoxDecoration(
             color: OchaPalette.card,
             borderRadius: BorderRadius.circular(14),
@@ -524,14 +527,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
     onSelected: (choice) {
       switch (choice) {
-        case ShelfSort sort:
+        case final ShelfSort sort:
           store.setSort(sort);
           _toTop();
         case _LibraryAction.groups:
           _groups();
         case _LibraryAction.manage:
-          widget.onHideDock(true);
-          setState(() => _selection = {});
+          _openMode(search: false);
       }
     },
     itemBuilder: (_) => [
@@ -568,10 +570,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   Future<void> _pickCover(OchaContainer item) async {
     try {
-      final path = await CoverFiles.pick();
+      final covers = store.engine.covers;
+      final path = await covers.pick();
       if (path == null) return;
       if (!mounted || !store.containsId(item.id)) {
-        await CoverFiles.discard(path);
+        await covers.discard(path);
         return;
       }
       store.changeCover(item, path);

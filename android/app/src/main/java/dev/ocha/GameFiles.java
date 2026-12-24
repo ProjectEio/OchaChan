@@ -9,26 +9,24 @@ import java.util.regex.Pattern;
 /** Resolve a launch once, before passing paths to a player or WebView. */
 final class GameFiles {
     private static final Pattern ID = Pattern.compile("g-[0-9a-f-]{1,60}");
-    private final File root;
     final File data;
     final File entry;
 
     GameFiles(Context context, String id, String relative) throws IOException {
         if (id == null || !ID.matcher(id).matches()) throw new IOException("无效的游戏容器");
         File library = new File(context.getFilesDir(), "library").getCanonicalFile();
-        root = new File(library, id);
-        data = directory("data");
+        data = directory(new File(library, id), "data");
         entry = below(data, relative);
     }
 
-    File directory(String name) throws IOException {
+    private static File directory(File root, String name) throws IOException {
         File dir = new File(root, name);
         if (!dir.equals(dir.getCanonicalFile())) throw new IOException("无效的容器目录");
         return dir;
     }
 
     File saves(String engine) throws IOException {
-        File dir = directory(engine);
+        File dir = directory(data.getParentFile(), engine);
         if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("无法创建存档目录");
         return dir;
     }

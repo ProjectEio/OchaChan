@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -16,27 +15,25 @@ import 'package:ocha_engine/input/widgets/plugin_sidebar.dart';
 import 'package:ocha_engine/input/widgets/runtime_keyboard.dart';
 import 'package:ocha_engine/screens/runtime.dart';
 
+import 'support/test_engine.dart';
+
 PluginPanel panel(String plugin, List<int> ids, {int revision = 1}) =>
-    PluginPanel({
-      'plugin': plugin,
-      'revision': revision,
-      'bindings': [
-        {'action': 11, 'device': 2, 'code': 'Enter', 'label': '原始名称'},
-      ],
-      'items': [
+    PluginPanel(
+      plugin: plugin,
+      revision: revision,
+      bindings: const [(action: 11, device: 2, code: 'Enter', label: '原始名称')],
+      items: [
         for (final id in ids)
-          {
-            'id': id,
-            'kind': 1,
-            'label': '同名$revision',
-            'value': 0,
-            'min': 0,
-            'max': 0,
-            'step': 0,
-            'options': <String>[],
-          },
+          PluginControl(
+            plugin,
+            id,
+            ControlKind.button,
+            '同名$revision',
+            max: 0,
+            step: 0,
+          ),
       ],
-    });
+    );
 
 OchaContainer container({String id = 'g-test'}) => OchaContainer(
   id: id,
@@ -102,7 +99,8 @@ void main() {
     final events = <InputPacket>[];
     final current = panel('one', [11]);
     final keys = [current.target(11)];
-    final router = InputRouter({'GamepadA': keys}, events.add)..panel = current;
+    final router = InputRouter({'GamepadA': keys}, events.add)
+      ..panels = ValueNotifier(current);
     router.press('pad', 'GamepadA');
     router.pressButton('layout:a', 2, keys);
     router.release('pad');
@@ -128,13 +126,12 @@ void main() {
     final notifier = ValueNotifier<PluginPanel?>(snapshot);
     addTearDown(notifier.dispose);
     final profile = ContainerProfile();
-    final router = InputRouter(profile.bindings, (_) {})..panel = snapshot;
+    final router = InputRouter(profile.bindings, (_) {})..panels = notifier;
     List<String>? placed;
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
           body: PluginSidebar(
-            panel: notifier,
             profile: profile,
             router: router,
             onBindingsChanged: () {},
@@ -146,7 +143,7 @@ void main() {
     );
     await tester.tap(find.byTooltip('游戏控制'));
     await tester.pumpAndSettle();
-    expect(snapshot.buttonIds, isEmpty);
+    expect(snapshot.actions.values.single.buttonId, isNull);
     expect(find.byKey(const ValueKey('button:demo:11')), findsNothing);
     expect(find.text('编辑按键'), findsNothing);
     await tester.tap(find.byKey(const ValueKey('place/action:demo:11')));
@@ -208,7 +205,8 @@ void main() {
         throwsFormatException,
       );
       final packets = <InputPacket>[];
-      final router = InputRouter({}, packets.add)..panel = panel('demo', [11]);
+      final router = InputRouter({}, packets.add)
+        ..panels = ValueNotifier(panel('demo', [11]));
       await tester.pumpWidget(
         MaterialApp(
           home: Center(
@@ -272,11 +270,15 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
       final game = container();
-      final store = OchaStore()..haptics = false;
+      final store = OchaStore(TestEngine())..haptics = false;
       addTearDown(store.dispose);
       await tester.pumpWidget(
         MaterialApp(
-          home: RuntimeStageScreen(container: game, store: store, design: true),
+          home: RuntimeStageScreen(
+            container: game,
+            store: store,
+            mode: StageMode.design,
+          ),
         ),
       );
       Future<void> tap(Finder f) async {
@@ -312,31 +314,28 @@ void main() {
     'Live Ink panel placement can be discarded, tested and committed',
     (tester) async {
       final temp = Directory.systemTemp.createTempSync('ocha-input-');
-      final port = ReceivePort();
       addTearDown(() {
-        port.close();
         temp.deleteSync(recursive: true);
       });
-      await Engine.initialize(temp, true);
-      final storage = Engine.storage;
+      final engine = Engine(temp, developerMode: true);
+      final storage = engine.storage;
       storage.install('build/plugins/ink-win.zip');
       final info = await storage.importGame(
         await storage.inspect('build/engine-fixtures/ink-valid.zip'),
-        port.sendPort,
       );
       final game = container(id: info['id']!);
-      final store = OchaStore(null, const [
-        OchaPlugin('ink', 'Ink', '', '', PluginKind.engines, path: ''),
-      ])..haptics = false;
+      final store = OchaStore(
+        engine,
+        available: const [
+          OchaPlugin('ink', 'Ink', '', '', PluginKind.engines, path: ''),
+        ],
+      )..haptics = false;
       addTearDown(store.dispose);
       var saves = 0;
+      store.addListener(() => saves++);
       await tester.pumpWidget(
         MaterialApp(
-          home: RuntimeStageScreen(
-            container: game,
-            store: store,
-            onBindingsChanged: () => saves++,
-          ),
+          home: RuntimeStageScreen(container: game, store: store),
         ),
       );
       Future<void> waitFor(bool Function() ready) async {
@@ -357,14 +356,12 @@ void main() {
 
       await waitFor(() => find.byTooltip('游戏控制').evaluate().isNotEmpty);
       final sidebar = tester.widget<PluginSidebar>(find.byType(PluginSidebar));
-      final live = sidebar.panel.value!;
-      final setting = live.actions.entries
-          .firstWhere((e) => e.value == '设置')
-          .key;
+      final live = sidebar.router.panel!;
+      final setting = live.actions.values.firstWhere((a) => a.label == '设置');
       Future<void> place() async {
         await tap(find.byTooltip('游戏控制'));
         await tap(find.text('按键绑定'));
-        await tap(find.byKey(ValueKey('place/${live.buttonIds[setting]!}')));
+        await tap(find.byKey(ValueKey('place/${setting.buttonId!}')));
       }
 
       await place();
@@ -380,7 +377,7 @@ void main() {
       await tap(find.text('完成'));
       expect(saves, 1);
       final added = game.profile.customKeys.last;
-      expect(added.keys, [live.target(setting)]);
+      expect(added.keys, [setting.target]);
       expect(game.profile.customKeys, hasLength(3));
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
@@ -388,17 +385,17 @@ void main() {
       await tap(find.text('添加绑定'));
       await tester.enterText(find.byType(TextFormField).first, 'GamepadY');
       await tap(find.text('选键'));
-      await tap(find.byTooltip(live.target(setting)));
+      await tap(find.byTooltip(setting.target));
       await tap(find.text('确定').last);
       await tap(find.text('确定'));
       await tap(find.text('完成'));
-      expect(game.profile.bindings['GamepadY'], [live.target(setting)]);
-      expect(sidebar.router.bindings['GamepadY'], [live.target(setting)]);
+      expect(game.profile.bindings['GamepadY'], [setting.target]);
+      expect(sidebar.router.bindings['GamepadY'], [setting.target]);
       expect(saves, 2);
       await tap(find.byKey(ValueKey(added.buttonId)));
-      await waitFor(() => sidebar.panel.value!.revision != live.revision);
+      await waitFor(() => sidebar.router.panel!.revision != live.revision);
       expect(
-        sidebar.panel.value!.items.any((e) => e.kind == ControlKind.slider),
+        sidebar.router.panel!.items.any((e) => e.kind == ControlKind.slider),
         isTrue,
       );
       await tester.pumpWidget(const SizedBox());
@@ -417,18 +414,23 @@ void main() {
     expect(a.items.first.buttonId, isNot(c.items.first.buttonId));
     expect(a.items.first.buttonId, isNot(a.target(11)));
     expect(a.actions.length, 2);
+    final first = a.actions['action:one:11']!;
+    final refreshed = b.actions['action:one:11']!.buttonId!;
+    expect(first.buttonId, refreshed);
+    expect(first.label, '同名1');
+    expect(first.defaults, ['Enter']);
     final profile = ContainerProfile();
     profile.setButtonEdit(
-      a.buttonIds[11]!,
+      first.buttonId!,
       ButtonEdit(label: '跳跃', keys: [a.target(22)], hidden: true),
     );
     final map = jsonDecode(jsonEncode(profile)) as Map;
     map['buttonEdits']['button:one:22'] = {'keys': []};
     final saved = ContainerProfile.fromJson(map);
-    expect(saved.buttonEdits.keys, [b.buttonIds[11]!]);
-    expect(saved.buttonEdits[b.buttonIds[11]!]!.keys, [a.target(22)]);
-    expect(saved.buttonEdits[b.buttonIds[11]!]!.hidden, isTrue);
-    saved.setButtonEdit(b.buttonIds[11]!, const ButtonEdit());
+    expect(saved.buttonEdits.keys, [refreshed]);
+    expect(saved.buttonEdits[refreshed]!.keys, [a.target(22)]);
+    expect(saved.buttonEdits[refreshed]!.hidden, isTrue);
+    saved.setButtonEdit(refreshed, const ButtonEdit());
     expect(saved.buttonEdits, isEmpty);
     final long = ButtonId.target('a' * 60, 2147483647);
     expect(InputSpec.chord([long]), [long]);
@@ -468,40 +470,54 @@ void main() {
       expect(reloaded.profile.customKeys, hasLength(3));
       expect(moved.remove('first').byId.containsKey(copy.id), isTrue);
       expect(moved.byId['first']!.x, .3);
-      final store = OchaStore();
-      final preset = ButtonLayout.preset(
-        store.touchPreset,
-        store.touchButtons,
-        {
-          'GamepadA': ['KeyZ'],
-        },
-      );
+      final preset = ButtonLayout.preset(const PresetLayout(), {
+        'GamepadA': ['KeyZ'],
+      });
       final button = OverlayKey.parse(
         preset.byId['preset:gamepad:a']!.toJson(),
       );
       expect(button.keys, ['KeyZ']);
       for (final type in TouchPreset.values) {
-        store.applyTouchPreset(type);
-        final layout = ButtonLayout.preset(type, store.touchButtons, {});
+        final layout = ButtonLayout.preset(PresetLayout(type), {});
         for (final b in layout.items) {
           expect(OverlayKey.parse(b.toJson()).keys, b.keys);
         }
       }
-      store.dispose();
     },
   );
+
+  test('Reader preset uses the same codes as hardware and plugin bindings', () {
+    const reader = TouchPreset.novel;
+    final keys = reader.buttons;
+    expect(
+      {for (final b in keys) b.id: b.keys.single},
+      {
+        'auto': 'KeyA',
+        'skip': 'ControlLeft',
+        'log': 'PageUp',
+        'menu': 'Escape',
+      },
+    );
+    final layout = ButtonLayout.preset(const PresetLayout(reader), {
+      'ControlLeft': ['KeyX'],
+      'Escape': ['GamepadB'],
+    });
+    expect(layout.byId['preset:novel:skip']!.keys, ['KeyX']);
+    expect(layout.byId['preset:novel:menu']!.keys, ['GamepadB']);
+  });
 
   test('Remapped buttons share holds, cancel missing targets and skip stale chords', () {
     final current = panel('one', [11, 22]);
     final events = <InputPacket>[];
     final chord = ['ControlLeft', current.target(22)];
-    final router = InputRouter({'KeyY': chord}, events.add)..panel = current;
+    final router = InputRouter({'KeyY': chord}, events.add)
+      ..panels = ValueNotifier(current);
     router.pressButton('layout:first', 2, chord);
     router.pressButton('layout:second', 3, chord);
     router.releaseButton('layout:first', 2);
     expect(events.map((e) => e['phase']), ['down', 'down']);
     expect(events.last['device'], 1);
-    router.panel = panel('one', [11], revision: 2);
+    router.panels = ValueNotifier(panel('one', [11], revision: 2));
     expect(events.map((e) => e['phase']), ['down', 'down', 'cancel', 'cancel']);
     expect(events.last['code'], 'ControlLeft');
     router.releaseButton('layout:second', 3);
@@ -520,7 +536,7 @@ void main() {
       });
     }
     expect(events, hasLength(4));
-    router.panel = current;
+    router.panels = ValueNotifier(current);
     router.pressButton('layout:second', 3, chord);
     router.releaseButton('layout:second', 3);
     expect(events.last['phase'], 'up');
@@ -532,7 +548,7 @@ void main() {
       final notifier = ValueNotifier<PluginPanel?>(panel('demo', [11, 22]));
       final profile = ContainerProfile();
       final events = <InputPacket>[];
-      final router = InputRouter({}, events.add)..panel = notifier.value;
+      final router = InputRouter({}, events.add)..panels = notifier;
       List<String>? placed;
       var saves = 0;
       await tester.pumpWidget(
@@ -541,7 +557,6 @@ void main() {
             body: Align(
               alignment: Alignment.centerRight,
               child: PluginSidebar(
-                panel: notifier,
                 profile: profile,
                 router: router,
                 onConfig: (_, _) {},
@@ -568,7 +583,6 @@ void main() {
         'ControlLeft + KeyS',
       );
       notifier.value = panel('demo', [22, 11], revision: 2);
-      router.panel = notifier.value;
       await tap(find.text('保存按键'));
       expect(saves, 1);
       expect(profile.buttonEdits['button:demo:11']!.keys, [
@@ -594,10 +608,14 @@ void main() {
     tester,
   ) async {
     final game = container();
-    final store = OchaStore()..haptics = false;
+    final store = OchaStore(TestEngine())..haptics = false;
     await tester.pumpWidget(
       MaterialApp(
-        home: RuntimeStageScreen(container: game, store: store, design: true),
+        home: RuntimeStageScreen(
+          container: game,
+          store: store,
+          mode: StageMode.design,
+        ),
       ),
     );
     Future<void> tap(Finder f) async {

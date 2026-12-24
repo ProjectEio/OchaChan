@@ -230,6 +230,7 @@ struct Runtime : Reader<Machine, Program> {
     int onParse(ocha_session env) {
         if (!beginParse(env, entry))
             return OCHA_API_ERROR;
+        const string path = ocha_data_dir(env);
         auto full = path + "/" + entry;
         auto n = fileSize(full);
         Entry script{};

@@ -320,12 +320,11 @@ struct Machine {
 struct Runtime : Reader<Machine, Game> {
     Runtime() : Reader("softpal") {}
     int onParse(ocha_session env) {
-        stop();
-        string source = ocha_get(env, OCHA_FIELD_ENTRY);
-        if (!ocha_valid_path(source.c_str()) || !lower(source).ends_with(".src"))
+        string source;
+        if (!beginParse(env, source) || !lower(source).ends_with(".src"))
             return ocha_index_only(
                 env, "VAFS 只有资源，运行需要 Sv20 Script.src、Point.dat 和 Text.dat");
-        path = ocha_data_dir(env);
+        const string path = ocha_data_dir(env);
         auto root = source.substr(0, source.rfind('/') + 1);
         for (auto ext : {".dat", ".src"}) {
             auto list = ocha_list_files(env, ext);

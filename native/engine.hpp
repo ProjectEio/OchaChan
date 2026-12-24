@@ -45,7 +45,6 @@ struct FontSpec {
     std::string file;
     std::uint64_t offset = 0;
     unsigned length = 0;
-    bool valid = false;
 };
 
 struct Notification {
@@ -84,7 +83,6 @@ class Engine {
     int panelChange_ = 0;
     unsigned revision_ = 0;
     int publishControls(const OchaControl *, unsigned);
-    std::string controlsJson() const;
     std::vector<TextCommand> texts_;
     std::vector<Notification> notifications_;
     FontSpec font_{};
@@ -96,10 +94,7 @@ class Engine {
     void finishFrame();
     void writePanel(FrameBuffer &) const;
 
-    void *window_ = nullptr;
-    unsigned viewW_ = 1280;
-    unsigned viewH_ = 720;
-
+    OchaEvent surfaceEvent(int type) const noexcept;
     OchaHost *sessionFor(Module *);
     void loadModules(const std::string &code, const std::string *enabled);
     void notify(OchaNotice notice, const char *value);
@@ -131,8 +126,8 @@ class Engine {
 
     // Zero-copy native window surface handoff (ANativeWindow* on Android, HWND on Windows).
     void setSurface(void *window, unsigned width, unsigned height);
-    unsigned viewWidth() const noexcept { return viewW_; }
-    unsigned viewHeight() const noexcept { return viewH_; }
+    unsigned viewWidth() const noexcept { return host.view_width; }
+    unsigned viewHeight() const noexcept { return host.view_height; }
 
     // Native SDK input binding control.
     int bindInput(int action, int device, std::string_view code, std::string_view label = {});
@@ -140,12 +135,10 @@ class Engine {
     int resolveAction(std::string_view code, int device) const;
     bool dispatchInput(const std::string &code, int phase, float x, float y, int device);
     bool dispatchControl(int id, int phase, int value, unsigned revision, int device);
-    std::string bindingsJson() const;
 
-    // Live sessions use binary deltas, including at startup. JSON is for tools.
+    // Live sessions and tests share the same binary delta packet format.
     int framePacket(FrameBuffer &out, float dt = 0.0f);
     unsigned eventMask() const noexcept;
-    std::string frameResponseJson(std::int64_t sessionId, float dt = 0.0f);
 };
 
 // Session surface control hooks used by the thin Android Surface bridge.

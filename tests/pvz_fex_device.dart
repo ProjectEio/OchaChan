@@ -9,8 +9,8 @@ import 'package:ocha_engine/widgets/game_canvas.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await Engine.initialize();
-  final store = Engine.storage;
+  final engine = await Engine.open(developerMode: true);
+  final store = engine.storage;
   final results = File('${store.base}/fex-results');
   void log(String message) => results.writeAsStringSync(
     '$message\n',
@@ -21,17 +21,17 @@ Future<void> main() async {
   try {
     store.install('${store.base}/pvz.zip');
     final real = File('${store.base}/game.zip').existsSync();
-    final info = await Engine.inspect(
+    final info = await engine.inspect(
       '${store.base}/${real ? 'game' : 'fex-test'}.zip',
     );
-    if (info == null || info.engine?.id != 'pvz') {
+    if (info.engine?.id != 'pvz') {
       throw StateError('Preview $info');
     }
-    final game = await Engine.importGame(info, (_, _, _) {});
+    final game = await engine.importGame(info);
     final id = game['id']!;
     log('IMPORT $id ${game['runtime']} ${game['entry']}');
     final guest = File('${store.base}/library/$id/guest.txt');
-    final view = await GameCanvas.open(id, ['pvz'], log);
+    final view = await GameCanvas.open(engine, id, ['pvz'], log);
     try {
       if (view.playerEntry != null || view.textureId == null) {
         throw StateError('Expected a direct texture');

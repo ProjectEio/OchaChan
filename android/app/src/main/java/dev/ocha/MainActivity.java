@@ -22,9 +22,7 @@ public final class MainActivity extends FlutterActivity {
 
     private static native void nativeSetSurface(long sessionId, Surface surface, int width, int height);
 
-    private TextureRegistry textures;
     private static final int PLAYER_REQUEST = 0x5344;
-    private MethodChannel player;
     private final PlayerRegistry players = new PlayerRegistry();
     private MethodChannel.Result running;
     private final Map<Long, TextureRegistry.SurfaceProducer> producers = new HashMap<>();
@@ -43,16 +41,15 @@ public final class MainActivity extends FlutterActivity {
         var messenger = engine.getDartExecutor().getBinaryMessenger();
         engine.getPlatformViewsController().getRegistry().registerViewFactory(
             "dev.ocha/local-web", new LocalGameView.Factory(messenger));
-        textures = engine.getRenderer();
-        player = new MethodChannel(messenger, "dev.ocha/player");
-        player.setMethodCallHandler(this::startPlayer);
+        var player = new MethodChannel(messenger, "dev.ocha/player");
+        player.setMethodCallHandler((call, result) -> startPlayer(player, call, result));
         new MethodChannel(messenger, "dev.ocha/update")
             .setMethodCallHandler(new AppUpdate(this));
         new MethodChannel(messenger, "dev.ocha/surface")
             .setMethodCallHandler(this::handleSurface);
     }
 
-    private void startPlayer(MethodCall call, MethodChannel.Result result) {
+    private void startPlayer(MethodChannel player, MethodCall call, MethodChannel.Result result) {
         if (!"run".equals(call.method)) {
             result.notImplemented();
             return;
@@ -67,10 +64,8 @@ public final class MainActivity extends FlutterActivity {
                     if (running == result) player.invokeMethod("firstFrame", null);
                 }
             };
-            String engineId = call.argument("engine");
-            String game = call.argument("game");
-            String entry = call.argument("entry");
-            Intent intent = players.launch(this, game, engineId, entry, receiver);
+            Intent intent = players.launch(this, call.argument("game"), call.argument("engine"),
+                call.argument("entry"), receiver);
             running = result;
             startActivityForResult(intent, PLAYER_REQUEST);
         } catch (IOException | RuntimeException e) {
@@ -117,7 +112,7 @@ public final class MainActivity extends FlutterActivity {
             return;
         }
         detach(sessionId);
-        var producer = textures.createSurfaceProducer();
+        var producer = getFlutterEngine().getRenderer().createSurfaceProducer();
         producer.setSize(width.intValue(), height.intValue());
         producer.setCallback(new TextureRegistry.SurfaceProducer.Callback() {
             @Override public void onSurfaceAvailable() {

@@ -1,3 +1,4 @@
+#include "frame_json.hpp"
 // Feed input through the real module and compare blocking states with the
 // SCB instruction stream. The publisher trial is read locally only.
 #include "trial_display.hpp"
@@ -21,7 +22,7 @@ int main(int argc, char **argv) {
     Program g;
     assert(g.mount(folder + "/data/Game/trial.bin") && g.compile());
     auto frame = [&](float dt) {
-        auto s = host.frameResponseJson(1, dt);
+        auto s = ocha::test::frameJson(host, 1, dt);
         display.consume();
         assert(s.find("无法解码") == s.npos && s.find("解码失败") == s.npos &&
                s.find("上传失败") == s.npos && s.find("无法合成") == s.npos &&

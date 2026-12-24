@@ -22,74 +22,34 @@ def run(*args):
     subprocess.run([str(a) for a in args], cwd=ROOT, check=True)
 
 
-def build_lzma(dest_dir, android=True):
-    lzma = ROOT / "third_party/lzma"
-    dest_dir = Path(dest_dir)
-    dest_dir.mkdir(parents=True, exist_ok=True)
+def build_library(dest, name, source, *, android, exports, link=()):
+    folder = ROOT / "third_party" / name
+    dest.mkdir(parents=True, exist_ok=True)
     if android:
-        out = dest_dir / "liblzma.so"
-        run(
-            LLVM / "clang.exe",
-            "--target=aarch64-linux-android34",
-            "-O2",
-            "-fPIC",
-            "-shared",
-            "-Wl,-z,max-page-size=16384",
-            "-Wl,-z,relro,-z,now",
-            "-Wl,-soname,liblzma.so",
-            "-o", out,
-            lzma / "LzmaDec.c",
-        )
-        return out
-    out = dest_dir / "lzma.dll"
-    # Export LzmaDecode cleanly on Windows without modifying third_party/lzma.
-    run(
-        "clang",
-        "-O2",
-        "-shared",
-        "-D_CRT_SECURE_NO_WARNINGS",
-        "-Wl,/EXPORT:LzmaDecode",
-        "-o", out,
-        lzma / "LzmaDec.c",
-    )
+        out = dest / f"lib{name}.so"
+        compiler = LLVM / "clang.exe"
+        flags = [
+            "--target=aarch64-linux-android34", "-fPIC", "-Wl,-z,max-page-size=16384",
+            "-Wl,-z,relro,-z,now", f"-Wl,-soname,{out.name}",
+        ]
+    else:
+        out = dest / f"{name}.dll"
+        compiler = "clang"
+        flags = ["-D_CRT_SECURE_NO_WARNINGS", *(f"-Wl,/EXPORT:{symbol}" for symbol in exports)]
+    run(compiler, "-O2", "-shared", *flags, "-I", folder, "-o", out, folder / source, *link)
     return out
 
 
-def build_vorbis(dest_dir, android=True):
-    vorbis = ROOT / "third_party/vorbis"
-    dest_dir = Path(dest_dir)
-    dest_dir.mkdir(parents=True, exist_ok=True)
-    if android:
-        out = dest_dir / "libvorbis.so"
-        run(
-            LLVM / "clang.exe",
-            "--target=aarch64-linux-android34",
-            "-O2",
-            "-fPIC",
-            "-shared",
-            "-Wl,-z,max-page-size=16384",
-            "-Wl,-z,relro,-z,now",
-            "-Wl,-soname,libvorbis.so",
-            "-I", vorbis,
-            "-o", out,
-            vorbis / "fsb_vorbis.c",
-            "-lm",
-        )
-        return out
-    out = dest_dir / "vorbis.dll"
-    run(
-        "clang",
-        "-O2",
-        "-shared",
-        "-D_CRT_SECURE_NO_WARNINGS",
-        *(f"-Wl,/EXPORT:stb_vorbis_{fn}" for fn in (
-            "open_memory", "close", "get_info", "seek_start", "get_samples_float_interleaved"
-        )),
-        "-I", vorbis,
-        "-o", out,
-        vorbis / "fsb_vorbis.c",
+def build_lzma(dest, android=True):
+    return build_library(dest, "lzma", "LzmaDec.c", android=android, exports=["LzmaDecode"])
+
+
+def build_vorbis(dest, android=True):
+    exports = ["open_memory", "close", "get_info", "seek_start", "get_samples_float_interleaved"]
+    return build_library(
+        dest, "vorbis", "fsb_vorbis.c", android=android,
+        exports=[f"stb_vorbis_{fn}" for fn in exports], link=["-lm"] if android else [],
     )
-    return out
 
 
 HOST_FLAGS = (

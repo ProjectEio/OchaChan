@@ -1,4 +1,5 @@
 #include "engine.hpp"
+#include "frame_json.hpp"
 #include "flash_game.hpp"
 #include <cassert>
 #include <filesystem>
@@ -50,11 +51,11 @@ int main(int argc, char **argv) {
             return;
         }
         host.open(dir.string());
-        auto frame = host.frameResponseJson(1);
+        auto frame = ocha::test::frameJson(host, 1);
         if (id == "test_player") {
             assert(frame.find(R"(["open_player","nested/start.probe","test_player"])") != string::npos);
             assert(frame.find("too-") == string::npos);
-            assert(host.frameResponseJson(1).find("open_player") == string::npos);
+            assert(ocha::test::frameJson(host, 1).find("open_player") == string::npos);
         } else if (id == "flash") {
             assert(info.find("runtime\tFlash AVM1\n") != string::npos);
             assert(frame.find("local_web") == string::npos);

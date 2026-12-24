@@ -4,7 +4,6 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart' show setEquals;
 import 'package:material_ui/material_ui.dart';
 
-import '../core/cover_files.dart';
 import '../core/models.dart';
 import '../core/store.dart';
 import '../core/theme.dart';
@@ -38,10 +37,9 @@ class _ContainerSettingsScreenState extends State<ContainerSettingsScreen> {
   late final draft = OchaContainer.fromJson(widget.item.toJson());
   late Set<OchaPlugin> scope = store.scopeOf(draft.id);
   ContainerProfile get profile => draft.profile;
-  bool get dirty =>
-      jsonEncode(widget.item) != jsonEncode(draft) ||
-      !setEquals(scope, store.scopeOf(draft.id));
-  bool _leaving = false;
+  bool get _dirty =>
+      !setEquals(scope, store.scopeOf(draft.id)) ||
+      jsonEncode(widget.item) != jsonEncode(draft);
 
   @override
   void initState() {
@@ -55,53 +53,49 @@ class _ContainerSettingsScreenState extends State<ContainerSettingsScreen> {
   @override
   void dispose() {
     if (draft.coverPath != widget.item.coverPath) {
-      unawaited(CoverFiles.discard(draft.coverPath));
+      unawaited(store.engine.covers.discard(draft.coverPath));
     }
     super.dispose();
   }
 
-  void _save() {
-    if (_leaving) return;
-    _leaving = true;
-    store.saveContainerSettings(draft, scope);
-    Navigator.pop(context, true);
-  }
-
-  Future<void> _back() async {
-    if (_leaving) return;
-    if (!dirty) {
-      Navigator.pop(context);
+  Future<void> _finish({bool save = false}) async {
+    if (ModalRoute.isCurrentOf(context) != true) return;
+    if (!_dirty) {
+      Navigator.pop(context, save ? true : null);
       return;
     }
-    final decision = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('保存更改？'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text(
-              '放弃更改',
-              style: TextStyle(color: OchaPalette.danger),
+    if (!save) {
+      final decision = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('保存更改？'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text(
+                '放弃更改',
+                style: TextStyle(color: OchaPalette.danger),
+              ),
             ),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('继续编辑'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('保存'),
-          ),
-        ],
-      ),
-    );
-    if (!mounted || decision == null) return;
-    if (decision) {
-      _save();
-    } else {
-      Navigator.pop(context);
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('继续编辑'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('保存'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || decision == null) return;
+      if (!decision) {
+        Navigator.pop(context);
+        return;
+      }
     }
+    store.saveContainerSettings(draft, scope);
+    Navigator.pop(context, true);
   }
 
   Future<void> _rename() async {
@@ -168,15 +162,16 @@ class _ContainerSettingsScreenState extends State<ContainerSettingsScreen> {
     );
     if (!mounted || replace == null) return;
     try {
-      final path = replace ? await CoverFiles.pick() : null;
+      final covers = store.engine.covers;
+      final path = replace ? await covers.pick() : null;
       if (replace && path == null) return;
       if (!mounted) {
-        await CoverFiles.discard(path);
+        await covers.discard(path);
         return;
       }
       final old = draft.coverPath;
       setState(() => draft.coverPath = path);
-      if (old != widget.item.coverPath) await CoverFiles.discard(old);
+      if (old != widget.item.coverPath) await covers.discard(old);
     } catch (e) {
       if (mounted) showNotice(context, errorMessage(e, '无法读取图片'));
     }
@@ -255,22 +250,16 @@ class _ContainerSettingsScreenState extends State<ContainerSettingsScreen> {
   }
 
   Future<void> _layout() async {
-    await openContainerStage(context, store, draft, scope: scope, design: true);
+    await openContainerStage(context, store, draft, mode: StageMode.design);
     if (mounted) setState(() {});
   }
 
   Future<void> _customizePreset() async {
     if (profile.customKeys.isEmpty) {
-      final preview = store.forPreview(draft);
-      try {
-        ButtonLayout.preset(
-          preview.touchPreset,
-          preview.touchButtons,
-          profile.bindings,
-        ).saveTo(profile, opacity: preview.touchOpacity);
-      } finally {
-        preview.dispose();
-      }
+      ButtonLayout.preset(
+        profile.layout ?? store.touchLayout,
+        profile.bindings,
+      ).saveTo(profile, opacity: store.presetOpacity(profile));
     }
     setState(() => profile.inputMode = InputMode.layout);
     await _layout();
@@ -348,9 +337,9 @@ class _ContainerSettingsScreenState extends State<ContainerSettingsScreen> {
 
   @override
   Widget build(BuildContext context) => PopScope(
-    canPop: !dirty,
+    canPop: false,
     onPopInvokedWithResult: (popped, _) {
-      if (!popped) _back();
+      if (!popped) _finish();
     },
     child: DefaultTabController(
       length: 4,
@@ -361,7 +350,7 @@ class _ContainerSettingsScreenState extends State<ContainerSettingsScreen> {
           leading: IconButton(
             tooltip: '返回',
             icon: const Icon(Icons.arrow_back_rounded),
-            onPressed: _back,
+            onPressed: _finish,
           ),
           title: const Text(
             '容器设置',
@@ -369,7 +358,10 @@ class _ContainerSettingsScreenState extends State<ContainerSettingsScreen> {
           ),
           centerTitle: true,
           actions: [
-            TextButton(onPressed: _save, child: const Text('保存')),
+            TextButton(
+              onPressed: () => _finish(save: true),
+              child: const Text('保存'),
+            ),
             const SizedBox(width: 6),
           ],
         ),
@@ -443,6 +435,7 @@ class _ContainerSettingsScreenState extends State<ContainerSettingsScreen> {
                               context,
                               store,
                               draft,
+                              mode: StageMode.preview,
                               scope: scope,
                             ),
                             icon: const Icon(
@@ -675,10 +668,7 @@ class _ContainerSettingsScreenState extends State<ContainerSettingsScreen> {
               ('导入引擎', r['engine'] ?? '未识别'),
               if (r['format'] case final String format) ('格式', format),
               if (r['metadata'] case final String entry) ('入口信息', entry),
-              (
-                '导入检查',
-                r['playable'] == 'yes' ? '入口已验证' : r['reason'] ?? '仅索引',
-              ),
+              ('导入检查', draft.entryVerified ? '入口已验证' : r['reason'] ?? '仅索引'),
             ],
             ('原始场景', draft.bootTheme.label),
           ]) ...[
@@ -760,13 +750,16 @@ class _ContainerSettingsScreenState extends State<ContainerSettingsScreen> {
   ]);
 
   Widget _controls() {
-    final linked = profile.preset == null;
+    final layout = profile.layout;
+    final linked = layout == null;
     final presets = [for (final p in TouchPreset.values) p.label];
     const haptics = [null, true, false];
     const labels = ['跟随全局', '开启', '关闭'];
     final mode = profile.inputMode;
+    final custom = mode == InputMode.layout;
+    final hasButtons = custom || mode == InputMode.preset;
     final modeLabels = [for (final m in InputMode.values) m.label];
-    const delays = [0, 3, 5, 10];
+    const delays = ContainerProfile.fadeDelays;
     String delayText(int value) => value == 0 ? '始终显示' : '$value 秒后';
     return _page('controls', [
       _card([
@@ -826,8 +819,7 @@ class _ContainerSettingsScreenState extends State<ContainerSettingsScreen> {
                 context,
                 store,
                 draft,
-                scope: scope,
-                testOnly: true,
+                mode: StageMode.test,
               ),
               style: TextButton.styleFrom(
                 foregroundColor: store.accent.deep,
@@ -840,35 +832,48 @@ class _ContainerSettingsScreenState extends State<ContainerSettingsScreen> {
           ],
         ),
       ]),
-      if (mode == InputMode.preset)
+      if (hasButtons)
         _card([
-          _option(
-            profile.customKeys.isEmpty ? '复制为自定义布局' : '编辑已有自定义布局',
-            '',
-            _customizePreset,
-            icon: Icons.dashboard_customize_outlined,
-          ),
-          _toggle('使用全局布局', linked, (v) {
-            if (v) {
-              profile.preset = null;
-              profile.positions = {};
-              profile.opacity = .72;
-            } else {
-              store.captureLayout(profile);
-            }
-          }, hint: linked ? '当前为${store.touchPreset.label}' : '此容器单独保存位置和透明度'),
-          if (!linked) ...[
+          if (custom)
+            LayoutSummary(container: draft, onEdit: _layout)
+          else ...[
             _option(
-              '按键预设',
-              profile.preset!.label,
-              () => _choose(
-                '按键预设',
-                presets,
-                profile.preset!.index,
-                (i) => profile.preset = TouchPreset.values[i],
-              ),
+              profile.customKeys.isEmpty ? '复制为自定义布局' : '编辑已有自定义布局',
+              '',
+              _customizePreset,
+              icon: Icons.dashboard_customize_outlined,
             ),
-            _option('调整按键位置', '', _layout, icon: Icons.open_with_rounded),
+            _toggle(
+              '使用全局布局',
+              linked,
+              (v) {
+                if (v) {
+                  profile.layout = null;
+                  profile.opacity = .72;
+                } else {
+                  profile.layout = store.touchLayout;
+                  profile.opacity = store.touchOpacity;
+                }
+              },
+              hint: linked
+                  ? '当前为${store.touchLayout.preset.label}'
+                  : '此容器单独保存位置和透明度',
+            ),
+            if (!linked) ...[
+              _option(
+                '按键预设',
+                layout.preset.label,
+                () => _choose(
+                  '按键预设',
+                  presets,
+                  layout.preset.index,
+                  (i) => profile.layout = layout.select(TouchPreset.values[i]),
+                ),
+              ),
+              _option('调整按键位置', '', _layout, icon: Icons.open_with_rounded),
+            ],
+          ],
+          if (custom || !linked)
             _slider(
               '按键透明度',
               '${(profile.opacity * 100).round()}%',
@@ -878,23 +883,9 @@ class _ContainerSettingsScreenState extends State<ContainerSettingsScreen> {
               15,
               (v) => profile.opacity = v,
             ),
-          ],
-        ]),
-      if (mode == InputMode.layout)
-        _card([
-          LayoutSummary(container: draft, onEdit: _layout),
-          _slider(
-            '按键透明度',
-            '${(profile.opacity * 100).round()}%',
-            profile.opacity,
-            .25,
-            1,
-            15,
-            (v) => profile.opacity = v,
-          ),
         ]),
       _card([
-        if (mode == InputMode.preset || mode == InputMode.layout)
+        if (hasButtons) ...[
           _option(
             '闲置淡化',
             delayText(profile.fadeDelay),
@@ -905,7 +896,6 @@ class _ContainerSettingsScreenState extends State<ContainerSettingsScreen> {
               (i) => profile.fadeDelay = delays[i],
             ),
           ),
-        if (mode == InputMode.preset || mode == InputMode.layout)
           _slider(
             '按键大小',
             '${(profile.buttonScale * 100).round()}%',
@@ -915,6 +905,7 @@ class _ContainerSettingsScreenState extends State<ContainerSettingsScreen> {
             15,
             (v) => profile.buttonScale = v,
           ),
+        ],
         _option('快捷键栏', '${profile.shortcuts.length} 个键', () async {
           final result = await editShortcutStrip(context, draft);
           if (mounted && result != null) {

@@ -102,14 +102,13 @@ struct Machine : Program {
 struct Runtime : Reader<Machine> {
     Runtime() : Reader("ai5win") {}
     int onParse(ocha_session env) {
-        stop();
-        string config = ocha_get(env, OCHA_FIELD_ENTRY);
-        if (!ocha_valid_path(config.c_str()))
+        string config;
+        if (!beginParse(env, config))
             return OCHA_API_ERROR;
         if (!lower(config).ends_with(".ini"))
             return ocha_index_only(env, "尚未支持 AI5WIN 的 MES 归档入口");
         string root = config.substr(0, config.rfind('/') + 1);
-        path = ocha_data_dir(env);
+        const string path = ocha_data_dir(env);
         for (auto ext : {".ini", ".mes", ".bmp", ".png", ".jpg"}) {
             auto list = ocha_list_files(env, ext);
             char name[1025];

@@ -5,14 +5,12 @@ namespace lambda_cls {
 using BaseReader = ocha::playback::Reader<Player, Program, struct Runtime>;
 struct Runtime : BaseReader {
     Runtime() : BaseReader("lambda") {}
-    bool paused = false;
     int onParse(ocha_session h) {
         stop();
-        paused = false;
         entry = ocha_get(h, OCHA_FIELD_ENTRY);
         if (!ocha_valid_path(entry.c_str()))
             return OCHA_API_ERROR;
-        path = string(ocha_data_dir(h)) + "/";
+        const string path = string(ocha_data_dir(h)) + "/";
         using namespace ocha::pack;
         MountedPack first;
         if (!mountArchive<mountLambdaCls>((path + entry).c_str(), first))
@@ -55,6 +53,21 @@ struct Runtime : BaseReader {
             if (!arc.mount(path + file->second))
                 return ocha_index_only(h, arc.error.c_str());
         }
+        auto programs = ocha_list_files(h, ".exe");
+        while (ocha_next_path(&programs, rel, sizeof(rel)) > 0) {
+            string name = rel;
+            if (ocha_valid_path(rel) && name.substr(0, name.rfind('/') + 1) == dir)
+                arc.catalogs.push_back(path + name);
+        }
+        for (auto ext : {".ogg", ".wav"}) {
+            auto audio = ocha_list_files(h, ext);
+            while (ocha_next_path(&audio, rel, sizeof(rel)) > 0) {
+                string name = rel;
+                if (!ocha_valid_path(rel) || !name.starts_with(dir))
+                    continue;
+                arc.addAudioPath(name.substr(dir.size()), path + name);
+            }
+        }
         if (!arc.compile() || !Player::verify(arc))
             return ocha_index_only(h, arc.error.c_str());
         title = ocha_get(h, OCHA_FIELD_TITLE);
@@ -63,7 +76,7 @@ struct Runtime : BaseReader {
     }
     void onPage() {}
     bool customFrame(float, bool &playing) {
-        if (atTitle || paused || panel != Panel::None)
+        if (inBackground || !reading())
             return false;
         if (player.timer > 0 && elapsed >= player.timer)
             next();
@@ -71,7 +84,7 @@ struct Runtime : BaseReader {
         return false;
     }
     bool customScreen() {
-        if (atTitle || panel != Panel::None || !player.choices.empty())
+        if (!canAdvance())
             return false;
         if (stage.ready)
             stage.scene(arc, player, previous, fade, u64(elapsed), u64(previousTime));
@@ -80,18 +93,6 @@ struct Runtime : BaseReader {
         if (!hidden && player.window && !player.text.empty())
             dialogue();
         return true;
-    }
-    int onPause(ocha_session h, ocha_event e) {
-        paused = true;
-        return BaseReader::onPause(h, e);
-    }
-    int onResume(ocha_session h, ocha_event e) {
-        paused = false;
-        return BaseReader::onResume(h, e);
-    }
-    int onFrame(ocha_session, ocha_event e) {
-        draw(paused || !isfinite(e->dt) ? 0 : clamp(e->dt, 0.f, .2f));
-        return 0;
     }
 };
 } // namespace lambda_cls

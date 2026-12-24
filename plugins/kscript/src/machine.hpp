@@ -227,10 +227,8 @@ struct Machine : Layout {
             speaker = g;
             return true;
         }
-        if (op == 68 || op == 69) {
-            selecting = op == 68;
+        if (op == 68 || op == 69)
             return true;
-        }
         if (op == 70) {
             if (!range(g, 255) || !range(i, 1))
                 return false;
@@ -350,7 +348,6 @@ struct Machine : Layout {
         case 81:
             if (!range(j, 255) || !range(k, 1))
                 return false;
-            l.blend = j;
             l.flip = k != 0;
             break;
         case 82:
@@ -365,7 +362,6 @@ struct Machine : Layout {
     }
     vector<map<pair<int, int>, Picture>> past;
     unsigned capture = 0;
-    bool selecting = false;
     map<int, bool> visible;
     static bool rangeSigned(int n) { return n >= -16384 && n <= 16384; }
 };

@@ -1,4 +1,5 @@
 #pragma once
+#include "alignment.hpp"
 #include "nativeroots.hpp"
 #include <FEXCore/Config/Config.h>
 #include <FEXCore/Core/Context.h>
@@ -95,6 +96,7 @@ struct MemoryCallbacks {
 class Machine final : public FEX::DummyHandlers::DummySyscallHandler {
     using State = FEXCore::Core::CPUState;
     static inline std::atomic_flag busy = ATOMIC_FLAG_INIT;
+    AlignmentHandler alignment;
     decltype(FEX::DummyHandlers::CreateSignalDelegator()) signals;
     decltype(FEXCore::Context::Context::CreateNewContext(FEXCore::HostFeatures{})) context;
     FEXCore::Context::Context *engine = nullptr;
@@ -157,6 +159,7 @@ public:
     ~Machine() override {
         auto guard=token->resume();
         token->machine=nullptr;
+        if (owned) alignment.restore();
         if (cpu) engine->DestroyThread(cpu);
         context.reset();
         signals.reset();
@@ -191,10 +194,12 @@ public:
         if (!signals || !context) return false;
         context->SetSignalDelegator(signals.get());
         context->SetSyscallHandler(this);
-        if (!context->InitCore()) return false;
+        if (!context->InitCore() || !alignment.install()) return false;
         engine = context.get();
         return start();
     }
+    void beforePlayerLoad() { if (owned) alignment.restore(); }
+    bool afterPlayerLoad() { return owned && alignment.install(); }
     bool attach(Machine &parent) {
         if (engine || !parent.engine) return false;
         engine = parent.engine;
@@ -325,7 +330,7 @@ public:
         std::memset(reinterpret_cast<void *>(s.callret_sp), 0, 16);
         s.rip = fn;
         for (;;) {
-            engine->ExecuteThread(cpu);
+            AlignmentHandler::execute(cpu);
             if (syscall) return false;
             if (s.rip == gate(0)) {
                 if (s.gregs[4] != uintptr_t(sp+1)) return false;

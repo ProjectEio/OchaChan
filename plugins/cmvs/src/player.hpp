@@ -262,6 +262,7 @@ struct Runtime : Reader<Machine, Program> {
     int onParse(ocha_session env) {
         if (!beginParse(env, entry))
             return OCHA_API_ERROR;
+        const string path = ocha_data_dir(env);
         if (!lower(entry).ends_with(".ps3"))
             return ocha_index_only(env, "CMVS 目前只执行单独的明文 PS2A");
         auto dir = entry.substr(0, entry.rfind('/') + 1);

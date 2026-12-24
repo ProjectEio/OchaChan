@@ -26,6 +26,7 @@ struct Selection {
 };
 struct Program : Archive {
     map<size_t, Selection> selects;
+    map<size_t, string> resolved;
     map<size_t, size_t> exits;
     bool compile() {
         if (!load())
@@ -96,12 +97,13 @@ struct Program : Archive {
                 end = true;
             }
             if (tag == "#BG" || tag == "#STM" || tag == "#STR" || tag == "#STL" || tag == "#CG" ||
-                tag == "#CG0") {
-                if (args.size() != 2 || !bind(lower(args[1]), true))
+                tag == "#CG0" || tag == "#CG1") {
+                if (args.size() != 2 || !link(MediaKind::Picture, args[1], resolved[i]))
                     return fail("Lambda 图层无效");
             }
             if (tag == "#BGM" || tag == "#SE") {
-                if (args.size() != 2 || !bind(lower(args[1]), false))
+                if (args.size() != 2 || !link(tag == "#BGM" ? MediaKind::Music : MediaKind::Effect,
+                                              args[1], resolved[i]))
                     return fail("Lambda 声音无效");
             }
             if (line[0] == '[') {

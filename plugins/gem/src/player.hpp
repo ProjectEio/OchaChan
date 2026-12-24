@@ -10,7 +10,7 @@ struct Player : Presentation {
     vector<const gem::Choice *> options;
     Text layout;
     string text, speaker, film;
-    int chapter = 0;
+    int chapter = 0, nextScene = -1;
     size_t index = 0;
     const Block *block = nullptr;
     size_t instruction = 0;
@@ -31,6 +31,7 @@ struct Player : Presentation {
         if (it == data->order.end())
             return fail("GEM 场景编号不存在");
         chapter = it->second;
+        nextScene = -1;
         index = 0;
         return true;
     }
@@ -67,6 +68,16 @@ struct Player : Presentation {
                     !quoted(parts.substr(comma + 1), key))
                     return false;
                 flags.engine[to_string(mode) + "/" + key] = true;
+            } else if (command.starts_with("gameScene.setNextSceneNo(") && command.ends_with(")")) {
+                constexpr string_view prefix = "gameScene.setNextSceneNo(";
+                auto value = trim(command.substr(prefix.size(),command.size()-prefix.size()-1));
+                if(value.empty())return fail("GEM 缺少下一场景编号");
+                int target=-1;
+                auto r=from_chars(value.data(),value.data()+value.size(),target);
+                if(r.ec!=errc() || r.ptr!=value.data()+value.size() ||
+                   target<0 || !data->order.contains(target))
+                    return fail("GEM 下一场景编号无效");
+                nextScene=target;
             } else if (command == "engine.exec(\"title\")") {
                 if (!trim(lines).empty())
                     return false;
@@ -77,7 +88,7 @@ struct Player : Presentation {
                 string file;
                 if (!quoted(command.substr(6, command.size() - 7), file))
                     return false;
-                film = data->resolve("movie", file, {".mpg", ".mpeg"});
+                film = data->resolve(data->version==100 ? "" : "movie", file, {".mpg", ".mpeg"});
                 if (film.empty())
                     return fail("GEM 缺少原始影片 " + file);
                 auto it = data->movieTime.find(film);
@@ -223,7 +234,7 @@ struct Player : Presentation {
             if (block) {
                 if (instruction < block->size()) {
                     if (!command((*block)[instruction++]))
-                        return fail("GEM 指令或参数尚未支持");
+                        return fail(data->error.empty()?"GEM 指令或参数尚未支持":data->error);
                     continue;
                 }
                 block = nullptr;
@@ -237,6 +248,10 @@ struct Player : Presentation {
             }
             const auto &current = data->chapters.at(chapter);
             if (index >= current.lines.size()) {
+                if(nextScene>=0){
+                    if(!jump(nextScene))return false;
+                    continue;
+                }
                 auto it = data->order.upper_bound(current.number);
                 if (it == data->order.end())
                     return finish();

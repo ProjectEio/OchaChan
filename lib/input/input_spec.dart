@@ -15,58 +15,40 @@ enum InputMode {
 
 enum TouchPreset {
   gamepad('标准手柄', Icons.gamepad_outlined, [
-    ('up', 'ArrowUp', '上', .18, .63, 48),
-    ('left', 'ArrowLeft', '左', .01, .72, 48),
-    ('right', 'ArrowRight', '右', .35, .72, 48),
-    ('down', 'ArrowDown', '下', .18, .81, 48),
-    ('y', 'GamepadY', 'Y', .82, .63, 48),
-    ('x', 'GamepadX', 'X', .65, .72, 48),
-    ('b', 'GamepadB', 'B', .99, .72, 48),
-    ('a', 'GamepadA', 'A', .82, .81, 54),
+    OverlayKey._round('up', ['ArrowUp'], '上', .18, .63),
+    OverlayKey._round('left', ['ArrowLeft'], '左', .01, .72),
+    OverlayKey._round('right', ['ArrowRight'], '右', .35, .72),
+    OverlayKey._round('down', ['ArrowDown'], '下', .18, .81),
+    OverlayKey._round('y', ['GamepadY'], 'Y', .82, .63),
+    OverlayKey._round('x', ['GamepadX'], 'X', .65, .72),
+    OverlayKey._round('b', ['GamepadB'], 'B', .99, .72),
+    OverlayKey._round('a', ['GamepadA'], 'A', .82, .81, 54),
   ]),
   desktop('桌面键盘', Icons.keyboard_alt_outlined, [
-    ('key_Escape', 'Escape', 'Esc', .05, .69, 68),
-    ('key_Tab', 'Tab', 'Tab', .35, .69, 68),
-    ('key_ControlLeft', 'ControlLeft', 'Ctrl', .65, .69, 68),
-    ('key_AltLeft', 'AltLeft', 'Alt', .95, .69, 68),
-    ('key_ShiftLeft', 'ShiftLeft', 'Shift', .05, .91, 68),
-    ('key_Space', 'Space', 'Space', .35, .91, 68),
-    ('key_Enter', 'Enter', 'Enter', .65, .91, 68),
-    ('key_Delete', 'Delete', 'Del', .95, .91, 68),
+    OverlayKey._bar('key_Escape', ['Escape'], 'Esc', .05, .69),
+    OverlayKey._bar('key_Tab', ['Tab'], 'Tab', .35, .69),
+    OverlayKey._bar('key_ControlLeft', ['ControlLeft'], 'Ctrl', .65, .69),
+    OverlayKey._bar('key_AltLeft', ['AltLeft'], 'Alt', .95, .69),
+    OverlayKey._bar('key_ShiftLeft', ['ShiftLeft'], 'Shift', .05, .91),
+    OverlayKey._bar('key_Space', ['Space'], 'Space', .35, .91),
+    OverlayKey._bar('key_Enter', ['Enter'], 'Enter', .65, .91),
+    OverlayKey._bar('key_Delete', ['Delete'], 'Del', .95, .91),
   ]),
   novel('阅读翻页', Icons.auto_stories_outlined, [
-    ('auto', 'KeyA', 'AUTO', .04, .80, 58),
-    ('skip', 'Ctrl', 'SKIP', .29, .80, 58),
-    ('log', 'PageUp', 'LOG', .70, .80, 58),
-    ('menu', 'Esc', 'MENU', .96, .80, 58),
+    OverlayKey._bar('auto', ['KeyA'], '自动', .04, .8, 58),
+    OverlayKey._bar('skip', ['ControlLeft'], '快进', .29, .8, 58),
+    OverlayKey._bar('log', ['PageUp'], '回看', .7, .8, 58),
+    OverlayKey._bar('menu', ['Escape'], '返回', .96, .8, 58),
   ]),
   minimal('极简', Icons.adjust_rounded, [
-    ('a', 'GamepadA', 'A', .97, .76, 60),
-    ('b', 'GamepadB', 'B', .75, .86, 52),
+    OverlayKey._round('a', ['GamepadA'], 'A', .97, .76, 60),
+    OverlayKey._round('b', ['GamepadB'], 'B', .75, .86, 52),
   ]);
 
-  const TouchPreset(this.label, this.icon, this._buttons);
+  const TouchPreset(this.label, this.icon, this.buttons);
   final String label;
   final IconData icon;
-  final List<(String, String, String, double, double, double)> _buttons;
-
-  Iterable<OverlayKey> buttons(ButtonPositions positions) sync* {
-    final saved = positions[name];
-    final round = this == gamepad || this == minimal;
-    for (final (id, code, caption, x, y, size) in _buttons) {
-      final point = saved?[id];
-      yield OverlayKey(
-        id: id,
-        label: caption,
-        keys: [code],
-        x: point?[0] ?? x,
-        y: point?[1] ?? y,
-        width: size,
-        height: round ? size : 40,
-        circle: round,
-      );
-    }
-  }
+  final List<OverlayKey> buttons;
 }
 
 enum SurfaceMode {
@@ -102,7 +84,9 @@ abstract final class InputSpec {
   }
 
   static String buttonLabel(Object? value) {
-    if (value is! String || value.trim().isEmpty || value.characters.length > maxLabel) {
+    if (value is! String ||
+        value.trim().isEmpty ||
+        value.characters.length > maxLabel) {
       throw const FormatException('按键名称需为 1 至 $maxLabel 个字符');
     }
     return value;
@@ -117,7 +101,8 @@ abstract final class InputSpec {
     return List.unmodifiable(keys);
   }
 
-  static List<String> chord(Object? value) => tryChord(value) ??
+  static List<String> chord(Object? value) =>
+      tryChord(value) ??
       (throw const FormatException('组合键需包含 1 至 $maxChord 个不同的键名'));
 
   static List<OverlayKey> parseButtons(Object? raw) {
@@ -173,6 +158,41 @@ enum PadDirection {
 
 /// Coordinates are fractions of the available travel after reserving key size.
 class OverlayKey {
+  const OverlayKey._round(
+    String id,
+    List<String> keys,
+    String label,
+    double x,
+    double y, [
+    double diameter = 48,
+  ]) : this(
+         id: id,
+         label: label,
+         keys: keys,
+         x: x,
+         y: y,
+         width: diameter,
+         height: diameter,
+         circle: true,
+       );
+
+  const OverlayKey._bar(
+    String id,
+    List<String> keys,
+    String label,
+    double x,
+    double y, [
+    double width = 68,
+  ]) : this(
+         id: id,
+         label: label,
+         keys: keys,
+         x: x,
+         y: y,
+         width: width,
+         height: 40,
+       );
+
   const OverlayKey({
     required this.id,
     required this.label,

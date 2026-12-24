@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:crypto/crypto.dart' show sha256;
+import 'package:crypto/crypto.dart' show Digest, sha256;
 import 'package:cryptography/cryptography.dart';
 
 import 'manifest.dart';
@@ -216,9 +216,31 @@ class PackageProof {
     ReleaseAsset(info, 40 << 20).check(payload);
   }
 
+  // Stream file contents in fixed chunks to avoid loading up to 32 MiB per plugin into memory.
+  static String _sha256File(File file, Uint8List buffer) {
+    final result = _DigestSink();
+    final input = sha256.startChunkedConversion(result);
+    final handle = file.openSync();
+    try {
+      for (;;) {
+        final count = handle.readIntoSync(buffer);
+        if (count == 0) break;
+        input.add(
+          count == buffer.length
+              ? buffer
+              : Uint8List.sublistView(buffer, 0, count),
+        );
+      }
+    } finally {
+      handle.closeSync();
+    }
+    input.close();
+    return result.value.toString();
+  }
+
   // Verify all executable and data files, including any extra runtime libraries,
   // before the native host can register the module.
-  void verifyDirectory(Directory folder) {
+  Map<String, String> verifyDirectory(Directory folder) {
     final expected = Map<String, String>.from(info['files']);
     requireTrust(
       expected.containsKey('ocha.ini') &&
@@ -228,6 +250,7 @@ class PackageProof {
       '签名文件列表不完整',
     );
     var total = 0;
+    final buffer = Uint8List(64 * 1024);
     for (final item in folder.listSync(recursive: true, followLinks: false)) {
       if (item is Directory) continue;
       final path = item.path
@@ -238,8 +261,7 @@ class PackageProof {
       total += item.lengthSync();
       requireTrust(
         total <= 32 << 20 &&
-            expected.remove(path) ==
-                sha256.convert(item.readAsBytesSync()).toString(),
+            expected.remove(path) == _sha256File(item, buffer),
         '插件文件已被更改',
       );
     }
@@ -254,5 +276,15 @@ class PackageProof {
           fields['entry'] == '$id.so',
       '插件身份与签名不一致',
     );
+    return fields;
   }
+}
+
+final class _DigestSink implements Sink<Digest> {
+  Digest? _value;
+  Digest get value => _value!;
+  @override
+  void add(Digest data) => _value = data;
+  @override
+  void close() {}
 }

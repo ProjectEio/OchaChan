@@ -1,4 +1,5 @@
 #include "engine.hpp"
+#include "frame_json.hpp"
 #include <cassert>
 #include <filesystem>
 #include <fstream>
@@ -105,26 +106,29 @@ int main(int argc, char **argv) {
 
     // 4. Manifest with path= pointing to external plugin file.
     fs::path unityDir = codeDir / "plugins/unity";
-    writeText(unityDir / "ocha.ini",
-              "id=unity\n"
-              "name=Unity\n"
-              "version=0.2.0\n"
-              "abi=8\n"
-              "kind=engine\n"
-              "path=" + pluginPath + "\n"
-              "description=GPU EGL/GLES3 C++20 plugin\n");
+    const std::string manifest = "id=unity\nname=Unity\nversion=0.2.0\nabi=8\nkind=engine\n"
+                                 "path=" + pluginPath + "\ndescription=GPU=EGL/GLES3\n";
     writeText(codeDir / "plugins/active.txt", "unity\n");
+    for (auto extra : {"abi=8", " entry=other.dll", "entry=other.dll", "name =Other", "missing separator"}) {
+        writeText(unityDir / "ocha.ini", manifest + extra);
+        try {
+            ocha::Engine invalid(codeDir.string());
+            assert(false && "invalid manifest accepted");
+        } catch (const std::runtime_error &) {}
+    }
+    writeText(unityDir / "ocha.ini", "\xef\xbb\xbf" + manifest);
     {
         ocha::Engine eng(codeDir.string());
         std::string cat = eng.catalog();
         assert(cat.find("engines\tunity\tUnity\t") != std::string::npos);
+        assert(cat.find("GPU=EGL/GLES3") != std::string::npos);
         assert(cat.find(pluginPath) != std::string::npos);
         std::string r1 = eng.analyze((workDir / "game_nested").string(), true);
         std::string r2 = eng.analyze((workDir / "game_nested").string(), true);
         assert(r1 == r2);
 
         // Verify native SDK input bindings directly on Engine.
-        assert(eng.bindingsJson() == "[]"); // No game has started yet.
+        assert(eng.resolveAction("Enter", OCHA_DEV_KEY) == OCHA_ACT_NONE); // No game has started yet.
         assert(eng.bindInput(OCHA_ACT_CONFIRM, OCHA_DEV_KEY, "Enter", "Confirm") == 0);
         assert(eng.bindInput(OCHA_ACT_BACK, OCHA_DEV_GAMEPAD, "Enter", "Back") == 0);
         assert(eng.resolveAction("Enter", OCHA_DEV_KEY) == OCHA_ACT_CONFIRM);
@@ -145,10 +149,9 @@ int main(int argc, char **argv) {
         assert(eng.resolveAction("Extra", OCHA_DEV_KEY) == 5000);
         for (int i = 2; i < int(OCHA_MAX_CONTROLS); ++i)
             assert(eng.resolveAction("Key" + std::to_string(i), OCHA_DEV_KEY) == (i == 42 ? 0 : 1000 + i));
-        std::string bindings = eng.bindingsJson();
-        assert(bindings.find("Enter") != std::string::npos);
-        assert(bindings.find("Back") != std::string::npos);
-        assert(eng.viewWidth() == 1280 && eng.viewHeight() == 720);
+        assert(eng.resolveAction("Enter", OCHA_DEV_KEY) == OCHA_ACT_CONFIRM);
+        assert(eng.resolveAction("Enter", OCHA_DEV_GAMEPAD) == OCHA_ACT_BACK);
+        assert(eng.viewWidth() == OCHA_LOGICAL_WIDTH && eng.viewHeight() == OCHA_LOGICAL_HEIGHT);
     }
     assert(fs::exists(pluginPath));
     std::cout << "Path-manifest catalog, repeated analyze & native input bindings OK.\n";
@@ -192,10 +195,10 @@ int main(int argc, char **argv) {
             std::string enabled = "unity";
             ocha::Engine eng(codeDir.string(), &enabled);
             eng.open(game.string());
-            eng.setSurface(reinterpret_cast<void *>(0x1), 1280, 720);
-            std::string json = eng.frameResponseJson(1);
-            assert(json.find("\"width\":1280") != std::string::npos);
-            assert(json.find("\"height\":720") != std::string::npos);
+            eng.setSurface(reinterpret_cast<void *>(0x1), 1920, 1080);
+            std::string json = ocha::test::frameJson(eng, 1);
+            assert(json.find("\"width\":1920") != std::string::npos);
+            assert(json.find("\"height\":1080") != std::string::npos);
             eng.setSurface(nullptr, 0, 0);
             OchaEvent stopEv{};
             stopEv.type = OCHA_STOP;

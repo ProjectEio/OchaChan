@@ -1,6 +1,5 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../core/engine.dart';
 import '../core/models.dart';
 import '../core/store.dart';
 import '../core/theme.dart';
@@ -9,14 +8,9 @@ import '../widgets/cover.dart';
 import 'updates.dart';
 
 class PluginsScreen extends StatefulWidget {
-  const PluginsScreen({
-    super.key,
-    required this.store,
-    required this.onHideDock,
-  });
+  const PluginsScreen({super.key, required this.store});
 
   final OchaStore store;
-  final ValueChanged<bool> onHideDock;
 
   @override
   State<PluginsScreen> createState() => _PluginsScreenState();
@@ -34,15 +28,15 @@ class _PluginsScreenState extends State<PluginsScreen> {
   Future<void> _install() async {
     final action = await showDialog<({String? path})>(
       context: context,
-      builder: (c) => const _InstallPluginDialog(),
+      builder: (_) => _InstallPluginDialog(widget.store.engine.developerMode),
     );
     if (action == null || !mounted) return;
     final store = widget.store;
     try {
       final path = action.path;
       final id = path == null
-          ? await Engine.install()
-          : await Engine.installPath(path);
+          ? await store.engine.install()
+          : await store.engine.installPath(path);
       if (id != null && mounted) await store.reloadPlugins(installed: id);
     } catch (error) {
       if (mounted)
@@ -50,13 +44,16 @@ class _PluginsScreenState extends State<PluginsScreen> {
     }
   }
 
-  void _toggleSearch() {
-    FocusScope.of(context).unfocus();
-    setState(() {
-      _search?.dispose();
-      _search = _search == null ? TextEditingController() : null;
-    });
-    widget.onHideDock(_search != null);
+  void _searchPlugins() {
+    setState(() => _search = TextEditingController());
+    ModalRoute.of(context)!.addLocalHistoryEntry(
+      LocalHistoryEntry(
+        onRemove: () {
+          _search!.dispose();
+          setState(() => _search = null);
+        },
+      ),
+    );
   }
 
   @override
@@ -66,84 +63,73 @@ class _PluginsScreenState extends State<PluginsScreen> {
     final query = search?.text.trim().toLowerCase() ?? '';
     final enabled = <OchaPlugin>[], disabled = <OchaPlugin>[];
     for (final plugin in store.available) {
-      if (!matchesPlugin(query, plugin.name, plugin.label, plugin.description))
+      if (!matchesPlugin(query, plugin.id, plugin.label, plugin.description))
         continue;
       (store.enabled(plugin) ? enabled : disabled).add(plugin);
     }
-    return PopScope(
-      canPop: search == null,
-      onPopInvokedWithResult: (popped, _) {
-        if (!popped && search != null) _toggleSearch();
-      },
-      child: Padding(
-        padding: const EdgeInsets.only(top: 10),
-        child: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: search != null
-                  ? SearchBox(
-                      hint: '搜索插件',
-                      controller: search,
-                      onChanged: (_) => setState(() {}),
-                      onCancel: _toggleSearch,
-                    )
-                  : Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            '插件',
-                            style: Theme.of(context).textTheme.headlineMedium,
-                          ),
-                        ),
-                        RoundAction(
-                          Icons.search_rounded,
-                          '搜索插件',
-                          _toggleSearch,
-                        ),
-                        const SizedBox(width: 8),
-                        RoundAction(Icons.storefront_outlined, '插件商店', () {
-                          Navigator.of(context).push(
-                            MaterialPageRoute<void>(
-                              builder: (_) => PluginMarket(store: store),
-                            ),
-                          );
-                        }),
-                        const SizedBox(width: 8),
-                        RoundAction(Icons.add_rounded, '安装插件', _install),
-                      ],
-                    ),
-            ),
-            Expanded(
-              child: ListView(
-                keyboardDismissBehavior:
-                    ScrollViewKeyboardDismissBehavior.onDrag,
-                padding: EdgeInsets.only(
-                  left: 16,
-                  right: 16,
-                  top: 22,
-                  bottom: search != null
-                      ? 20
-                      : 100 + MediaQuery.paddingOf(context).bottom,
-                ),
-                children: [
-                  if (enabled.isEmpty && disabled.isEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 80),
-                      child: Center(
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: search != null
+                ? SearchBox(
+                    hint: '搜索插件',
+                    controller: search,
+                    onChanged: (_) => setState(() {}),
+                    onCancel: () => Navigator.pop(context),
+                  )
+                : Row(
+                    children: [
+                      Expanded(
                         child: Text(
-                          query.isEmpty ? '暂无插件，可前往插件商店安装' : '没有匹配的插件',
-                          style: noteStyle,
+                          '插件',
+                          style: Theme.of(context).textTheme.headlineMedium,
                         ),
                       ),
-                    ),
-                  if (enabled.isNotEmpty) _section(enabled, true),
-                  if (disabled.isNotEmpty) _section(disabled, false),
-                ],
+                      RoundAction(Icons.search_rounded, '搜索插件', _searchPlugins),
+                      const SizedBox(width: 8),
+                      RoundAction(Icons.storefront_outlined, '插件商店', () {
+                        Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => PluginMarket(store: store),
+                          ),
+                        );
+                      }),
+                      const SizedBox(width: 8),
+                      RoundAction(Icons.add_rounded, '安装插件', _install),
+                    ],
+                  ),
+          ),
+          Expanded(
+            child: ListView(
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              padding: EdgeInsets.only(
+                left: 16,
+                right: 16,
+                top: 22,
+                bottom: search != null
+                    ? 20
+                    : 100 + MediaQuery.paddingOf(context).bottom,
               ),
+              children: [
+                if (enabled.isEmpty && disabled.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 80),
+                    child: Center(
+                      child: Text(
+                        query.isEmpty ? '暂无插件，可前往插件商店安装' : '没有匹配的插件',
+                        style: noteStyle,
+                      ),
+                    ),
+                  ),
+                if (enabled.isNotEmpty) _section(enabled, true),
+                if (disabled.isNotEmpty) _section(disabled, false),
+              ],
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
@@ -222,7 +208,7 @@ class _PluginsScreenState extends State<PluginsScreen> {
         padding: const EdgeInsets.fromLTRB(19, 15, 14, 17),
         child: Row(
           children: [
-            _PluginIcon(plugin),
+            _PluginIcon(plugin.kind),
             const SizedBox(width: 14),
             Expanded(
               child: Column(
@@ -276,20 +262,15 @@ class _PluginsScreenState extends State<PluginsScreen> {
 }
 
 class _InstallPluginDialog extends StatefulWidget {
-  const _InstallPluginDialog();
+  const _InstallPluginDialog(this.developerMode);
+  final bool developerMode;
 
   @override
   State<_InstallPluginDialog> createState() => _InstallPluginDialogState();
 }
 
 class _InstallPluginDialogState extends State<_InstallPluginDialog> {
-  final _controller = TextEditingController();
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
+  String _path = '';
 
   @override
   Widget build(BuildContext context) => AlertDialog(
@@ -299,17 +280,16 @@ class _InstallPluginDialogState extends State<_InstallPluginDialog> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          Engine.developerMode
-              ? '开发者模式允许加载未签名的 ZIP 和动态库，请只选择可信文件。'
-              : '请选择已签名的 .ocha 文件。安装前会检查证书和文件完整性。',
+          widget.developerMode
+              ? '可选择 .ocha、ZIP 或动态库。未签名插件可执行本地代码，请确认来源可信。'
+              : '请选择 .ocha 文件。安装前会检查开发者证书和文件完整性。',
         ),
-        if (Engine.developerMode) ...[
+        if (widget.developerMode) ...[
           const SizedBox(height: 14),
           TextField(
-            controller: _controller,
-            onChanged: (_) => setState(() {}),
+            onChanged: (value) => setState(() => _path = value.trim()),
             decoration: const InputDecoration(
-              labelText: '指定 SO 路径（可选）',
+              labelText: '动态库路径（可选）',
               hintText: '/data/local/tmp/unity.so',
               border: OutlineInputBorder(),
               isDense: true,
@@ -329,12 +309,12 @@ class _InstallPluginDialogState extends State<_InstallPluginDialog> {
         onPressed: () => Navigator.pop(context, (path: null)),
         child: const Text('选择文件'),
       ),
-      if (Engine.developerMode)
+      if (widget.developerMode)
         FilledButton(
-          onPressed: _controller.text.trim().isEmpty
+          onPressed: _path.isEmpty
               ? null
-              : () => Navigator.pop(context, (path: _controller.text.trim())),
-          child: const Text('加载路径'),
+              : () => Navigator.pop(context, (path: _path)),
+          child: const Text('从路径加载'),
         ),
     ],
   );
@@ -357,10 +337,8 @@ class _PluginDetailState extends State<_PluginDetail> {
   Future<void> _move(int delta) async {
     if (_moving) return;
     setState(() => _moving = true);
-    final target = store;
     try {
-      await Engine.moveEngine(plugin.name, delta);
-      await target.reloadPlugins();
+      await store.moveEngine(plugin.id, delta);
     } catch (error) {
       if (mounted) showNotice(context, errorMessage(error, '无法调整引擎顺序'));
     } finally {
@@ -384,7 +362,7 @@ class _PluginDetailState extends State<_PluginDetail> {
         children: [
           Row(
             children: [
-              _PluginIcon(plugin),
+              _PluginIcon(plugin.kind),
               const SizedBox(width: 14),
               Expanded(
                 child: Column(
@@ -485,8 +463,7 @@ class _PluginDetailState extends State<_PluginDetail> {
           TextButton(
             onPressed: () async {
               try {
-                await Engine.remove(plugin.name);
-                await store.reloadPlugins();
+                await store.uninstallPlugin(plugin.id);
                 if (context.mounted) Navigator.pop(context);
               } catch (error) {
                 if (context.mounted)
@@ -512,14 +489,21 @@ class _PluginDetailState extends State<_PluginDetail> {
   );
 }
 
+extension _PluginStyle on PluginKind {
+  Color get color => switch (this) {
+    PluginKind.engines => const Color(0xff2876f6),
+    PluginKind.plugins => const Color(0xff8453df),
+  };
+}
+
 class _PluginIcon extends StatelessWidget {
-  const _PluginIcon(this.plugin);
-  final OchaPlugin plugin;
+  const _PluginIcon(this.kind);
+  final PluginKind kind;
 
   @override
   Widget build(BuildContext context) {
-    final tint = plugin.color;
-    final colors = switch (plugin.kind) {
+    final tint = kind.color;
+    final colors = switch (kind) {
       PluginKind.engines => [
         const Color(0xff63c7ff),
         tint,
@@ -549,14 +533,14 @@ class _PluginIcon extends StatelessWidget {
           ),
         ],
       ),
-      child: CustomPaint(painter: _GlyphPainter(plugin)),
+      child: CustomPaint(painter: _GlyphPainter(kind)),
     );
   }
 }
 
 class _GlyphPainter extends CustomPainter {
-  const _GlyphPainter(this.plugin);
-  final OchaPlugin plugin;
+  const _GlyphPainter(this.kind);
+  final PluginKind kind;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -564,7 +548,7 @@ class _GlyphPainter extends CustomPainter {
       ..color = Colors.white
       ..strokeWidth = 2.4
       ..strokeCap = StrokeCap.round;
-    switch (plugin.kind) {
+    switch (kind) {
       case PluginKind.engines:
         final pad = Path()
           ..moveTo(19, 15)
@@ -576,7 +560,7 @@ class _GlyphPainter extends CustomPainter {
           ..cubicTo(10, 21, 12, 14, 19, 15)
           ..close();
         canvas.drawPath(pad, pen);
-        pen.color = plugin.color;
+        pen.color = kind.color;
         canvas.drawLine(const Offset(14, 24), const Offset(21, 24), pen);
         canvas.drawLine(
           const Offset(17.5, 20.5),
@@ -598,5 +582,5 @@ class _GlyphPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_GlyphPainter oldDelegate) => oldDelegate.plugin != plugin;
+  bool shouldRepaint(_GlyphPainter oldDelegate) => oldDelegate.kind != kind;
 }

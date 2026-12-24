@@ -60,6 +60,7 @@ int main(int argc, char **argv) {
         assert(shop.inventoryDialog("shopmode_buy") && shop.displayItems.front().id != 100);
     }
     unsigned videos = 0, frames = 0;
+    vector<int> counts;
     for (auto &[path, entry] : script.files) {
         if (!path.ends_with(".mpg"))
             continue;
@@ -69,12 +70,16 @@ int main(int argc, char **argv) {
             assert(movie.sample((i + 0.1) * 1000 / movie.fps, false));
         }
         assert(movie.finished && movie.frame > 0);
+        counts.push_back(movie.frame+1);
         frames += movie.frame + 1;
         ++videos;
     }
     assert(videos == 18);
     std::cout << "PASS Taskforce " << videos << " MPEG files, " << frames << " frames" << std::endl;
-    assert(frames == 3942);
+    // Per-file FFprobe frame counts. Some programs end with a B picture.
+    sort(counts.begin(),counts.end());
+    assert(counts==vector<int>({30,60,60,60,60,64,139,150,185,240,240,240,240,300,300,300,480,809}));
+    assert(frames == 3957);
     // The choices and expected counts below are specific to the publisher's
     // trial. No scenario names or exception tables belong to the plugin.
     for (int route = 0; route < 3; ++route) {

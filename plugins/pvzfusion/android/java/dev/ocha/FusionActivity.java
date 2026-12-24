@@ -37,9 +37,10 @@ public final class FusionActivity extends Activity {
     private static final String TAG = "FusionPlayer";
     private static final String METADATA = "b98fc5e84b2ce9716773c1ab0a18621991cabbb9bfd23156248371b030ad2563";
     private static final String ASSEMBLY = "e28041c9de2a36f884bd28f7ea16cd8635f7e68dd7cfab8968c3893408871c21";
-    private File archive;
+    private File expansionDir;
     private Thread preparation;
-    private boolean started, resumed, firstFrame, closing;
+    private enum Phase { STOPPED, STARTED, RESUMED }
+    private Phase phase = Phase.STOPPED;
     private AlertDialog exitDialog;
     private FrameLayout surface;
     private LinearLayout loading;
@@ -52,11 +53,11 @@ public final class FusionActivity extends Activity {
 
     // Unity resolves its expansion through these standard Android APIs.
     @Override public File getObbDir() {
-        return archive != null ? archive.getParentFile() : super.getObbDir();
+        return expansionDir != null ? expansionDir : super.getObbDir();
     }
 
     @Override public File[] getObbDirs() {
-        return archive != null ? new File[]{archive.getParentFile()} : super.getObbDirs();
+        return expansionDir != null ? new File[]{expansionDir} : super.getObbDirs();
     }
 
     private static ByteBuffer verified(File file, long size, String digest) throws IOException {
@@ -104,18 +105,18 @@ public final class FusionActivity extends Activity {
             long version = getPackageManager().getPackageInfo(getPackageName(), 0).getLongVersionCode();
             File target = new File(cache, "main." + version + "." + getPackageName() + ".obb");
             FusionArchive.build(recipe, data, getAssets(), target, percent ->
-                    runOnUiThread(() -> showStage("正在准备安卓资源  " + percent + "%", percent)));
-            runOnUiThread(() -> attach(target, plugin, root, dll));
+                    runOnUiThread(() -> showStage("正在准备资源 " + percent + "%", percent)));
+            runOnUiThread(() -> attach(cache, plugin, root, dll));
         } catch (Exception | LinkageError e) {
             runOnUiThread(() -> fail(e));
         }
     }
 
-    private void attach(File target, File plugin, File root, ByteBuffer dll) {
-        if (closing || isFinishing() || isDestroyed()) return;
+    private void attach(File cache, File plugin, File root, ByteBuffer dll) {
+        if (isFinishing() || isDestroyed()) return;
         try {
-            archive = target;
-            showStage("正在启动游戏，加载原版脚本和场景", -1);
+            expansionDir = cache;
+            showStage("正在加载游戏场景", -1);
             System.loadLibrary("il2cpp");
             if (!prepare(plugin.getAbsolutePath(), root.getAbsolutePath(), dll))
                 throw new IOException("无法初始化融合版运行库，请检查 ARM64 和 4 KB 内存页支持");
@@ -124,8 +125,8 @@ public final class FusionActivity extends Activity {
             mUnityPlayer = (View) player.getConstructor(android.content.Context.class).newInstance(this);
             surface.addView(mUnityPlayer, 0, new FrameLayout.LayoutParams(-1, -1));
             mUnityPlayer.requestFocus();
-            if (started) send("onStart", null, null);
-            if (resumed) send("onResume", null, null);
+            if (phase != Phase.STOPPED) send("onStart", null, null);
+            if (phase == Phase.RESUMED) send("onResume", null, null);
             if (hasWindowFocus()) send("windowFocusChanged", Boolean.TYPE, true);
             surface.postDelayed(this::watch, 150);
         } catch (Exception | LinkageError e) {
@@ -134,21 +135,23 @@ public final class FusionActivity extends Activity {
     }
 
     private void watch() {
-        if (closing || isFinishing() || isDestroyed()) return;
+        if (isFinishing() || isDestroyed()) return;
         int state = status();
         if (state < 0) {
             fail(new IOException("融合版脚本运行中断，请查看 Fusion64 日志"));
             return;
         }
-        if (!firstFrame && state == 1) {
-            firstFrame = true;
+        if (loading != null && state == 1) {
             surface.removeView(loading);
+            loading = null;
+            stage = null;
+            progress = null;
             Log.i(TAG, "Unity render loop started");
             setResult(RESULT_OK);
             ResultReceiver receiver = getIntent().getParcelableExtra("frame", ResultReceiver.class);
             if (receiver != null) receiver.send(1, null);
         }
-        surface.postDelayed(this::watch, firstFrame ? 1500 : 150);
+        surface.postDelayed(this::watch, loading == null ? 1500 : 150);
     }
 
     private void showStage(String text, int value) {
@@ -190,8 +193,7 @@ public final class FusionActivity extends Activity {
     }
 
     private void fail(Throwable e) {
-        if (closing || isFinishing() || isDestroyed()) return;
-        closing = true;
+        if (isFinishing() || isDestroyed()) return;
         Throwable error = e instanceof InvocationTargetException && e.getCause() != null ? e.getCause() : e;
         Log.e(TAG, "Game launch", error);
         setResult(RESULT_CANCELED, new Intent().putExtra("error", error.getMessage()));
@@ -211,24 +213,24 @@ public final class FusionActivity extends Activity {
 
     @Override public void onStart() {
         super.onStart();
-        started = true;
+        phase = Phase.STARTED;
         send("onStart", null, null);
     }
 
     @Override public void onResume() {
         super.onResume();
-        resumed = true;
+        phase = Phase.RESUMED;
         send("onResume", null, null);
     }
 
     @Override public void onPause() {
-        resumed = false;
+        phase = Phase.STARTED;
         send("onPause", null, null);
         super.onPause();
     }
 
     @Override public void onStop() {
-        started = false;
+        phase = Phase.STOPPED;
         send("onStop", null, null);
         super.onStop();
     }
@@ -263,20 +265,18 @@ public final class FusionActivity extends Activity {
     @Override public void onBackPressed() { confirmExit(); }
 
     private void confirmExit() {
-        if (closing || isFinishing() || isDestroyed()
+        if (isFinishing() || isDestroyed()
                 || (exitDialog != null && exitDialog.isShowing())) return;
         exitDialog = new AlertDialog.Builder(this)
-                .setMessage(firstFrame ? "返回 OchaChan？未保存的关卡进度可能丢失。" : "取消本次启动？")
+                .setMessage(loading == null ? "返回 OchaChan？未保存的进度将丢失。" : "取消启动？")
                 .setNegativeButton("继续", null)
                 .setPositiveButton("返回", (dialog, which) -> {
-                    closing = true;
                     setResult(RESULT_OK);
                     finish();
                 }).show();
     }
 
     @Override protected void onDestroy() {
-        closing = true;
         if (exitDialog != null) exitDialog.dismiss();
         if (preparation != null) preparation.interrupt();
         send("destroy", null, null);

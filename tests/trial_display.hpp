@@ -1,5 +1,6 @@
 #pragma once
 #include "engine.hpp"
+#include "frame_json.hpp"
 #include "android_output.hpp"
 #include <cassert>
 #include <set>
@@ -75,7 +76,7 @@ struct TrialDisplay {
             e.phase = OCHA_PHASE_UP;
             e.action = 120 + bus;
             int clicks = 0;
-            while (host.frameResponseJson(1, 0).find(targets[bus]) == std::string::npos) {
+            while (ocha::test::frameJson(host, 1, 0).find(targets[bus]) == std::string::npos) {
                 assert(++clicks <= 11);
                 host.dispatch(e);
             }

@@ -2,18 +2,17 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:file_selector/file_selector.dart';
-import 'package:path_provider/path_provider.dart';
+
+import 'document.dart';
 
 /// Use app-private thumbnails, never persist temporary document-provider paths.
-class CoverFiles {
+final class CoverFiles {
+  CoverFiles(String base) : _directory = Directory('$base/covers');
+
+  final Directory _directory;
   static final _thumbnail = RegExp(r'^\d+\.png$');
 
-  static Future<Directory> _directory() async {
-    final support = await getApplicationSupportDirectory();
-    return Directory('${support.path}/covers');
-  }
-
-  static Future<String?> pick() async {
+  Future<String?> pick() async {
     final source = await openFile(
       acceptedTypeGroups: const [
         XTypeGroup(
@@ -24,12 +23,17 @@ class CoverFiles {
       ],
     );
     if (source == null) return null;
-    if (await source.length() > 24 * 1024 * 1024) {
-      throw const FormatException('请选择小于 24 MB 的图片');
+    final ui.ImmutableBuffer buffer;
+    try {
+      if (await source.length() > 24 << 20) {
+        throw const FormatException('图片不能超过 24 MB');
+      }
+      buffer = await ui.ImmutableBuffer.fromUint8List(
+        await source.readAsBytes(),
+      );
+    } finally {
+      await releasePickedFile(source.path);
     }
-    final buffer = await ui.ImmutableBuffer.fromUint8List(
-      await source.readAsBytes(),
-    );
     final codec = await ui.instantiateImageCodecWithSize(
       buffer,
       getTargetSize: (w, h) => w > h
@@ -43,10 +47,9 @@ class CoverFiles {
           format: ui.ImageByteFormat.png,
         );
         if (data == null) throw const FormatException('无法读取图片');
-        final directory = await _directory();
-        await directory.create(recursive: true);
+        await _directory.create(recursive: true);
         final file = File(
-          '${directory.path}/${DateTime.now().microsecondsSinceEpoch}.png',
+          '${_directory.path}/${DateTime.now().microsecondsSinceEpoch}.png',
         );
         await file.writeAsBytes(data.buffer.asUint8List(), flush: true);
         return file.path;
@@ -58,12 +61,11 @@ class CoverFiles {
     }
   }
 
-  static Future<void> discard(String? path) async {
+  Future<void> discard(String? path) async {
     if (path == null) return;
     try {
-      final root = await _directory();
-      if (!path.startsWith('${root.path}/')) return;
-      final name = path.substring(root.path.length + 1);
+      if (!path.startsWith('${_directory.path}/')) return;
+      final name = path.substring(_directory.path.length + 1);
       if (!_thumbnail.hasMatch(name)) return;
       await File(path).delete();
     } on FileSystemException {

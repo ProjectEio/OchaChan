@@ -240,6 +240,7 @@ struct Runtime : Reader<Machine, Novel> {
         string name;
         if (!beginParse(env, name))
             return OCHA_API_ERROR;
+        const string path = ocha_data_dir(env);
         if (lower(name).ends_with(".dat")) {
             auto root = name.substr(0, name.rfind('/') + 1);
             auto list = ocha_list_files(env, ".dat");

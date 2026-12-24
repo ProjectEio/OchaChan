@@ -4,7 +4,6 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/models.dart';
-import '../core/store.dart';
 import '../core/theme.dart';
 
 String errorMessage(Object error, String action) => switch (error) {
@@ -175,54 +174,58 @@ class SectionTitle extends StatelessWidget {
 }
 
 class TouchSelector extends StatelessWidget {
-  const TouchSelector({super.key, required this.store});
-  final OchaStore store;
+  const TouchSelector({
+    super.key,
+    required this.preset,
+    required this.color,
+    required this.onChanged,
+  });
+  final TouchPreset preset;
+  final Color color;
+  final ValueChanged<TouchPreset> onChanged;
 
   @override
   Widget build(BuildContext context) => Row(
     children: [
-      for (final preset in TouchPreset.values) ...[
-        if (preset.index > 0) const SizedBox(width: 4),
-        Expanded(child: _segment(preset)),
+      for (final option in TouchPreset.values) ...[
+        if (option.index > 0) const SizedBox(width: 4),
+        Expanded(child: _segment(option)),
       ],
     ],
   );
 
-  Widget _segment(TouchPreset preset) {
-    final active = store.touchPreset == preset;
-    final color = active ? Colors.white : OchaPalette.secondary;
+  Widget _segment(TouchPreset option) {
+    final active = preset == option;
+    final foreground = active ? Colors.white : OchaPalette.secondary;
     const end = Radius.circular(32);
     const inner = Radius.circular(13);
     return Pressable(
       selected: active,
-      onTap: () {
-        store.selectionHaptic();
-        store.applyTouchPreset(preset);
-      },
+      onTap: () => onChanged(option),
       child: AnimatedContainer(
         duration: shortMotion,
         curve: Curves.easeOutCubic,
         decoration: BoxDecoration(
-          color: active ? store.accent.primary : OchaPalette.inset,
+          color: active ? color : OchaPalette.inset,
           borderRadius: BorderRadius.horizontal(
-            left: active || preset == TouchPreset.gamepad ? end : inner,
-            right: active || preset == TouchPreset.minimal ? end : inner,
+            left: active || option == TouchPreset.values.first ? end : inner,
+            right: active || option == TouchPreset.values.last ? end : inner,
           ),
         ),
         padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 4),
         child: Column(
           children: [
-            Icon(preset.icon, size: 19, color: color),
+            Icon(option.icon, size: 19, color: foreground),
             const SizedBox(height: 3),
             FittedBox(
               fit: BoxFit.scaleDown,
               child: Text(
-                preset.label,
+                option.label,
                 style: TextStyle(
                   fontSize: 13,
                   height: 1.25,
                   fontWeight: FontWeight.w700,
-                  color: color,
+                  color: foreground,
                 ),
               ),
             ),
@@ -363,17 +366,21 @@ class SearchBox extends StatelessWidget {
     required this.controller,
     required this.onChanged,
     this.onCancel,
+    this.autofocus = true,
   });
   final String hint;
   final TextEditingController controller;
   final ValueChanged<String> onChanged;
   final VoidCallback? onCancel;
+  final bool autofocus;
 
   @override
   Widget build(BuildContext context) {
     final field = TextField(
       controller: controller,
-      autofocus: true,
+      autofocus: autofocus,
+      autocorrect: false,
+      enableSuggestions: false,
       onChanged: onChanged,
       textInputAction: TextInputAction.search,
       onTapOutside: (_) => FocusScope.of(context).unfocus(),

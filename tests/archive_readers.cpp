@@ -4,6 +4,7 @@
 #include "plugins/ai6win/src/package.hpp"
 #include "plugins/cmvs/src/package.hpp"
 #include "plugins/giga/src/package.hpp"
+#include "gxp_fixture.hpp"
 #include "plugins/nekopack/src/package.hpp"
 #include "plugins/siglus/src/package.hpp"
 #include "plugins/stack/src/gpk_vfs.hpp"
@@ -685,21 +686,17 @@ int main(int argc, char **argv) {
                    ch.masterKey == 0x12345678u);
         }
 
-        // 11j. Giga GXP structured header
+        // 11j. GXP offsets are relative to the end of the variable-size directory.
         {
-            constexpr unsigned indexSize = 2 * 0x20;
-            constexpr unsigned dataOffset = 0x30 + indexSize;
-            string gxp = "GXP\0"s;
-            gxp.resize(dataOffset + 2);
-            put32(gxp, 0x18, 2);
-            put32(gxp, 0x1C, indexSize);
-            put64(gxp, 0x28, dataOffset);
+            auto gxp = gxp_fixture::bundle({{u"one.bin", "A"}, {u"part/two.bin", "BC"}});
+            const auto dataOffset = gxp.size() - 3;
             writeBin(tmp, gxp);
             pack = {};
             assert(ocha::pack::mountArchive<ocha::pack::mountGigaGxp>(tmp.string().c_str(), pack));
-            assert(pack.entries.size() == 1 && pack.entries[0].offset == 0x30 &&
-                   pack.entries[0].size == indexSize);
-            put32(gxp, 0x1C, indexSize - 1);
+            assert(pack.entries.size() == 2 && pack.entries[0].offset == dataOffset &&
+                   pack.entries[0].size == 1 && pack.entries[1].offset == dataOffset + 1 &&
+                   pack.entries[1].size == 2 && pack.entries[1].name == "part/two.bin");
+            put32(gxp, 0x1C, unsigned(dataOffset - 0x30 - 1));
             writeBin(tmp, gxp);
             pack = {};
             assert(!ocha::pack::mountArchive<ocha::pack::mountGigaGxp>(tmp.string().c_str(), pack));

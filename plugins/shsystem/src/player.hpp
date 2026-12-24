@@ -181,6 +181,7 @@ struct Runtime : Reader<Machine, Scenario> {
         string input;
         if (!beginParse(env, input))
             return OCHA_API_ERROR;
+        const string path = ocha_data_dir(env);
         auto full = path + "/" + input;
         if (lower(input).ends_with(".hst")) {
             registerLooseAsset(arc, input, full);

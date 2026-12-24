@@ -4,7 +4,7 @@
 
 ## 申请开发者证书
 
-使用 Python 3.12 及以上版本，在 SDK 解压目录运行以下命令。把密钥目录放在只有本人可以访问、不会同步到 Git 的位置。
+使用 Python 3.12 及以上版本，在 SDK 解压目录运行以下命令。请将 `tools/signing.py` 和 `tools/plugin_manifest.py` 保留在同一目录。把密钥目录放在只有本人可以访问、不会同步到 Git 的位置。
 
 ```powershell
 python -m pip install "cryptography>=41"
@@ -18,7 +18,11 @@ python tools/signing.py keygen "$HOME/.ocha-developer"
 | 引擎插件 | `kind=engine` | `OCHA_ENGINE` |
 | 功能插件 | `kind=plugin` | `OCHA_EXTENSION` |
 
-插件 ZIP 根目录需有 UTF-8 的 `ocha.ini` 和 `<id>.so`，可另含同目录依赖库及 `assets/`。不允许外部 `path`、重复字段、路径跳转和链接。最多 512 项，展开后不超过 32 MiB。以功能插件为例，清单可以写成
+插件 ZIP 根目录需有 UTF-8 的 `ocha.ini` 和 `<id>.so`，可另含同目录依赖库及 `assets/`。不允许外部 `path`、路径跳转和链接。最多 512 项，展开后不超过 32 MiB。
+
+ID 以小写英文字母开头，最多 60 个字符，可含小写英文字母、数字、连字符和下划线。`auto` 和 `direct` 是保留字。清单每行写一个 `字段=值`，字段名两侧不能有空白，同一字段只能出现一次。值里可以包含等号。
+
+以下是功能插件的最小清单。
 
 ```ini
 id=example

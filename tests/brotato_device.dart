@@ -47,8 +47,8 @@ Future<void> main() async {
     DeviceOrientation.landscapeLeft,
   ]);
   await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
-  await Engine.initialize();
-  final store = Engine.storage;
+  final engine = await Engine.open(developerMode: true);
+  final store = engine.storage;
   final results = File('${store.base}/brotato-results');
   void log(String line) =>
       results.writeAsStringSync('$line\n', mode: FileMode.append, flush: true);
@@ -62,14 +62,13 @@ Future<void> main() async {
       store.install('${store.base}/$plugin.zip');
     }
     if (runtimeFiles().isNotEmpty) throw StateError('Eager load on install');
-    final info = await Engine.inspect(
+    final info = await engine.inspect(
       '${store.base}/Brotato.pck',
       engines: engines,
     );
-    if (info == null) throw StateError('Missing preview');
     final previous = File('${store.base}/brotato-id');
     if (!previous.existsSync()) {
-      final game = await Engine.importGame(info, (_, _, _) {});
+      final game = await engine.importGame(info);
       if (game['engine_id'] != 'brotato' || game['playable'] != 'yes') {
         throw StateError('Import $game');
       }
@@ -80,7 +79,7 @@ Future<void> main() async {
     if (runtimeFiles().isNotEmpty) throw StateError('Eager load on import');
     GameCanvas? disabled;
     try {
-      disabled = await GameCanvas.open(id, const [], log);
+      disabled = await GameCanvas.open(engine, id, const [], log);
     } catch (error) {
       log('DISABLED $error');
     }
@@ -89,7 +88,7 @@ Future<void> main() async {
       throw StateError('Disabled plugin started');
     }
     log('PASS no runtime on install, import or disabled launch');
-    final (headless, _) = await Engine.start(id, engines);
+    final (headless, _) = await engine.start(id, engines);
     try {
       if (runtimeFiles().isNotEmpty) throw StateError('Loaded without surface');
       log('PASS no runtime before first surface');
@@ -97,7 +96,7 @@ Future<void> main() async {
       await headless.send(const SessionEvent(NativeEvent.stop));
     }
     for (int i = 0; i < 2; i++) {
-      final view = await GameCanvas.open(id, engines, log);
+      final view = await GameCanvas.open(engine, id, engines, log);
       try {
         if (view.playerEntry != null || view.textureId == null) {
           throw StateError('Expected native game texture');

@@ -290,13 +290,11 @@ struct Runtime : Reader<Machine, Book> {
     Runtime() : Reader("shiinario") {}
     static int index(ocha_session);
     int onParse(ocha_session env) {
-        stop();
-        entry = ocha_get(env, OCHA_FIELD_ENTRY);
-        if (!ocha_valid_path(entry.c_str()))
+        if (!beginParse(env, entry))
             return OCHA_API_ERROR;
         if (!lower(entry).ends_with(".txt"))
             return index(env);
-        path = ocha_data_dir(env);
+        const string path = ocha_data_dir(env);
         auto dir = entry.substr(0, entry.rfind('/') + 1);
         string base = dir;
         if (lower(dir).ends_with("/p/") || lower(dir) == "p/")

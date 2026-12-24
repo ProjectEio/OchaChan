@@ -20,6 +20,7 @@ struct Sprite {
     bool hidden = false, flipY = false;
     unsigned cells = 1, cell = 0;
     unsigned interval = 0, loop = 3;
+    u32 tint = 0xffffff;
     unsigned frame(u64 elapsed) const {
         if (!interval || cells < 2 || loop >= 3) return cell;
         auto n = elapsed / interval;

@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart' as zip;
@@ -10,11 +9,7 @@ import 'package:ocha_engine/core/storage.dart';
 void main() {
   test('Direct game import preserves original files and compound extensions', () async {
     final tmp = Directory.systemTemp.createTempSync('ocha-files-');
-    final port = ReceivePort();
-    addTearDown(() {
-      port.close();
-      tmp.deleteSync(recursive: true);
-    });
+    addTearDown(() => tmp.deleteSync(recursive: true));
     final storage = Storage(tmp.path, developerMode: true);
     storage.install('build/plugins/pico8-win.zip');
     for (final ext in Storage.gameExtensions.skip(1)) {
@@ -32,7 +27,7 @@ void main() {
       expect(info.name, '原版游戏');
       expect(info.totalBytes, data.length);
       expect(info.fileCount, 1);
-      final report = await storage.importGame(info, port.sendPort);
+      final report = await storage.importGame(info);
       if (ext == 'p8') expect(report['engine_id'], 'pico8');
       final game = storage.game(report['id']!);
       final stored = File('$game/data/$name').readAsBytesSync();
@@ -55,11 +50,7 @@ void main() {
   });
   test('Standalone story files use the enabled plugin declarations', () async {
     final tmp = Directory.systemTemp.createTempSync('ocha-scenarios-');
-    final port = ReceivePort();
-    addTearDown(() {
-      port.close();
-      tmp.deleteSync(recursive: true);
-    });
+    addTearDown(() => tmp.deleteSync(recursive: true));
     final base = tmp.path;
     final storage = Storage(base, developerMode: true);
     const examples = {
@@ -70,14 +61,14 @@ void main() {
     };
     for (final ext in examples.keys) {
       final (id, script) = examples[ext]!;
-      expect(storage.importExtensions, isNot(contains(ext)));
+      expect(await storage.importExtensions(), isNot(contains(ext)));
       storage.install('build/plugins/$id-win.zip');
-      expect(storage.importExtensions, contains(ext));
+      expect(await storage.importExtensions(), contains(ext));
       final name = 'First.$ext';
       final original = File('$base/$name')..writeAsStringSync(script);
       final info = await storage.inspect(original.path);
       expect(info.name, 'First');
-      final result = await storage.importGame(info, port.sendPort);
+      final result = await storage.importGame(info);
       expect(result['engine_id'], id);
       expect(result['playable'], 'yes', reason: result['reason']);
       final dir = storage.game(result['id']!);
@@ -87,17 +78,13 @@ void main() {
 
   test('Plugin-declared original files and ZIP project containers', () async {
     final tmp = Directory.systemTemp.createTempSync('ocha-extensions-');
-    final port = ReceivePort();
-    addTearDown(() {
-      port.close();
-      tmp.deleteSync(recursive: true);
-    });
+    addTearDown(() => tmp.deleteSync(recursive: true));
     final storage = Storage(tmp.path, developerMode: true);
-    expect(storage.importExtensions, isNot(contains('py')));
+    expect(await storage.importExtensions(), isNot(contains('py')));
     for (final id in ['pygame', 'construct']) {
       storage.install('build/plugins/$id-win.zip');
     }
-    expect(storage.importExtensions, containsAll(['py', 'c3p']));
+    expect(await storage.importExtensions(), containsAll(['py', 'c3p']));
     final script = File(tmp.path + '/One.PY')
       ..writeAsStringSync('''
 import pygame
@@ -113,7 +100,7 @@ while True:
 ''');
     final info = await storage.inspect(script.path);
     expect(info.name, 'One');
-    final game = await storage.importGame(info, port.sendPort);
+    final game = await storage.importGame(info);
     expect(game['engine_id'], 'pygame');
     expect(game['entry'], 'One.PY');
     expect(game['playable'], 'yes', reason: game['reason']);
@@ -142,7 +129,7 @@ while True:
     final preview = await storage.inspect(file.path);
     expect(preview.name, 'Two');
     expect(preview.fileCount, 4);
-    final report = await storage.importGame(preview, port.sendPort);
+    final report = await storage.importGame(preview);
     expect(report['engine_id'], 'construct');
     expect(report['entry'], 'project.c3proj');
     expect(report['playable'], 'yes', reason: report['reason']);

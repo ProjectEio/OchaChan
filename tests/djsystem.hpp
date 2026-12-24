@@ -1,4 +1,5 @@
 #pragma once
+#include "frame_json.hpp"
 namespace native_scenarios {
 static string djSpt(string_view script) {
     string out = "DJCODE NLINE-NO-ENCODE\n";
@@ -186,7 +187,7 @@ static void playDjSystem(ocha::Engine &host, const fs::path &root) {
         game.check("djsystem", i < 3);
         if (i >= 3)
             continue;
-        auto firstFrame = host.frameResponseJson(1, 0);
+        auto firstFrame = ocha::test::frameJson(host, 1, 0);
         assert(firstFrame.find("First train") != string::npos);
         game.expect("Enter", "East");
         game.key("F5");

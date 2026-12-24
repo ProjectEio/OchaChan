@@ -1,5 +1,7 @@
 #pragma once
+#include <bit>
 namespace native_scenarios {
+#include "ism_fixture.hpp"
 static void playIsm(ocha::Engine &host, const fs::path &root) {
     auto push = [](unsigned n) { return char(0x30) + little(n); };
     auto literal = [](string raw, bool wide = false) {
@@ -81,6 +83,36 @@ static void playIsm(ocha::Engine &host, const fs::path &root) {
             game.stop();
         }
     }
+    // Mixed comparisons must produce an integer that JZ can consume.
+    {
+        Game game(host, root / "compare");
+        auto real = [](double value) {
+            auto bits = bit_cast<uint64_t>(value);
+            return char(0x32) + little(unsigned(bits)) + little(unsigned(bits >> 32));
+        };
+        struct Check {
+            string expression;
+            bool expected;
+        };
+        const Check checks[] = {
+            {push(0x7fffffff) + real(2147483647.0) + char(0x16), true},
+            {real(-1.5) + push(0xffffffff) + char(0x17), false},
+            {push(0x80000000) + real(-2147483647.5) + char(0x18), true},
+            {push(0) + real(-0.0) + char(0x19), false},
+            {real(0.5) + real(0.5) + char(0x1a), true},
+            {push(1) + push(0) + char(0x1b), false},
+        };
+        const auto yes = show("True"), no = show("False");
+        string code;
+        for (const auto &check : checks)
+            code += check.expression + char(0x21) + little(unsigned(10 + yes.size())) + yes +
+                    char(0x20) + little(unsigned(5 + no.size())) + no;
+        game.add("SYSTEM.ISM", module(code + char(0x2f)));
+        game.check("ism", true);
+        for (const auto &check : checks)
+            game.expect("Enter", check.expected ? "True" : "False");
+        game.stop();
+    }
     // SWITCH is relative to the instruction. The second JMP (0x24) skips
     // the default arm and must execute even when there is a single block.
     for (int i = 0; i < 11; ++i) {
@@ -113,6 +145,18 @@ static void playIsm(ocha::Engine &host, const fs::path &root) {
             game.expect("Enter", i < 2 ? "Matched" : "Default");
             game.expect("Enter", "Finished");
             game.expect("Enter", "剧本已结束");
+            game.stop();
+        }
+    }
+    for (int i = 0; i <= 20; ++i) {
+        Game game(host, root / ("units" + to_string(i)));
+        game.add("Entry.ism", ism_fixture::start(i));
+        game.add("Art.isa", ism_fixture::data(i));
+        game.check("ism", !i);
+        if (!i) {
+            game.expect("Enter", "Landing");
+            game.key("F5");
+            game.expect("F9", "Landing");
             game.stop();
         }
     }

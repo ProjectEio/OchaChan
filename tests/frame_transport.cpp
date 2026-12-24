@@ -1,5 +1,6 @@
 #include "bridge.hpp"
 #include "engine.hpp"
+#include "frame_json.hpp"
 #include <algorithm>
 #include <array>
 #include <condition_variable>
@@ -51,10 +52,22 @@ void measure(const char *scenario, const char *mode, Run run) {
 void frames(const string &plugin, const string &root) {
     Engine game("", &plugin);
     game.open(root);
-    game.frameResponseJson(1);
+    assert(game.viewWidth() == 1280 && game.viewHeight() == 720);
     FrameBuffer out{};
+    test::FrameDecoder decoder;
+    decoder.nextJson(game, 1);
+    int firstWindow, secondWindow;
+    game.setSurface(&firstWindow, 960, 540);
+    assert(game.viewWidth() == 960 && game.viewHeight() == 540);
+    assert(game.framePacket(out) == Animating);
+    game.setSurface(&firstWindow, 1920, 1080);
+    game.setSurface(&secondWindow, 0, 900);
+    assert(game.viewWidth() == 1920 && game.viewHeight() == 900);
+    assert(game.framePacket(out) == Animating);
+    game.setSurface(nullptr, 0, 0);
+    assert(game.viewWidth() == 1920 && game.viewHeight() == 900);
     auto compare = [&](const char *name) {
-        measure(name, "snapshot", [&](float dt) { return game.frameResponseJson(1, dt).size(); });
+        measure(name, "decoded-json", [&](float dt) { return decoder.nextJson(game, 1, dt).size(); });
         measure(name, "packet", [&](float dt) { game.framePacket(out, dt); return out.length; });
     };
     assert(game.framePacket(out) == Animating && !out.data && !out.length);
@@ -85,6 +98,7 @@ void frames(const string &plugin, const string &root) {
     assert(game.framePacket(out) == (Animating | FontChanged | PanelValues));
     const array<uint8_t, 16> cleared{};
     assert(!memcmp(out.data, cleared.data(), cleared.size()));
+    assert(game.framePacket(out) == Animating && !out.length);
     ocha_release(out.data);
 }
 

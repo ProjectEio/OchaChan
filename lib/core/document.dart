@@ -28,6 +28,24 @@ typedef _Copy = int Function(
   Pointer<NativeFunction<_Progress>>,
 );
 
+// Only Android picker results can own an open descriptor or a cache file.
+Future<void> releasePickedFile(String path) async {
+  if (!Platform.isAndroid) return;
+  final doc = PickedArchive.parse(path);
+  if (doc != null) {
+    doc.release();
+    return;
+  }
+  final file = File(path);
+  if (!file.parent.path.split('/').last.startsWith('ocha-picked-')) return;
+  try {
+    await file.delete();
+    await file.parent.delete();
+  } on FileSystemException {
+    // Android may already have evicted this cache file.
+  }
+}
+
 /// Only a picker-owned URI can grant a document handle. It never gets persisted.
 class PickedArchive {
   const PickedArchive(this.fd, this.length, this.name);
@@ -101,13 +119,13 @@ class DocumentHandle extends zip.AbstractFileHandle {
         int Function(int, Pointer<Uint8>, int, int)
       >('pread64');
   static const capacity = 32 * 1024;
-  final _scratch = malloc<Uint8>(capacity);
+  Pointer<Uint8> _scratch = malloc<Uint8>(capacity);
   @override
   int position = 0;
   @override
   int get length => source.length;
   @override
-  bool isOpen = true;
+  bool get isOpen => _scratch != nullptr;
   @override
   int readInto(Uint8List buffer, [int? length]) {
     if (!isOpen || position < 0) throw StateError('无效的 ZIP 读取位置');
@@ -135,7 +153,8 @@ class DocumentHandle extends zip.AbstractFileHandle {
   Future<void> close() async => closeSync();
   @override
   void closeSync() {
-    if (isOpen) malloc.free(_scratch);
-    isOpen = false;
+    if (!isOpen) return;
+    malloc.free(_scratch);
+    _scratch = nullptr;
   }
 }

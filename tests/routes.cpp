@@ -19,7 +19,8 @@ static Project g_project{};
 static ResourceTable g_res{};
 static ScriptBook g_book{};
 static LzmaLibrary g_lzma{};
-static ScenarioPlayer g_player{};
+static Bank g_bank{};
+static ScenarioPlayer g_player{g_bank};
 static u32 g_routes = 0, g_shortest = ~0u, g_longest = 0;
 
 static void walk(u32 lines) {
@@ -40,14 +41,14 @@ static void walk(u32 lines) {
     if (!g_player.story.selection)
         std::printf("First choice after %u lines\n", lines);
     const Story split = g_player.story;
-    const Bookmark bookmark = g_player.save;
     for (int i = 0; i < split.choices; ++i) {
         g_player.story = split;
-        g_player.save = bookmark;
         assert(*g_book.rows[g_player.story.pc + i].text && g_player.choose(g_book, g_res, i));
-        g_player.save.line = g_player.story.pc;
+        const auto bookmark = g_player.bookmark(g_book);
         const Row *expected = g_player.story.line;
-        assert(g_player.begin(g_book, g_res, true) && g_player.story.line == expected);
+        assert(g_player.restore(g_book, g_res, bookmark));
+        assert(g_player.story.line == expected && g_player.story.pc == bookmark.line);
+        assert(g_player.story.decisions == bookmark.decisions);
         walk(lines);
     }
 }
@@ -113,7 +114,7 @@ int main(int argc, char **argv) {
     g_res.table = static_cast<Ref *>(g_arena.alloc((ResourceTable::kMask + 1u) * sizeof(Ref)));
     assert(g_book.load(g_arena, g_files, g_project, g_res, g_lzma, &stubHost));
     assert(g_lzma.loaded());
-    assert(g_player.begin(g_book, g_res, false));
+    assert(g_player.begin(g_book, g_res));
     walk(0);
     std::printf("Utage C++20: %d sheets, %d rows, %u branch routes, %u-%u dialogue stops\n",
                 g_book.sheetCount, g_book.rowCount, g_routes, g_shortest, g_longest);

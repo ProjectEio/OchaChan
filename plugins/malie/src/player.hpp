@@ -189,6 +189,7 @@ struct Runtime : Reader<Machine, Scenario> {
     int onParse(ocha_session env) {
         if (!beginParse(env, entry))
             return OCHA_API_ERROR;
+        const string path = ocha_data_dir(env);
         if (!lower(entry).ends_with(".mls"))
             return ocha_index_only(env, "Malie 需要独立的 MalieScenario 剧本");
         auto list = ocha_list_files(env, ".mls");

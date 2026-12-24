@@ -234,15 +234,14 @@ struct Machine {
 struct Runtime : Reader<Machine> {
     Runtime() : Reader("vnmaker") {}
     int onParse(ocha_session env) {
-        stop();
-        string selected = ocha_get(env, OCHA_FIELD_ENTRY);
-        if (!ocha_valid_path(selected.c_str()))
+        string selected;
+        if (!beginParse(env, selected))
             return OCHA_DECLINED;
         auto pos = lower(selected).rfind("data/");
         if (pos == selected.npos)
             return OCHA_DECLINED;
         string root = selected.substr(0, pos);
-        path = ocha_data_dir(env);
+        const string path = ocha_data_dir(env);
         for (auto ext :
              {".json", ".json.js", ".png", ".jpg", ".webp", ".bmp", ".jpeg", ".ogg", ".wav"}) {
             auto files = ocha_list_files(env, ext);

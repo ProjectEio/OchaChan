@@ -80,7 +80,7 @@ class SettingsScreen extends StatelessWidget {
               contentPadding: EdgeInsets.zero,
               leading: const Icon(Icons.sports_esports_outlined),
               title: const Text('按键布局', style: titleStyle),
-              subtitle: Text(store.touchPreset.label, style: noteStyle),
+              subtitle: Text(store.touchLayout.preset.label, style: noteStyle),
               trailing: const Icon(Icons.chevron_right_rounded),
               onTap: () {
                 final preview = OchaContainer(
@@ -91,17 +91,11 @@ class SettingsScreen extends StatelessWidget {
                   accentColor: store.accent.primary,
                   profile: ContainerProfile()..inputMode = InputMode.preset,
                 );
-                Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => ListenableBuilder(
-                      listenable: store,
-                      builder: (_, _) => RuntimeStageScreen(
-                        container: preview,
-                        store: store,
-                        design: true,
-                      ),
-                    ),
-                  ),
+                openContainerStage(
+                  context,
+                  store,
+                  preview,
+                  mode: StageMode.defaults,
                 );
               },
             ),

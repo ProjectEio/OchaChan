@@ -1,4 +1,5 @@
 #include "engine.hpp"
+#include "frame_json.hpp"
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -28,7 +29,7 @@ int main(int argc, char **argv) try {
 #ifdef __ANDROID__
         if (!ready) throw runtime_error(info);
         host.open(dir.path().string());
-        auto frame = host.frameResponseJson(1);
+        auto frame = ocha::test::frameJson(host, 1);
         if (frame.find("[\"open_player\",\"Sample/SEEN.TXT\",\"reallive\"]") == string::npos)
             throw runtime_error("Missing RealLive launch " + frame);
         ofstream(dir.path() / "launch.txt") << "Sample/SEEN.TXT";

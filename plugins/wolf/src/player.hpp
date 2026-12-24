@@ -314,7 +314,7 @@ struct Runtime : Reader<Machine> {
             return ocha_index_only(env, "尚未支持 Data.wolf 封装的游戏");
         auto root = file.substr(0, file.size() - suffix.size());
         entry = string(suffix);
-        path = ocha_data_dir(env);
+        const string path = ocha_data_dir(env);
         for (auto ext : {".dat", ".mps", ".bmp", ".png", ".jpg", ".webp", ".ogg", ".wav"}) {
             auto list = ocha_list_files(env, ext);
             char name[1025];

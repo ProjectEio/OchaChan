@@ -2,13 +2,26 @@
 #include "player.hpp"
 #include "runtime/reader.hpp"
 namespace gem {
-using BaseReader = ocha::playback::Reader<Player, Game, struct Runtime>;
+struct Display : ocha::playback::Stage {
+    void scene(const Game &arc,const Player &p,const Shot &before,float progress,
+               u64 elapsed=0,u64 previousTime=0){
+        struct Frame {
+            ocha::playback::Scene scene;
+            float width, height;
+        };
+        Frame frame{p.scene.project(elapsed,p.width,p.height),p.width,p.height};
+        auto previous=before.project(previousTime,p.width,p.height);
+        ocha::playback::Stage::scene(arc,frame,previous,progress,elapsed,previousTime);
+    }
+};
+using BaseReader = ocha::playback::Reader<Player, Game, struct Runtime, ocha::playback::Saves,
+                                         ocha::playback::Sound, Display>;
 struct Runtime : BaseReader {
     Runtime() : BaseReader("gem") {}
     unique_ptr<Movie> movie;
     array<u32, 6> events{};
     array<bool, 6> intro{};
-    bool paused = false, complete = false, fault = false;
+    bool complete = false;
     u32 lastPage = 0;
     void clearTracks() {
         events = {};
@@ -38,25 +51,29 @@ struct Runtime : BaseReader {
         events = {};
         intro = {};
         lastPage = 0;
-        paused = complete = fault = false;
+        complete = false;
         entry = ocha_get(h, OCHA_FIELD_ENTRY);
         if (!ocha_valid_path(entry.c_str()))
             return OCHA_API_ERROR;
-        path = string(ocha_data_dir(h)) + "/";
+        const string path = string(ocha_data_dir(h)) + "/";
         auto dir = entry.substr(0, entry.rfind('/') + 1);
-        auto source = sibling(h, dir, "scene.db6");
-        auto cfg = sibling(h, dir, "system.db3");
-        if (!lower(entry).ends_with(".db6")) {
-            if (!hasAxrHeader((path + entry).c_str()))
-                return ocha_index_only(h, "GEM 资源包结构不完整或版本不支持");
-            if (source.empty())
-                return ocha_index_only(h, "已读取 GEM AXRe 文件头，缺少同目录 scene.db6");
-        }
-        if (source.empty() || cfg.empty())
-            return ocha_index_only(h, "GEM 需要同目录唯一的 scene.db6 和 system.db3");
-        entry = source;
-        if (!arc.database(path + cfg, true) || !arc.database(path + source, false))
+        auto modern = sibling(h, dir, "scene.db6");
+        auto classic = sibling(h, dir, "scene.db");
+        if (entry != modern && entry != classic && !hasAxrHeader((path + entry).c_str()))
+            return ocha_index_only(h, "GEM 资源包结构不完整或版本不支持");
+        if (modern.empty() && classic.empty())
+            return ocha_index_only(h, "已读取 GEM AXRe 文件头，缺少唯一的场景库 scene.db6 或 scene.db");
+        if (!modern.empty() && !classic.empty())
+            return ocha_index_only(h, "GEM 需要同目录唯一的场景库 scene.db6 或 scene.db");
+        bool legacy = !classic.empty();
+        entry = legacy ? classic : modern;
+        auto cfg = sibling(h, dir, legacy ? "system.db" : "system.db3");
+        if (cfg.empty())
+            return ocha_index_only(h, legacy ? "GEM 缺少唯一的 system.db" : "GEM 缺少唯一的 system.db3");
+        if (!arc.database(path + cfg, true) || !arc.database(path + entry, false))
             return ocha_index_only(h, arc.error.c_str());
+        if (legacy != (arc.version == 100))
+            return ocha_index_only(h, "GEM 场景库与系统库版本不匹配");
         for (auto ext : {".png", ".bmp", ".jpg", ".jpeg", ".wav", ".ogg", ".mpg", ".mpeg"}) {
             auto names = ocha_list_files(h, ext);
             char rel[1025];
@@ -72,13 +89,12 @@ struct Runtime : BaseReader {
         if (!Player::verify(arc))
             return ocha_index_only(h, arc.error.c_str());
         title = arc.gameTitle.empty() ? ocha_get(h, OCHA_FIELD_TITLE) : arc.gameTitle;
-        ocha_set(h, OCHA_FIELD_RUNTIME, "GEM scene.db6");
+        ocha_set(h, OCHA_FIELD_RUNTIME, legacy ? "GEM scene.db" : "GEM scene.db6");
         if (!arc.gameTitle.empty())
             ocha_set(h, OCHA_FIELD_TITLE, title.c_str());
         return OCHA_READY;
     }
     void failure(const char *s) {
-        fault = true;
         message(s);
         clearTracks();
         titleScreen();
@@ -176,7 +192,7 @@ struct Runtime : BaseReader {
     bool extraAction(int action) {
         if (action == OCHA_ACT_QLOAD)
             lastPage = 0;
-        if (!atTitle && panel == ocha::playback::Panel::None && !hidden && !automatic &&
+        if (reading() && !hidden && !automatic &&
             action == OCHA_ACT_CONFIRM && player.page == Page::Text && !complete &&
             elapsed < player.layout.end) {
             complete = true;
@@ -185,7 +201,7 @@ struct Runtime : BaseReader {
         return false;
     }
     bool customFrame(float, bool &playing) {
-        if (atTitle || paused || panel != ocha::playback::Panel::None)
+        if (inBackground || !reading())
             return false;
         if (!updateAudio(playing)) {
             failure("GEM 音频循环段无法解码");
@@ -193,13 +209,13 @@ struct Runtime : BaseReader {
         }
         if (player.delay && elapsed >= player.delay)
             next();
-        playing |= player.delay > 0 ||
+        playing |= player.delay > 0 || player.scene.moving(elapsed) ||
                    (player.page == Page::Text && !complete && elapsed < player.layout.end);
         return false;
     }
 
     bool customScreen() {
-        if (atTitle || panel != ocha::playback::Panel::None || player.page == Page::Choice)
+        if (!reading() || player.page == Page::Choice)
             return false;
         if (movie) {
             if (stage.ready) {
@@ -252,18 +268,6 @@ struct Runtime : BaseReader {
                   y + line * size * 1.22f - size * .45f, size * .45f, size, accent);
         }
         return true;
-    }
-    int onPause(ocha_session h, ocha_event e) {
-        paused = true;
-        return BaseReader::onPause(h, e);
-    }
-    int onResume(ocha_session h, ocha_event e) {
-        paused = false;
-        return BaseReader::onResume(h, e);
-    }
-    int onFrame(ocha_session, ocha_event e) {
-        draw(paused || !isfinite(e->dt) ? 0.f : clamp(e->dt, 0.f, .2f));
-        return 0;
     }
     int onStop(ocha_session, ocha_event) {
         movie.reset();

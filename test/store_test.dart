@@ -6,6 +6,8 @@ import 'package:ocha_engine/core/models.dart';
 import 'package:ocha_engine/core/store.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'support/test_engine.dart';
+
 OchaContainer item(String id, String name) => OchaContainer(
   id: id,
   name: name,
@@ -15,56 +17,277 @@ OchaContainer item(String id, String name) => OchaContainer(
 );
 
 void main() {
-  test('Import details survive settings edits without storing the selected path', () {
-    final game = OchaContainer.fromImport({
-      'id': 'g-1',
-      'title': 'Book',
-      'entry': 'story.ink',
-      'engine_id': 'ink',
-      'engine': 'Ink',
-      'playable': 'yes',
-      'reason': '',
-      'path': '/temporary/archive.zip',
-    }, Colors.blue);
-    final restored = OchaContainer.fromJson(jsonDecode(jsonEncode(game)));
-    expect(restored.recognition, {'engine': 'Ink', 'engine_id': 'ink', 'playable': 'yes'});
-    expect(restored.importStatus, 'Ink · 入口已验证');
-    expect(restored.profile.direction, ScreenDirection.landscape);
-    expect(restored.profile.ratio, ViewRatio.wide);
-    expect(jsonEncode(restored), isNot(contains('/temporary/')));
-    expect(item('g-2', 'Other').importStatus, '未识别引擎');
+  test(
+    'Only changed preferences notify and unset overrides are omitted',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final store = OchaStore(TestEngine(), preferences: prefs);
+      addTearDown(store.dispose);
+      var changes = 0;
+      store.addListener(() => changes++);
+      store.setSort(store.sort);
+      store.setHaptics(store.haptics);
+      expect(store.touchLayout.reset(), same(store.touchLayout));
+      expect(changes, 0);
+      store.addContainer(item('g-1', 'Book'));
+      expect(changes, 1);
+      final state = jsonDecode(prefs.getString('ocha.ui.v1')!) as Map;
+      expect(state.keys, isNot(contains('pluginScopes')));
+      final saved = state['items'].single as Map;
+      expect(saved.keys, isNot(contains('coverPath')));
+      expect((saved['profile'] as Map).keys, isNot(contains('haptics')));
+      final restored = OchaStore(TestEngine(), preferences: prefs);
+      addTearDown(restored.dispose);
+      final book = restored.allContainers.single;
+      expect(book.favorite, isFalse);
+      expect(book.profile.haptics, isNull);
+      expect(book.profile.bindings, isEmpty);
+    },
+  );
+
+  test(
+    'Import details survive settings edits without storing the selected path',
+    () {
+      final game = OchaContainer.fromImport({
+        'id': 'g-1',
+        'title': 'Book',
+        'entry': 'story.ink',
+        'engine_id': 'ink',
+        'engine': 'Ink',
+        'playable': 'yes',
+        'runtime': 'WebView',
+        'reason': '',
+        'path': '/temporary/archive.zip',
+      }, Colors.blue);
+      final saved = jsonDecode(jsonEncode(game));
+      saved['recognition']['path'] = '/temporary/old-entry';
+      final restored = OchaContainer.fromJson(saved);
+      expect(restored.recognition, {
+        'engine': 'Ink',
+        'engine_id': 'ink',
+        'playable': 'yes',
+      });
+      expect(restored.importStatus, 'Ink · 入口已验证');
+      expect(restored.profile.direction, ScreenDirection.landscape);
+      expect(restored.profile.ratio, ViewRatio.wide);
+      expect(jsonEncode(restored), isNot(contains('/temporary/')));
+      expect(item('g-2', 'Other').importStatus, '未识别引擎');
+    },
+  );
+
+  test(
+    'Unknown preferences leave unrelated settings and valid positions intact',
+    () async {
+      SharedPreferences.setMockInitialValues({
+        'ocha.ui.v1': jsonEncode({
+          'items': [item('g-1', 'Book')],
+          'sort': 'obsolete',
+          'accent': 'obsolete',
+          'preset': 'minimal',
+          'opacity': 10,
+          'haptics': false,
+          'positions': {
+            'minimal': {
+              'a': [-1, 2],
+              'b': ['x', 0],
+              'deleted': [0.1, 0.1],
+            },
+            'novel': {
+              'menu': [0.96, 0.8],
+            },
+          },
+        }),
+      });
+      final store = OchaStore(
+        TestEngine(),
+        preferences: await SharedPreferences.getInstance(),
+      );
+      addTearDown(store.dispose);
+      expect(store.sort, ShelfSort.recent);
+      expect(store.allContainers.single.id, 'g-1');
+      expect(store.haptics, isFalse);
+      expect(store.touchLayout.preset, TouchPreset.minimal);
+      expect(store.touchOpacity, 1);
+      expect(store.touchLayout.toJson()['positions'], {
+        'minimal': {
+          'a': [0, 1],
+        },
+      });
+      expect(
+        identical(
+          store.touchLayout.buttons.last,
+          store.touchLayout.buttons.last,
+        ),
+        isTrue,
+      );
+      expect(
+        store.touchLayout.buttons.last.position(false),
+        const Offset(.75, .86),
+      );
+    },
+  );
+
+  test(
+    'Preset layouts store only changed positions and preserve snapshots',
+    () {
+      const layout = PresetLayout(TouchPreset.minimal);
+      final button = layout.buttons.last;
+      expect(layout.move(button.id, 0, 0), same(layout));
+      expect(layout.reset(), same(layout));
+      expect(layout.select(layout.preset), same(layout));
+      final moved = layout.move(button.id, .125, 0);
+      expect(moved.buttons.last.x, .875);
+      expect(moved.buttons.first, same(layout.buttons.first));
+      expect(layout.buttons.last, same(button));
+      final saved = moved.select(TouchPreset.novel).move('auto', .2, 0);
+      final restored = ContainerProfile.fromJson(jsonDecode(jsonEncode(saved)))
+          .layout!;
+      expect(restored.preset, TouchPreset.novel);
+      expect(restored.buttons.first.x, closeTo(.24, 1e-12));
+      final other = restored.reset().select(TouchPreset.minimal);
+      expect(other.toJson(), moved.toJson());
+      expect(other.move(button.id, -.125, 0).toJson(), {'preset': 'minimal'});
+      expect(saved.buttons.first.x, closeTo(.24, 1e-12));
+    },
+  );
+
+  test(
+    'Inherited layouts ignore stale positions and resolve global opacity',
+    () {
+      final store = OchaStore(TestEngine())..touchOpacity = .85;
+      addTearDown(store.dispose);
+      final profile = ContainerProfile.fromJson({
+        'positions': {
+          'minimal': {
+            'b': [.2, .4],
+          },
+        },
+        'opacity': .6,
+      });
+      expect(profile.layout, isNull);
+      expect(profile.toJson(), isNot(contains('positions')));
+      expect(store.presetOpacity(profile), .85);
+      profile.layout = store.touchLayout;
+      expect(store.presetOpacity(profile), .6);
+      final clean = PresetLayout.fromJson(TouchPreset.minimal, {
+        'unknown': {
+          'b': [0, 0],
+        },
+        'minimal': {
+          'b': [.75, .86],
+          'a': [double.nan, 0],
+          'stale': [.1, .3],
+        },
+      });
+      expect(clean.toJson(), {'preset': 'minimal'});
+    },
+  );
+
+  test('Unchanged shelf and plugin actions do not notify or save', () {
+    const plugin = OchaPlugin(
+      'ink',
+      'Ink',
+      '',
+      '',
+      PluginKind.engines,
+      path: '',
+    );
+    final store = OchaStore(TestEngine(), available: [plugin])
+      ..saveGroup('Books')
+      ..showGroup('Books')
+      ..addContainer(item('g-1', 'Book'));
+    addTearDown(store.dispose);
+    var changes = 0;
+    store.addListener(() => changes++);
+    store.showGroup('Books');
+    expect(store.saveGroup('Books', original: 'Books'), isTrue);
+    store.moveItems({'g-1'}, 'Books');
+    store.favoriteItems({'g-1'}, false);
+    store.removeItems({'missing'});
+    store.applyToAll(plugin, true);
+    store.include(plugin, 'g-1', true);
+    expect(changes, 0);
+    store.favoriteItems({'g-1'}, true);
+    store.include(plugin, 'g-1', false);
+    store.include(plugin, 'g-1', false);
+    expect(changes, 2);
+    expect(store.scopeCount(plugin), 0);
+    expect(store.includesNew(plugin), isFalse);
   });
 
-  test('Unknown preferences leave unrelated settings and valid positions intact', () async {
-    SharedPreferences.setMockInitialValues({
-      'ocha.ui.v1': jsonEncode({
-        'items': [item('g-1', 'Book')],
-        'sort': 'obsolete',
-        'accent': 'obsolete',
-        'preset': 'minimal',
-        'opacity': 10,
-        'haptics': false,
-        'positions': {
-          'minimal': {'a': [-1, 2], 'b': ['x', 0]},
-        },
-      }),
-    });
-    final store = OchaStore(await SharedPreferences.getInstance());
-    addTearDown(store.dispose);
-    expect(store.sort, ShelfSort.recent);
-    expect(store.allContainers.single.id, 'g-1');
-    expect(store.haptics, isFalse);
-    expect(store.touchPreset, TouchPreset.minimal);
-    expect(store.touchOpacity, 1);
-    final profile = ContainerProfile();
-    store.captureLayout(profile);
-    expect(profile.positions['minimal']!['a'], [0, 1]);
-    expect(profile.positions['minimal']!.containsKey('b'), isFalse);
-    expect(store.touchButtons.last.position(false), const Offset(.75, .86));
-  });
+  test(
+    'Automatic exceptions survive reload and convert to an explicit selection',
+    () async {
+      const plugin = OchaPlugin(
+        'ink',
+        'Ink',
+        '',
+        '',
+        PluginKind.engines,
+        path: '',
+      );
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      OchaStore open() {
+        final store = OchaStore(
+          TestEngine(),
+          preferences: prefs,
+          available: [plugin],
+        );
+        addTearDown(store.dispose);
+        return store;
+      }
+
+      final first = item('g-1', 'One');
+      final store = open()
+        ..addContainer(first)
+        ..saveContainerSettings(first, {})
+        ..addContainer(item('g-2', 'Two'));
+      expect(store.scopeCount(plugin), 1);
+      final saved = jsonDecode(prefs.getString('ocha.ui.v1')!);
+      expect(saved['pluginScopes'], {
+        'ink': ['g-2'],
+      });
+      expect(saved['includeNew'], ['ink']);
+      final restored = open()..addContainer(item('g-3', 'Three'));
+      expect(restored.scopeCount(plugin), 2);
+      expect(restored.includes(plugin, 'g-1'), isFalse);
+      restored.include(plugin, 'g-3', false);
+      final explicit = open()..addContainer(item('g-4', 'Four'));
+      expect(explicit.scopeCount(plugin), 1);
+      expect(explicit.includes(plugin, 'g-2'), isTrue);
+      expect(explicit.includesNew(plugin), isFalse);
+      expect(explicit.includes(plugin, 'g-4'), isFalse);
+    },
+  );
+
+  test(
+    'Group navigation restores its parent across rename, removal and restart',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final store = OchaStore(TestEngine(), preferences: prefs)
+        ..saveGroup('Books')
+        ..showGroup(OchaStore.folders)
+        ..showGroup('Books')
+        ..saveGroup('Reading', original: 'Books');
+      addTearDown(store.dispose);
+      final restored = OchaStore(TestEngine(), preferences: prefs);
+      addTearDown(restored.dispose);
+      expect(restored.scope, 'Reading');
+      expect(restored.groupParent, OchaStore.folders);
+      restored.deleteGroup('Reading');
+      expect(restored.scope, OchaStore.ungrouped);
+      expect(restored.groupParent, OchaStore.folders);
+      restored.showGroup(OchaStore.favorites);
+      restored.showGroup(OchaStore.ungrouped);
+      expect(restored.groupParent, OchaStore.all);
+    },
+  );
 
   test('Shelf ties keep insertion order across sorts and search', () {
-    final store = OchaStore();
+    final store = OchaStore(TestEngine());
     addTearDown(store.dispose);
     for (var i = 0; i < 48; ++i) {
       store.addContainer(item('g-$i', i.isEven ? 'Book' : 'BOOK'));
@@ -76,35 +299,64 @@ void main() {
     }
   });
 
-  test('Container exceptions and explicit plugin selections survive reload', () async {
-    const plugin = OchaPlugin('ink', 'Ink', '', '1', PluginKind.engines, path: '');
-    SharedPreferences.setMockInitialValues({});
-    final prefs = await SharedPreferences.getInstance();
-    final store = OchaStore(prefs, [plugin]);
-    addTearDown(store.dispose);
-    final first = item('g-1', 'First');
-    store.addContainer(first);
-    store.saveContainerSettings(first, {});
-    expect(store.appliesToAll(plugin), isFalse);
-    expect(store.includesNew(plugin), isTrue);
-    store.addContainer(item('g-2', 'Second'));
-    expect(store.scopeOf('g-2'), {plugin});
-    store.saveContainerSettings(first, {plugin});
-    expect(store.appliesToAll(plugin), isTrue);
-    store.applyToAll(plugin, false);
-    store.include(plugin, 'g-2', false);
-    const updated = OchaPlugin('ink', 'Ink 2', '', '2', PluginKind.engines, path: '');
-    final restored = OchaStore(prefs, [updated]);
-    addTearDown(restored.dispose);
-    restored.addContainer(item('g-3', 'Third'));
-    expect(restored.includesNew(updated), isFalse);
-    expect(restored.enabledFor(updated, 'g-1'), isTrue);
-    expect(restored.scopeCount(updated), 1);
-    expect(restored.scopeOf('g-3'), isEmpty);
-    restored.applyToAll(updated, true);
-    expect(restored.scopeCount(updated), 3);
-    expect(restored.includesNew(updated), isTrue);
-  });
+  test(
+    'Container exceptions and explicit plugin selections survive reload',
+    () async {
+      const plugin = OchaPlugin(
+        'ink',
+        'Ink',
+        '',
+        '1',
+        PluginKind.engines,
+        path: '',
+      );
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final store = OchaStore(
+        TestEngine(),
+        preferences: prefs,
+        available: [plugin],
+      );
+      addTearDown(store.dispose);
+      final first = item('g-1', 'First');
+      store.addContainer(first);
+      store.saveContainerSettings(first, {});
+      expect(store.appliesToAll(plugin), isFalse);
+      expect(store.includesNew(plugin), isTrue);
+      store.addContainer(item('g-2', 'Second'));
+      expect(store.scopeOf('g-2'), {plugin});
+      store.saveContainerSettings(first, {plugin});
+      expect(store.appliesToAll(plugin), isTrue);
+      store.applyToAll(plugin, false);
+      store.include(plugin, 'g-2', false);
+      final offline = OchaStore(TestEngine(), preferences: prefs);
+      addTearDown(offline.dispose);
+      expect(offline.available, isEmpty);
+      expect(offline.scopeOf('g-1'), isEmpty);
+      offline.addContainer(item('g-3', 'Offline import'));
+      const updated = OchaPlugin(
+        'ink',
+        'Ink 2',
+        '',
+        '2',
+        PluginKind.engines,
+        path: '',
+      );
+      final restored = OchaStore(
+        TestEngine(),
+        preferences: prefs,
+        available: [updated],
+      );
+      addTearDown(restored.dispose);
+      expect(restored.includesNew(updated), isFalse);
+      expect(restored.enabledFor(updated, 'g-1'), isTrue);
+      expect(restored.scopeCount(updated), 1);
+      expect(restored.scopeOf('g-3'), isEmpty);
+      restored.applyToAll(updated, true);
+      expect(restored.scopeCount(updated), 3);
+      expect(restored.includesNew(updated), isTrue);
+    },
+  );
 
   test(
     'Restore scopes, remove missing IDs and keep preview positions local',
@@ -133,27 +385,28 @@ void main() {
           },
         }),
       });
-      final store = OchaStore(await SharedPreferences.getInstance(), [plugin]);
+      final store = OchaStore(
+        TestEngine(),
+        preferences: await SharedPreferences.getInstance(),
+        available: [plugin],
+      );
       addTearDown(store.dispose);
       expect(store.scopeCount(plugin), 1);
       expect(store.enabledFor(plugin, 'g-1'), isTrue);
       expect(store.enabledFor(plugin, 'g-2'), isFalse);
       store.addContainer(item('g-3', 'Third'));
       expect(store.enabledFor(plugin, 'g-3'), isTrue);
-      final preview = store.forPreview(store.allContainers.first);
-      addTearDown(preview.dispose);
-      expect(preview.touchButtons.first.x, .3);
-      final button = preview.touchButtons.first;
-      preview.moveTouchButton(button, .2, .2);
-      preview.moveTouchButton(button, .2, .2);
-      expect(preview.touchButtons.first.x, closeTo(.7, 1e-9));
-      expect(preview.touchButtons.first.y, 1);
-      preview.applyTouchPreset(TouchPreset.desktop);
-      preview.applyTouchPreset(TouchPreset.novel);
-      expect(preview.touchButtons.first.x, closeTo(.7, 1e-9));
-      preview.resetLayout();
-      expect(preview.touchButtons.first.x, .04);
-      expect(store.touchButtons.first.x, .3);
+      var preview = store.touchLayout;
+      expect(preview.buttons.first.x, .3);
+      final id = preview.buttons.first.id;
+      preview = preview.move(id, .2, .2).move(id, .2, .2);
+      expect(preview.buttons.first.x, closeTo(.7, 1e-9));
+      expect(preview.buttons.first.y, 1);
+      preview = preview.select(TouchPreset.desktop).select(TouchPreset.novel);
+      expect(preview.buttons.first.x, closeTo(.7, 1e-9));
+      preview = preview.reset();
+      expect(preview.buttons.first.x, .04);
+      expect(store.touchLayout.buttons.first.x, .3);
     },
   );
 }

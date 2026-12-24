@@ -93,15 +93,16 @@ class IdleControls extends StatefulWidget {
 class _IdleControlsState extends State<IdleControls> {
   Timer? _timer;
   final _held = <int>{};
-  bool _faint = false;
+  bool get _faint => widget.delay > 0 && _held.isEmpty && _timer == null;
 
   void _schedule() {
     _timer?.cancel();
-    if (widget.delay == 0 || _held.isNotEmpty) return;
-    _timer = Timer(
-      Duration(seconds: widget.delay),
-      () => setState(() => _faint = true),
-    );
+    _timer = widget.delay == 0 || _held.isNotEmpty
+        ? null
+        : Timer(
+            Duration(seconds: widget.delay),
+            () => setState(() => _timer = null),
+          );
   }
 
   @override
@@ -111,22 +112,28 @@ class _IdleControlsState extends State<IdleControls> {
   }
 
   @override
+  void didUpdateWidget(IdleControls oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.delay != oldWidget.delay) _schedule();
+  }
+
+  @override
   void dispose() {
     _timer?.cancel();
     super.dispose();
   }
 
   void _release(PointerEvent e) {
-    _held.remove(e.pointer);
-    _schedule();
+    if (_held.remove(e.pointer) && _held.isEmpty) _schedule();
   }
 
   @override
   Widget build(BuildContext context) => Listener(
     onPointerDown: (e) {
-      _timer?.cancel();
+      final faded = _faint;
       _held.add(e.pointer);
-      if (_faint) setState(() => _faint = false);
+      _schedule();
+      if (faded) setState(() {});
     },
     onPointerUp: _release,
     onPointerCancel: _release,

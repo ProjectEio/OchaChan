@@ -111,9 +111,92 @@ static string dispatch(int variant) {
             op(0x0420);
     return header + body;
 }
+static string ref(unsigned tag, string key) { return op(tag) + key + char(0); }
+static string var(string key) { return ref(0x120, key); }
+static string expression(string body) { return op(0x101) + body + op(0x102); }
+static string literal(int n) { return op(0x110) + number(n); }
+static string module(string body) {
+    return little(1) + name("$main", 28) + little(1) + little(0) + body;
+}
+static string route(int bad) {
+    auto prologue = expression(var("_arg") + var("@@para00") + op(0x210));
+    auto settings = op(0x484) + constant(0);
+    int target = int(2 + prologue.size() + 6 + settings.size());
+    string code = prologue + op(0x480) + number(target + (bad == 2)) + settings;
+    for (int n = 0; n < 3; ++n) {
+        auto condition = n == 1 ? expression(var("_arg") + literal(40) + op(0x1c7))
+                                : expression(var("_arg") + literal(40) + op(0x1cc));
+        auto item = ref(0x481, n == 0 ? "Pine" : n == 1 ? "Locked" : "Lake") + condition;
+        string body = expression(var("_arg") + literal(n) + op(0x1c3)) + op(0x420);
+        code += item + number(int(2 + code.size() + item.size() + 4 + body.size())) + body;
+    }
+    code += op(0x482);
+    return little(2) + name("$main", 28) + little(1) + little(0) + name("$route", 28) + little(2) +
+           little(2) + op(0x420) + code;
+}
+static string startup(int bad) {
+    auto lead = line("Prelude");
+    auto wait = op(0x1304) + constant(10000);
+    auto clear = op(0x303) + char(0x12) + op(0x302);
+    auto timeout = clear + line("Timeout") + page();
+    string body = lead + op(0x111e) +
+                  number(int(lead.size() + 6 + wait.size() + timeout.size()) + (bad == 3)) + wait +
+                  timeout + op(0x111e) + number(-1) + clear;
+    auto math = expression(literal(6) + literal(bad == 4 ? 0 : 7) + op(bad == 4 ? 0x1c1 : 0x1c0));
+    auto select = expression(ref(0x130, "$route") + op(0x1f0) + math + op(0x1f1));
+    body += expression(var("_answer") + select + op(0x210));
+    body += expression(var("_answer") + literal(42) + op(0x1c9));
+    auto yes = line("Forest") + page(), no = line("Shore") + page();
+    auto pos = int(body.size() + 6 + yes.size() + 6);
+    body += op(0x4fd) + number(pos) + yes + op(0x4ff) + number(pos + int(no.size())) + no;
+    body += ref(0x1103, "extra") + op(0x1f0) + expression(var("_answer")) + op(0x1f1);
+    body += ref(0x1101, "last") + op(0x1f1) + op(0x420);
+    return module(body);
+}
+static string extra(int bad) {
+    string arg = var("@@para00");
+    return module(expression(var("@path") + arg + op(0x210)) +
+                  expression(var("@path") + literal(1) + op(0x211)) +
+                  expression(var("@path") + literal(bad == 5 ? 0 : 1) + op(0x1c1)) + op(0x420));
+}
+static string finalUnit(int bad) {
+    auto prefix = expression(var("@path") + literal(43) + op(0x1c9));
+    auto yes = line("Fir") + page() + op(0x420);
+    auto end = line("Water") + page() + op(0x420);
+    return module(prefix + op(0x4fd) + number(int(prefix.size() + 6 + yes.size())) + yes +
+                  (bad == 6 ? expression(var("_missing")) : "") + end);
+}
 } // namespace hgo_fixture
 static void playActiveSoft(ocha::Engine &host, const fs::path &root) {
     using namespace hgo_fixture;
+    for (int i = 0; i < 9; ++i) {
+        Game game(host, root / ("modules" + to_string(i)));
+        game.add("START.HGO", startup(i));
+        game.add("INIT.HGO", module(ref(0x1105, "lib") + op(0x1f1) + op(0x420)));
+        if (i != 1)
+            game.add("LIB.HGO", route(i));
+        if (i != 7)
+            game.add("extra.hgo", extra(i));
+        if (i != 8)
+            game.add("last.hgo", finalUnit(i));
+        game.check("activesoft", i == 0);
+        if (!i) {
+            game.expect("Enter", "Prelude");
+            game.expect("Enter", "Pine");
+            game.key("F5");
+            game.expect("Enter", "Forest");
+            game.expect("Enter", "Fir");
+            game.expect("F9", "Lake");
+            game.key("ArrowDown");
+            game.expect("Enter", "Shore");
+            game.key("F5");
+            game.expect("Enter", "Water");
+            game.expect("F9", "Shore");
+            game.expect("Enter", "Water");
+            game.expect("Enter", "剧本已结束");
+            game.stop();
+        }
+    }
     for (int i = 0; i < 25; ++i) {
         Game game(host, root / to_string(i));
         bool voiced = i == 3 || i == 19 || i == 20;

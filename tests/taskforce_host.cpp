@@ -1,3 +1,4 @@
+#include "frame_json.hpp"
 // Optional host regression for the publisher's Taskforce trial. The second
 // argument is a locally imported game folder, including index.tsv.
 #include "trial_display.hpp"
@@ -53,7 +54,7 @@ int main(int argc, char **argv) {
     display.attach(false);
     float tick = .1f;
     auto frame = [&]() {
-        auto json = host.frameResponseJson(1, tick);
+        auto json = ocha::test::frameJson(host, 1, tick);
         display.consume();
         assert(json.find("无法解码") == string::npos && json.find("执行状态无效") == string::npos &&
                json.find("解码失败") == string::npos && json.find("资源缺失") == string::npos);

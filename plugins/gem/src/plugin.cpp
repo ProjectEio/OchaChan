@@ -6,6 +6,8 @@ constexpr ModuleSpec spec{
     "GEM / vnengine",
     {
         ocha_create_detector("scene.db6", ocha_signature("SQLite format 3"), ocha_preview()),
+        ocha_create_detector("scene.db", ocha_signature("SQLite format 3"),
+                             ocha_companion("system.db"), ocha_preview()),
         ocha_create_detector(".axr", ocha_signature("AXRe"), ocha_preview()),
         ocha_create_detector(".ax0", ocha_signature("AXRe"), ocha_preview()),
         ocha_create_detector(".ax1", ocha_signature("AXRe"), ocha_preview()),

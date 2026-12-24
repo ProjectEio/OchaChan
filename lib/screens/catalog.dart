@@ -23,7 +23,10 @@ class CatalogScreen extends StatelessWidget {
           children: [
             Text(plan.label, style: Theme.of(ctx).textTheme.titleLarge),
             const SizedBox(height: 6),
-            Text(items.isEmpty ? '请先导入容器' : '选择要应用此方案的容器，保存后生效。', style: noteStyle),
+            Text(
+              items.isEmpty ? '请先导入容器' : '选择要应用此方案的容器，保存后生效。',
+              style: noteStyle,
+            ),
             const SizedBox(height: 12),
             for (final item in items)
               ListTile(

@@ -19,6 +19,7 @@ struct Track {
     double position = 0;
     bool ended = false;
     void rewind() {
+        ended = false;
         position = 0;
         offset = clip.start;
         base = available = 0;
@@ -105,7 +106,8 @@ struct Mixer {
     ocha::runtime::StereoOutput<Mixer> device;
     bool hasAudio() {
         lock_guard<mutex> guard(lock);
-        return !paused && !failed && !tracks.empty();
+        return !paused && !failed && !tracks.empty() &&
+               any_of(volume.begin(),volume.end(),[](float v){return v>0;});
     }
     void stop() {
         device.close();

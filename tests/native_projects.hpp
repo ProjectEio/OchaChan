@@ -1,8 +1,9 @@
 #pragma once
+#include "frame_json.hpp"
 static void checkNativeProject(ocha::Engine &host, const string &name, string frame) {
     auto advance = [&](int times) {
         for (int i = 0; i < times; i++) {
-            frame = host.frameResponseJson(1, .1f);
+            frame = ocha::test::frameJson(host, 1, .1f);
             if (frame.find("[\"animating\",\"1\"]") == string::npos ||
                 frame.find("执行中止") != string::npos)
                 throw runtime_error("project stopped " + frame);

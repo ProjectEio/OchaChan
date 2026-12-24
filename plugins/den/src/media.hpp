@@ -21,7 +21,7 @@ struct Picture {
     int w = 0, h = 0;
     bool actor = false;
     Rect body;
-    int pivotX = 0, pivotY = 0, startX = 0, startY = 0, drawMode = 0;
+    int pivotX = 0, pivotY = 0, startX = 0, startY = 0;
     Features eyes, mouth;
 };
 struct Offset {
@@ -201,10 +201,8 @@ struct Media : Archive {
                     pivot = true;
                     return true;
                 }
-                if (op == "#drawmode" && w.size() == 2) {
-                    pic.drawMode = n[0];
+                if (op == "#drawmode" && w.size() == 2)
                     return n[0] == 0 || n[0] == 1;
-                }
                 auto &feature = op.starts_with("#eye") ? pic.eyes : pic.mouth;
                 if ((op == "#eye" || op == "#voice") && w.size() == 6 && n[0] >= 0 && n[0] <= 2) {
                     auto &r = feature.parts[n[0]];

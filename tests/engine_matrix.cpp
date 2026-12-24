@@ -1,4 +1,5 @@
 #include "engine.hpp"
+#include "frame_json.hpp"
 #include "gameboy.hpp"
 #include "wolf_game.hpp"
 #include "live_game.hpp"
@@ -123,7 +124,7 @@ static void playLive(ocha::Engine &host, const fs::path &dir) {
     host.open(dir.string());
     auto key = [&](const char *code) {
         host.dispatchInput(code, OCHA_PHASE_UP, 0, 0, OCHA_DEV_KEY);
-        return host.frameResponseJson(1, .1f);
+        return ocha::test::frameJson(host, 1, .1f);
     };
 #ifdef __ANDROID__
     Output out;
@@ -209,7 +210,7 @@ static void playAI5(ocha::Engine &host, const fs::path &dir) {
         host.open(dir.string());
         auto key = [&](const char *code) {
             host.dispatchInput(code, OCHA_PHASE_UP, 0, 0, OCHA_DEV_KEY);
-            return host.frameResponseJson(1, .1f);
+            return ocha::test::frameJson(host, 1, .1f);
         };
         assert(key("Enter").find("First") != string::npos);
         assert(key("Enter").find("Nested") != string::npos);
@@ -253,7 +254,7 @@ static void playWolf(ocha::Engine &host, const fs::path &dir) {
         host.open(dir.string());
         auto key = [&](const char *code) {
             host.dispatchInput(code, OCHA_PHASE_UP, 0, 0, OCHA_DEV_KEY);
-            return host.frameResponseJson(1, .1f);
+            return ocha::test::frameJson(host, 1, .1f);
         };
         assert(key("Enter").find("Opening") != string::npos);
         assert(key("Enter").find("North") != string::npos);
@@ -301,12 +302,12 @@ while True:
     assert(out.pixel(320, 180) == 255);
 #endif
     assert(host.dispatchInput("ArrowRight", OCHA_PHASE_DOWN, 0, 0, OCHA_DEV_KEY));
-    host.frameResponseJson(1, 1.f / 30);
+    ocha::test::frameJson(host, 1, 1.f / 30);
 #ifdef __ANDROID__
     assert(out.pixel(370, 180) == 0xff00);
 #endif
     assert(host.dispatchInput("ArrowRight", OCHA_PHASE_UP, 0, 0, OCHA_DEV_KEY));
-    host.frameResponseJson(1, 1.f / 30);
+    ocha::test::frameJson(host, 1, 1.f / 30);
 #ifdef __ANDROID__
     assert(out.pixel(370, 180) == 0xff00);
     host.setSurface(nullptr, 0, 0);
@@ -344,10 +345,10 @@ static void playConstruct(ocha::Engine &host, const fs::path &dir) {
     assert(out.pixel(320, 180) == 255);
 #endif
     assert(host.dispatchInput("ArrowRight", OCHA_PHASE_DOWN, 0, 0, OCHA_DEV_KEY));
-    host.frameResponseJson(1, .05f);
+    ocha::test::frameJson(host, 1, .05f);
 #ifdef __ANDROID__
     assert(out.pixel(320, 180) == 0xff0000);
-    host.frameResponseJson(1, .05f);
+    ocha::test::frameJson(host, 1, .05f);
     assert(out.pixel(370, 180) == 255);
     host.setSurface(nullptr, 0, 0);
 #endif
@@ -426,7 +427,7 @@ static void playGB(ocha::Engine &host, const fs::path &dir) {
     host.setSurface(display.window, 640, 360);
 #endif
     auto frame = [&](float dt, unsigned value) {
-        auto json = host.frameResponseJson(1, dt);
+        auto json = ocha::test::frameJson(host, 1, dt);
 #ifdef __ANDROID__
         unsigned pixel = display.pixel(320, 180);
         if (pixel != value) {
@@ -508,7 +509,7 @@ static void playBitsy(ocha::Engine &host, const fs::path &dir) {
             tick.type = OCHA_TIMER;
             host.dispatch(tick);
         } else if (!key.empty()) host.dispatchInput(key, OCHA_PHASE_UP, 0, 0, OCHA_DEV_KEY);
-        auto result = host.frameResponseJson(1);
+        auto result = ocha::test::frameJson(host, 1);
 #ifdef __ANDROID__
         const auto got = out.pixel(330, 190);
         if (got != unsigned(rgb)) {
@@ -546,7 +547,7 @@ static void playBitsy(ocha::Engine &host, const fs::path &dir) {
 
 static void play(ocha::Engine &host, const string &dir, const string &id) {
     host.open(dir);
-    assert(host.frameResponseJson(1).find("开始游戏") != string::npos);
+    assert(ocha::test::frameJson(host, 1).find("开始游戏") != string::npos);
 #ifdef __ANDROID__
     Output out;
     host.setSurface(out.window, 640, 360);
@@ -555,7 +556,7 @@ static void play(ocha::Engine &host, const string &dir, const string &id) {
     auto key = [&](const char *code) {
         if (code)
             host.dispatchInput(code, OCHA_PHASE_UP, 0, 0, OCHA_DEV_KEY);
-        return host.frameResponseJson(1, .1f);
+        return ocha::test::frameJson(host, 1, .1f);
     };
     auto check = [](const string &frame, const string &part) {
         if (frame.find(part) == string::npos) {
@@ -638,14 +639,14 @@ end
         e.type = OCHA_TOUCH;
         e.phase = OCHA_PHASE_UP;
         host.dispatch(e);
-        return host.frameResponseJson(1);
+        return ocha::test::frameJson(host, 1);
     };
     auto key = [&](const char *s) {
         host.dispatchInput(s, OCHA_PHASE_UP, 0, 0, OCHA_DEV_KEY);
-        return host.frameResponseJson(1);
+        return ocha::test::frameJson(host, 1);
     };
     host.open(dir.string());
-    host.frameResponseJson(1);
+    ocha::test::frameJson(host, 1);
     key("Enter");
     key("F5");
     assert(tap(260, 180).find("Found") == string::npos);

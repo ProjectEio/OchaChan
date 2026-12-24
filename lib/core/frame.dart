@@ -1,13 +1,51 @@
 part of 'native.dart';
 
-// The native buffer is borrowed only during the callback. Keep decoded values only.
-const _states = <Map<String, dynamic>>[
-  {'animating': false, 'modal': false},
-  {'animating': true, 'modal': false},
-  {'animating': false, 'modal': true},
-  {'animating': true, 'modal': true},
-];
+typedef FrameText = ({
+  bool centered,
+  double x,
+  double y,
+  double size,
+  double width,
+  int color,
+  String text,
+});
+typedef FrameFont = ({String file, int offset, int length});
+typedef FrameNotice = ({String kind, String value, String? engine});
 
+// Mirrors FrameFlags in native/frame_buffer.hpp. The timer bits stay in C++.
+const _animating = 1, _modal = 2, _textChanged = 4, _fontChanged = 8;
+const _panelChanged = 16, _notices = 32, _stale = 64, _panelValues = 128;
+
+/// A delta. Null texts leave the scene alone, an empty list clears it.
+/// A changed font with no file resets the font to the default.
+final class NativeFrame {
+  const NativeFrame._(
+    this._flags, {
+    this.texts,
+    this.font,
+    this.panel,
+    this.notifications = const [],
+  });
+
+  final int _flags;
+  final List<FrameText>? texts;
+  final FrameFont? font;
+  final PluginPanel? panel;
+  final List<FrameNotice> notifications;
+  bool get animating => _flags & _animating != 0;
+  bool get modal => _flags & _modal != 0;
+  bool get stale => _flags & _stale != 0;
+  bool get fontChanged => _flags & _fontChanged != 0;
+
+  static const _states = [
+    NativeFrame._(0),
+    NativeFrame._(_animating),
+    NativeFrame._(_modal),
+    NativeFrame._(_animating | _modal),
+  ];
+}
+
+// The native buffer is borrowed only during the callback.
 class _FrameReader {
   _FrameReader(this.bytes) : data = ByteData.sublistView(bytes);
   final Uint8List bytes;
@@ -35,90 +73,87 @@ class _FrameReader {
     return utf8.decoder.convert(bytes, start, offset);
   }
 
-  Map<String, dynamic> panel() => {
-    'plugin': text(),
-    'revision': unsigned(),
-    'bindings': List.generate(
-      unsigned(),
-      (_) => {
-        'action': integer(),
-        'device': integer(),
-        'code': text(),
-        'label': text(),
-      },
-      growable: false,
-    ),
-    'items': List.generate(
-      unsigned(),
-      (_) => {
-        'id': integer(),
-        'kind': integer(),
-        'label': text(),
-        'value': integer(),
-        'min': integer(),
-        'max': integer(),
-        'step': integer(),
-        'options': List.generate(unsigned(), (_) => text(), growable: false),
-      },
-      growable: false,
-    ),
-  };
-
-  List row(List previous, int i) {
-    final mask = bytes[offset++];
-    if (mask == 0) return previous[i] as List;
-    final old = mask == 0x7f ? const [] : previous[i] as List;
-    return [
-      mask & 1 != 0 ? integer() : old[0],
-      mask & 2 != 0 ? scalar() : old[1],
-      mask & 4 != 0 ? scalar() : old[2],
-      mask & 8 != 0 ? scalar() : old[3],
-      mask & 16 != 0 ? scalar() : old[4],
-      mask & 32 != 0 ? unsigned() : old[5],
-      mask & 64 != 0 ? text() : old[6],
-    ];
-  }
-
-  Map<String, dynamic> values(Map previous) {
+  PluginPanel panel() {
+    final plugin = text();
     final revision = unsigned();
-    final items = previous['items'] as List;
-    return <String, dynamic>{
-      ...previous.cast<String, dynamic>(),
-      'revision': revision,
-      'items': List.generate(items.length, (i) {
-        final value = integer();
-        final item = items[i] as Map;
-        return item['value'] == value ? item : {...item, 'value': value};
-      }, growable: false),
-    };
+    final bindings = List<PluginBinding>.generate(
+      unsigned(),
+      (_) =>
+          (action: integer(), device: integer(), code: text(), label: text()),
+      growable: false,
+    );
+    final items = List.generate(
+      unsigned(),
+      (_) => PluginControl(
+        plugin,
+        integer(),
+        ControlKind.values[integer() - 1],
+        text(),
+        value: integer(),
+        min: integer(),
+        max: integer(),
+        step: integer(),
+        options: List.generate(unsigned(), (_) => text(), growable: false),
+      ),
+      growable: false,
+    );
+    return PluginPanel(
+      plugin: plugin,
+      revision: revision,
+      bindings: bindings,
+      items: items,
+    );
   }
 
-  Map<String, dynamic> read(int flags, List previous, Map? controls) {
-    final result = <String, dynamic>{..._states[flags & 3]};
-    if (flags & 4 != 0) {
-      result['texts'] = List.generate(
-        unsigned(),
-        (i) => row(previous, i),
-        growable: false,
-      );
-    }
-    if (flags & 8 != 0) {
-      final position = data.getUint64(offset, Endian.host);
-      offset += 8;
-      final length = unsigned();
-      final file = text();
-      result['font'] = length == 0
+  FrameText row(List<FrameText> previous, int i) {
+    final mask = bytes[offset++];
+    if (mask == 0) return previous[i];
+    return (
+      centered: mask & 1 != 0 ? integer() != 0 : previous[i].centered,
+      x: mask & 2 != 0 ? scalar() : previous[i].x,
+      y: mask & 4 != 0 ? scalar() : previous[i].y,
+      size: mask & 8 != 0 ? scalar() : previous[i].size,
+      width: mask & 16 != 0 ? scalar() : previous[i].width,
+      color: mask & 32 != 0 ? unsigned() : previous[i].color,
+      text: mask & 64 != 0 ? text() : previous[i].text,
+    );
+  }
+
+  FrameFont? font() {
+    final position = data.getUint64(offset, Endian.host);
+    offset += 8;
+    final length = unsigned();
+    final file = text();
+    if (length == 0) return null;
+    return (file: file, offset: position, length: length);
+  }
+
+  FrameNotice notice() {
+    final kind = text();
+    return (
+      kind: kind,
+      value: text(),
+      engine: kind == 'open_player' ? text() : null,
+    );
+  }
+
+  NativeFrame read(int flags, List<FrameText> previous, PluginPanel? controls) {
+    final result = NativeFrame._(
+      flags,
+      texts: flags & _textChanged == 0
           ? null
-          : {'file': file, 'offset': position, 'length': length};
-    }
-    if (flags & 16 != 0) result['panel'] = panel();
-    if (flags & 128 != 0) result['panel'] = values(controls!);
-    if (flags & 32 != 0) {
-      result['notifications'] = List.generate(unsigned(), (_) {
-        final name = text();
-        return [name, text(), if (name == 'open_player') text()];
-      }, growable: false);
-    }
+          : List.generate(unsigned(), (i) => row(previous, i), growable: false),
+      font: flags & _fontChanged == 0 ? null : font(),
+      panel: switch (flags & (_panelChanged | _panelValues)) {
+        _panelChanged => panel(),
+        _panelValues => PluginPanel.withValues(controls!, unsigned(), integer),
+        0 => null,
+        _ => throw const FormatException('面板数据标记冲突'),
+      },
+      notifications: flags & _notices == 0
+          ? const []
+          : List.generate(unsigned(), (_) => notice(), growable: false),
+    );
     if (offset != bytes.length) throw const FormatException('帧数据长度不匹配');
     return result;
   }

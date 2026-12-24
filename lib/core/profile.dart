@@ -23,7 +23,7 @@ enum ProfilePlan {
       case desktop:
         profile.direction = ScreenDirection.landscape;
         profile.inputMode = InputMode.strip;
-        profile.preset = TouchPreset.desktop;
+        profile.layout = const PresetLayout(TouchPreset.desktop);
         profile.pointer = SurfaceMode.trackpad;
         profile.confirmExit = true;
       case gamepad:
@@ -40,42 +40,10 @@ enum ProfilePlan {
             circle: true,
             pad: 'arrows',
           ),
-          OverlayKey(
-            id: 'a',
-            label: 'A',
-            x: .89,
-            y: .94,
-            width: 52,
-            circle: true,
-            keys: ['GamepadA'],
-          ),
-          OverlayKey(
-            id: 'b',
-            label: 'B',
-            x: .975,
-            y: .76,
-            width: 50,
-            circle: true,
-            keys: ['GamepadB'],
-          ),
-          OverlayKey(
-            id: 'x',
-            label: 'X',
-            x: .805,
-            y: .76,
-            width: 50,
-            circle: true,
-            keys: ['GamepadX'],
-          ),
-          OverlayKey(
-            id: 'y',
-            label: 'Y',
-            x: .89,
-            y: .58,
-            width: 50,
-            circle: true,
-            keys: ['GamepadY'],
-          ),
+          OverlayKey._round('a', ['GamepadA'], 'A', .89, .94, 52),
+          OverlayKey._round('b', ['GamepadB'], 'B', .975, .76, 50),
+          OverlayKey._round('x', ['GamepadX'], 'X', .805, .76, 50),
+          OverlayKey._round('y', ['GamepadY'], 'Y', .89, .58, 50),
         ];
       case touch:
         profile.direction = ScreenDirection.portrait;
@@ -108,26 +76,93 @@ enum ScreenDirection {
   final String label;
 }
 
-typedef ButtonPositions = Map<String, Map<String, List<double>>>;
+/// Presets share all unchanged buttons and positions. Editing a preset only
+/// replaces its own overrides, so a container can safely keep a snapshot.
+final class PresetLayout {
+  const PresetLayout([this.preset = TouchPreset.gamepad])
+    : _positions = const {};
+  const PresetLayout._(this.preset, this._positions);
 
-ButtonPositions readPositions(Object? raw) {
-  if (raw is! Map) return {};
-  return {
-    for (final preset in TouchPreset.values)
-      if (raw[preset.name] case final Map layout)
-        preset.name: {
-          for (final entry in layout.entries)
-            if (entry.value case [final num x, final num y] when x.isFinite && y.isFinite)
-              entry.key: [x.toDouble().clamp(0, 1), y.toDouble().clamp(0, 1)],
-        },
+  final TouchPreset preset;
+  final Map<TouchPreset, Map<String, Offset>> _positions;
+
+  factory PresetLayout.fromJson(TouchPreset preset, Object? raw) {
+    if (raw is! Map) return PresetLayout(preset);
+    final positions = <TouchPreset, Map<String, Offset>>{};
+    for (final type in TouchPreset.values) {
+      final saved = raw[type.name];
+      if (saved is! Map) continue;
+      for (final button in type.buttons) {
+        if (saved[button.id] case [final num x, final num y]
+            when x.isFinite && y.isFinite) {
+          final point = Offset(
+            x.toDouble().clamp(0.0, 1.0),
+            y.toDouble().clamp(0.0, 1.0),
+          );
+          if (point != button.position(false)) {
+            (positions[type] ??= {})[button.id] = point;
+          }
+        }
+      }
+    }
+    return PresetLayout._(preset, positions);
+  }
+
+  Map<String, Object> toJson() => {
+    'preset': preset.name,
+    if (_positions.isNotEmpty)
+      'positions': {
+        for (final entry in _positions.entries)
+          entry.key.name: {
+            for (final MapEntry(key: id, value: point) in entry.value.entries)
+              id: [point.dx, point.dy],
+          },
+      },
   };
+
+  Iterable<OverlayKey> get buttons {
+    final points = _positions[preset];
+    if (points == null) return preset.buttons;
+    return preset.buttons.map((button) {
+      final point = points[button.id];
+      return point == null ? button : button.withPositions(point, null);
+    });
+  }
+
+  PresetLayout select(TouchPreset type) =>
+      type == preset ? this : PresetLayout._(type, _positions);
+
+  PresetLayout reset() {
+    if (!_positions.containsKey(preset)) return this;
+    return PresetLayout._(preset, {..._positions}..remove(preset));
+  }
+
+  PresetLayout move(String id, double dx, double dy) {
+    final base = preset.buttons
+        .firstWhere((button) => button.id == id)
+        .position(false);
+    final current = _positions[preset]?[id] ?? base;
+    final next = Offset(
+      (current.dx + dx).clamp(0.0, 1.0),
+      (current.dy + dy).clamp(0.0, 1.0),
+    );
+    if (current == next) return this;
+    final points = {...?_positions[preset]};
+    if (next == base) {
+      points.remove(id);
+      if (points.isEmpty) return reset();
+    } else {
+      points[id] = next;
+    }
+    return PresetLayout._(preset, {..._positions, preset: points});
+  }
 }
 
-/// Per-container overrides. A null preset keeps the entire global layout live.
 class ContainerProfile {
   InputMode inputMode = InputMode.direct;
   SurfaceMode pointer = SurfaceMode.touch;
   double pointerSpeed = 1.0;
+  static const fadeDelays = [0, 3, 5, 10];
   int fadeDelay = 5;
   List<String> shortcuts = InputSpec.defaultShortcuts;
   List<OverlayKey> customKeys = const [];
@@ -153,10 +188,9 @@ class ContainerProfile {
   double intensity = 1.25;
   double dim = 0;
   bool? haptics;
-  TouchPreset? preset;
+  PresetLayout? layout;
   double opacity = .72;
   double buttonScale = 1;
-  ButtonPositions positions = {};
 
   ContainerProfile();
 
@@ -168,7 +202,7 @@ class ContainerProfile {
     'shortcuts': shortcuts,
     if (customKeys.isNotEmpty)
       'customKeys': [for (final key in customKeys) key.toJson()],
-    'bindings': bindings,
+    if (bindings.isNotEmpty) 'bindings': bindings,
     if (buttonEdits.isNotEmpty)
       'buttonEdits': buttonEdits.map((id, edit) => MapEntry(id, edit.toJson())),
     'recordHistory': recordHistory,
@@ -176,15 +210,14 @@ class ContainerProfile {
     'showTitle': showTitle,
     'direction': direction.name,
     'ratio': ratio.name,
-    'scene': scene?.id,
+    'scene': ?scene?.id,
     'speed': speed,
     'intensity': intensity,
     'dim': dim,
-    'haptics': haptics,
-    'preset': preset?.name,
+    'haptics': ?haptics,
+    ...?layout?.toJson(),
     'opacity': opacity,
     'buttonScale': buttonScale,
-    'positions': positions,
   };
 
   factory ContainerProfile.fromJson(Object? value) {
@@ -200,19 +233,29 @@ class ContainerProfile {
     if (value['showTitle'] case final bool v) profile.showTitle = v;
     if (value['haptics'] case final bool v) profile.haptics = v;
     profile.scene = BootSceneTheme.fromId(value['scene']);
-    profile.direction = ScreenDirection.values.named(value['direction']) ?? profile.direction;
+    profile.direction =
+        ScreenDirection.values.named(value['direction']) ?? profile.direction;
     profile.ratio = ViewRatio.values.named(value['ratio']) ?? profile.ratio;
-    profile.preset = TouchPreset.values.named(value['preset']);
-    profile.pointer = SurfaceMode.values.named(value['pointer']) ?? profile.pointer;
-    profile.inputMode = InputMode.values.named(value['inputMode']) ?? profile.inputMode;
+    if (TouchPreset.values.named(value['preset']) case final preset?) {
+      profile.layout = PresetLayout.fromJson(preset, value['positions']);
+    }
+    profile.pointer =
+        SurfaceMode.values.named(value['pointer']) ?? profile.pointer;
+    profile.inputMode =
+        InputMode.values.named(value['inputMode']) ?? profile.inputMode;
     profile.speed = number('speed', profile.speed, 0, 2);
     profile.intensity = number('intensity', profile.intensity, .5, 2);
     profile.dim = number('dim', profile.dim, 0, .7);
     profile.opacity = number('opacity', profile.opacity, .25, 1);
     profile.buttonScale = number('buttonScale', profile.buttonScale, .65, 1.4);
-    profile.pointerSpeed = number('pointerSpeed', profile.pointerSpeed, .5, 2.5);
+    profile.pointerSpeed = number(
+      'pointerSpeed',
+      profile.pointerSpeed,
+      .5,
+      2.5,
+    );
     final delay = value['fadeDelay'];
-    if (delay is num && const [0, 3, 5, 10].contains(delay)) {
+    if (delay is num && fadeDelays.contains(delay)) {
       profile.fadeDelay = delay.toInt();
     }
     // Restore independent sections separately so a damaged layout cannot
@@ -247,7 +290,6 @@ class ContainerProfile {
         }
       }
     }
-    profile.positions = readPositions(value['positions']);
     return profile;
   }
 }

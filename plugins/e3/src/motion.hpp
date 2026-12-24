@@ -28,6 +28,7 @@ inline bool real(string_view s, float &value) {
 // Values are expressed in the authored coordinate system and script ticks.
 // Velocity and bounds stay attached to each channel until an action changes them.
 struct Axis {
+    auto operator<=>(const Axis &) const = default;
     float value = 0, velocity = 0, low = -65536, high = 65536;
     bool advance(float ticks) {
         if (low > high)
@@ -37,6 +38,7 @@ struct Axis {
     }
 };
 struct Pose {
+    auto operator<=>(const Pose &) const = default;
     Axis x, y, w{1}, h{1}, a{0, 0, 0, 1}, volume{1, 0, 0, 1};
     float r = 1, g = 1, b = 1;
     int alignX = 0, alignY = 0;
@@ -136,7 +138,7 @@ struct Action {
     int length = -1;
     int interval = 0, size = 0;
     int play = 0;
-    bool stop = false, realTime = false;
+    bool stop = false;
     bool add(const string &time, const string &tag, const string &parameter) {
         static constexpr string_view names[] = {
             "X",      "Y",      "W",     "H",    "A",        "VOL",      "VX",   "VY",   "VW",
@@ -176,7 +178,6 @@ struct Action {
         case Key::RealTime:
             if (tick || value != 1)
                 return false;
-            realTime = key == Key::RealTime;
             break;
         default:
             break;

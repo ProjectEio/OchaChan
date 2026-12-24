@@ -14,8 +14,12 @@ from zipfile import ZipFile
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
+if __package__:
+    from .plugin_manifest import ABI, is_arm64_module, parse_manifest, valid_plugin_id
+else:
+    from plugin_manifest import ABI, is_arm64_module, parse_manifest, valid_plugin_id
+
 MAGIC = b'OCHA\x01\r\n\x1a'
-ID = re.compile('[a-z][a-z0-9_-]{0,59}')
 DAY = 86400
 
 
@@ -59,7 +63,7 @@ def issue(root, developer, name, ids, kinds, days):
     if not 1 <= days <= 1825 or not name.strip() or not ids or not kinds:
         raise ValueError('Developer name, scope and validity are required')
     Ed25519PublicKey.from_public_bytes(base64.b64decode(developer, validate=True))
-    if any(not ID.fullmatch(k) or k in ('auto', 'direct') for k in ids):
+    if not all(map(valid_plugin_id, ids)):
         raise ValueError('Invalid plugin ID')
     if not set(kinds) <= {'engine', 'plugin'} or developer == public(root):
         raise ValueError('Invalid scope or developer key')
@@ -91,24 +95,13 @@ def describe(payload):
                 raise ValueError(f'Invalid plugin entry: {name}')
             seen.add(name.lower())
             files[name] = digest(archive.read(e))
-        fields = {}
-        for line in archive.read('ocha.ini').decode('utf-8-sig').splitlines():
-            if not line:
-                continue
-            name, sep, value = line.partition('=')
-            if not name or not sep or name in fields or name == 'path':
-                raise ValueError('Invalid ocha.ini')
-            fields[name] = value
+        fields = parse_manifest(archive.read('ocha.ini').decode('utf-8-sig'))
         key = fields['id']
-        if (not ID.fullmatch(key) or key in ('direct', 'auto') or fields['abi'] != '8'
-                or fields['kind'] not in ('engine', 'plugin') or not fields['version']
-                or fields['entry'] != key + '.so' or not fields['name']):
-            raise ValueError('Invalid plugin identity or entry')
-        binary = archive.read(fields['entry'])
-        if binary[:6] != b'\x7fELF\x02\x01' or binary[16:20] != b'\x03\x00\xb7\x00':
-            raise ValueError('Expected Android ARM64 shared object')
+        with archive.open(fields['entry']) as binary:
+            if not is_arm64_module(binary.read(20)):
+                raise ValueError('Expected Android ARM64 shared object')
     return {
-        'id': key, 'kind': fields['kind'], 'version': fields['version'], 'abi': 8,
+        'id': key, 'kind': fields['kind'], 'version': fields['version'], 'abi': ABI,
         'size': len(payload), 'sha256': digest(payload), 'files': files,
     }
 

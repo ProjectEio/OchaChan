@@ -320,13 +320,12 @@ struct Machine {
 struct Runtime : Reader<Machine> {
     Runtime() : Reader("monogatari") {}
     int onParse(ocha_session env) {
-        stop();
-        string selected = ocha_get(env, OCHA_FIELD_ENTRY);
-        if (!ocha_valid_path(selected.c_str()) || !lower(selected).ends_with("js/script.js"))
+        string selected;
+        if (!beginParse(env, selected) || !lower(selected).ends_with("js/script.js"))
             return ocha_index_only(env, "未找到 Monogatari 剧本");
         constexpr string_view scriptPath = "js/script.js";
         const string root = selected.substr(0, selected.size() - scriptPath.size());
-        path = ocha_data_dir(env);
+        const string path = ocha_data_dir(env);
         if (ocha_has_capability(env, OCHA_CAP_LOCAL_WEB) && browserProject(path + "/" + root))
             return OCHA_DECLINED;
         entry = "js/script.js";

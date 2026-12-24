@@ -310,11 +310,10 @@ struct Machine {
 struct Runtime : Reader<Machine, Story> {
     Runtime() : Reader("qlie") {}
     int onParse(ocha_session env) {
-        stop();
-        string file = ocha_get(env, OCHA_FIELD_ENTRY);
-        if (!ocha_valid_path(file.c_str()) || !lower(file).ends_with(".s"))
+        string file;
+        if (!beginParse(env, file) || !lower(file).ends_with(".s"))
             return ocha_index_only(env, "FilePack 暂不能启动，需要独立的 QLIE 场景");
-        path = ocha_data_dir(env);
+        const string path = ocha_data_dir(env);
         auto base = file.substr(0, file.rfind('/') + 1);
         entry = resourceName(file.substr(base.size()));
         auto list = ocha_list_files(env, ".s");

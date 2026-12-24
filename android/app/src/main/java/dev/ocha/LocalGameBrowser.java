@@ -23,10 +23,8 @@ final class LocalGameBrowser extends WebView {
         + "frame-src 'self'; base-uri 'self'; form-action 'none'";
     private final String policy;
     private final File root;
-    private final String origin;
-    private final String startPage;
+    private final Uri startPage;
     Runnable onFirstFrame;
-    private boolean failed;
 
     LocalGameBrowser(Context context, String game, String entry, Consumer<String> error) throws IOException {
         this(context, game, entry, error, false);
@@ -42,8 +40,8 @@ final class LocalGameBrowser extends WebView {
         if (name.lastIndexOf('.') <= 0 || !(name.endsWith(".html") || name.endsWith(".htm")))
             throw new IOException("无效的游戏入口");
         root = page.getParentFile();
-        origin = game + (manual ? ".manual.invalid" : ".invalid");
-        startPage = "https://" + origin + "/" + Uri.encode(page.getName());
+        String origin = game + (manual ? ".manual.invalid" : ".invalid");
+        startPage = Uri.parse("https://" + origin + "/" + Uri.encode(page.getName()));
         setBackgroundColor(Color.BLACK);
         WebSettings settings = getSettings();
         settings.setAllowFileAccess(false);
@@ -60,11 +58,12 @@ final class LocalGameBrowser extends WebView {
         setWebChromeClient(new WebChromeClient());
         setWebViewClient(new WebViewClient() {
             @Override public void onPageCommitVisible(WebView view, String url) {
-                if (onFirstFrame == null || failed || !local(Uri.parse(url))) return;
+                if (onFirstFrame == null || !local(Uri.parse(url))) return;
                 view.postVisualStateCallback(1, new VisualStateCallback() {
                     @Override public void onComplete(long requestId) {
-                        if (!failed && onFirstFrame != null) onFirstFrame.run();
+                        Runnable ready = onFirstFrame;
                         onFirstFrame = null;
+                        if (ready != null) ready.run();
                     }
                 });
             }
@@ -77,25 +76,24 @@ final class LocalGameBrowser extends WebView {
                         return serve(req.getUrl(), req.getMethod(), header.getValue());
                 return serve(req.getUrl(), req.getMethod(), null);
             }
+            private void reportError(WebResourceRequest request, String detail) {
+                if (!request.isForMainFrame()) return;
+                onFirstFrame = null;
+                error.accept("本地页面加载失败，" + detail);
+            }
             @Override public void onReceivedError(WebView v, WebResourceRequest req, WebResourceError err) {
-                if (req.isForMainFrame()) {
-                    failed = true;
-                    error.accept("本地页面加载失败 " + err.getDescription());
-                }
+                reportError(req, err.getDescription().toString());
             }
             @Override public void onReceivedHttpError(WebView v, WebResourceRequest req, WebResourceResponse res) {
-                if (req.isForMainFrame()) {
-                    failed = true;
-                    error.accept("本地页面加载失败 " + res.getStatusCode());
-                }
+                reportError(req, "HTTP " + res.getStatusCode());
             }
         });
     }
 
-    void start() { loadUrl(startPage); }
+    void start() { loadUrl(startPage.toString()); }
 
     private boolean local(Uri uri) {
-        return "https".equals(uri.getScheme()) && origin.equals(uri.getEncodedAuthority());
+        return "https".equals(uri.getScheme()) && startPage.getEncodedAuthority().equals(uri.getEncodedAuthority());
     }
 
     private static String mime(String name) {
@@ -120,29 +118,6 @@ final class LocalGameBrowser extends WebView {
                                        InputStream.nullInputStream());
     }
 
-    private static final class Chunk extends FilterInputStream {
-        private long left;
-        Chunk(FileInputStream stream, long count) { super(stream); left = count; }
-        @Override public int read() throws IOException {
-            if (left == 0) return -1;
-            int value = in.read();
-            if (value != -1) left--;
-            return value;
-        }
-        @Override public int read(byte[] bytes, int offset, int length) throws IOException {
-            if (left == 0) return -1;
-            int n = in.read(bytes, offset, (int)Math.min(left, length));
-            if (n > 0) left -= n;
-            return n;
-        }
-        @Override public long skip(long amount) throws IOException {
-            long n = in.skip(Math.min(left, amount));
-            left -= n;
-            return n;
-        }
-        @Override public int available() throws IOException { return (int)Math.min(left, in.available()); }
-    }
-
     WebResourceResponse serve(Uri uri, String method, String range) {
         if (!local(uri) || (!method.equals("GET") && !method.equals("HEAD")))
             return failure(403, "Forbidden");
@@ -155,8 +130,9 @@ final class LocalGameBrowser extends WebView {
             if (resource == null) return failure(416, "Invalid Range");
             resource.headers().put("Content-Security-Policy", policy);
             resource.headers().put("Cache-Control", "no-store");
-            return new WebResourceResponse(mime(resource.name()), null, resource.partial() ? 206 : 200,
-                resource.partial() ? "Partial Content" : "OK", resource.headers(), resource.body());
+            boolean partial = resource.partial();
+            return new WebResourceResponse(mime(resource.name()), null, partial ? 206 : 200,
+                partial ? "Partial Content" : "OK", resource.headers(), resource.body());
         } catch (IOException ex) {
             return failure(404, "Not Found");
         }

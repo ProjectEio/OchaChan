@@ -405,11 +405,9 @@ struct Machine {
 struct Runtime : Reader<Machine, Hcb> {
     Runtime() : Reader("fvp") {}
     int onParse(ocha_session env) {
-        stop();
-        entry = ocha_get(env, OCHA_FIELD_ENTRY);
-        if (!ocha_valid_path(entry.c_str()) || !lower(entry).ends_with(".hcb"))
+        if (!beginParse(env, entry) || !lower(entry).ends_with(".hcb"))
             return ocha_index_only(env, "缺少独立的 FVP HCB 入口");
-        path = ocha_data_dir(env);
+        const string path = ocha_data_dir(env);
         auto full = path + "/" + entry;
         auto n = fileSize(full);
         if (n > (16u << 20))

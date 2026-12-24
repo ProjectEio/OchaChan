@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 
@@ -91,6 +92,33 @@ String physicalCode(PhysicalKeyboardKey key) {
       'HID:$usage';
 }
 
+// Android's virtual keyboards (including remote controls) can omit scan
+// codes. Flutter then uses a platform-specific physical ID. Keep real USB
+// positions layout-independent and translate only those synthetic events.
+String eventCode(KeyEvent event) {
+  final usage = event.physicalKey.usbHidUsage;
+  if (usage & LogicalKeyboardKey.planeMask == LogicalKeyboardKey.androidPlane) {
+    final key = event.logicalKey;
+    final id = key.keyId;
+    if (id >= LogicalKeyboardKey.keyA.keyId &&
+        id <= LogicalKeyboardKey.keyZ.keyId) {
+      return 'Key${String.fromCharCode(id).toUpperCase()}';
+    }
+    if (id >= LogicalKeyboardKey.digit0.keyId &&
+        id <= LogicalKeyboardKey.digit9.keyId) {
+      return 'Digit${String.fromCharCode(id)}';
+    }
+    if (key == LogicalKeyboardKey.space) return 'Space';
+    final compact = key.keyLabel.replaceAll(' ', '');
+    if (_keyCodes.contains(compact)) return compact;
+  }
+  return physicalCode(event.physicalKey);
+}
+
+final _keyCodes = <String>{
+  for (final key in PhysicalKeyboardKey.knownPhysicalKeys) physicalCode(key),
+};
+
 String keyLabel(String code, {bool numpad = false}) {
   if (code.length == 4 && code.startsWith('Key')) {
     final key = code.codeUnitAt(3);
@@ -138,19 +166,32 @@ class InputRouter {
   final _held = <String, _Hold>{};
   final _pointers = <int>{};
   final _capturedMouse = <int>{};
-  PluginPanel? _panel;
-  PluginPanel? get panel => _panel;
-  set panel(PluginPanel? next) {
-    _panel = next;
-    for (final source in _sources.keys.toList()) {
-      if (!available(_sources[source]!)) release(source, cancel: true);
+  ValueListenable<PluginPanel?>? _panels;
+  ValueListenable<PluginPanel?>? get panels => _panels;
+  PluginPanel? get panel => _panels?.value;
+
+  set panels(ValueListenable<PluginPanel?>? next) {
+    _panels?.removeListener(_cancelUnavailable);
+    _panels = next;
+    next?.addListener(_cancelUnavailable);
+    _cancelUnavailable();
+  }
+
+  void _cancelUnavailable() {
+    if (_sources.isEmpty) return;
+    final missing = _sources.entries.where((entry) => !available(entry.value));
+    for (final source in missing.map((e) => e.key).toList()) {
+      release(source, cancel: true);
     }
   }
 
   bool available(Iterable<String> keys) => keys.every(
     (key) =>
-        !key.startsWith('action:') || panel?.targets.containsKey(key) == true,
+        !key.startsWith('action:') || panel?.actions.containsKey(key) == true,
   );
+
+  bool buttonPressed(String id, int pointer) =>
+      _sources.containsKey((id, pointer));
 
   bool pressButton(
     String id,
@@ -213,7 +254,8 @@ class InputRouter {
     if (reservedKey(event.logicalKey)) return false;
     final source = event.physicalKey;
     if (event is KeyDownEvent) {
-      press(source, physicalCode(source));
+      final raw = physicalCode(source);
+      press(source, bindings.containsKey(raw) ? raw : eventCode(event));
     } else if (event is KeyUpEvent) {
       release(source);
     } else if (event is KeyRepeatEvent && _sources.containsKey(source)) {
@@ -235,12 +277,14 @@ class InputRouter {
       _ => null,
     };
     if (phase == null) return;
-    if (phase == 'down') _pointers.add(id);
-    if ((phase == 'move' || phase == 'up' || phase == 'cancel') &&
-        !_pointers.contains(id)) {
-      return;
+    switch (phase) {
+      case 'down':
+        _pointers.add(id);
+      case 'move':
+        if (!_pointers.contains(id)) return;
+      case 'up' || 'cancel':
+        if (!_pointers.remove(id)) return;
     }
-    if (phase == 'up' || phase == 'cancel') _pointers.remove(id);
     routePointer({
       'kind': 'pointer',
       'phase': phase,

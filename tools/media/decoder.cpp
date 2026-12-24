@@ -1,4 +1,7 @@
 #include "media_api.h"
+#ifdef OCHA_BINK2
+#include "bink_api.h"
+#endif
 #include <algorithm>
 #include <cstring>
 #include <vector>
@@ -20,6 +23,8 @@ struct Decoder {
     SwsContext *colors = nullptr;
 #ifdef OCHA_BINK2
     int phase = 0;
+    OchaBinkPlanes *planes = nullptr;
+    AVFrame *last = nullptr, *previous = nullptr;
 #else
     SwrContext *sound = nullptr;
 #endif
@@ -30,7 +35,10 @@ struct Decoder {
     double nextVideo = 0, nextAudio = 0, duration = 1.0 / 30;
     ~Decoder() {
         sws_freeContext(colors);
-#ifndef OCHA_BINK2
+#ifdef OCHA_BINK2
+        av_frame_free(&last);
+        av_frame_free(&previous);
+#else
         swr_free(&sound);
 #endif
         av_frame_free(&frame);
@@ -82,6 +90,28 @@ struct Decoder {
     int picture(OchaMediaFrame &out) {
         int w = frame->width, h = frame->height;
         if (w < 1 || h < 1 || w > 8192 || h > 8192 || w * h > 16777216) return -1;
+#ifdef OCHA_BINK2
+        if (planes) {
+            const bool alpha = frame->format == AV_PIX_FMT_YUVA420P;
+            if (!alpha && frame->format != AV_PIX_FMT_YUV420P) return -1;
+            if (!last) last = av_frame_alloc();
+            if (!previous) previous = av_frame_alloc();
+            if (!previous || !last) return -1;
+            for (int i = 0; i < (alpha ? 4 : 3); ++i) {
+                const int columns = i == 1 || i == 2 ? (w + 1) / 2 : w;
+                if (!frame->data[i] || frame->linesize[i] < columns) return -1;
+                planes->data[i] = frame->data[i];
+                planes->stride[i] = frame->linesize[i];
+            }
+            out.width = w;
+            out.height = h;
+            out.time = timestamp(videoId, nextVideo);
+            nextVideo = out.time + duration;
+            std::swap(last, previous);
+            std::swap(last, frame);
+            return 1;
+        }
+#endif
         colors = sws_getCachedContext(colors, w, h, AVPixelFormat(frame->format),
             w, h, AV_PIX_FMT_RGBA, SWS_BILINEAR, nullptr, nullptr, nullptr);
         if (!colors) return -1;
@@ -232,6 +262,17 @@ OCHA_MEDIA_EXPORT int ocha_media_next(void *p, OchaMediaFrame *frame) {
     if (!p || !frame) return -1;
     return static_cast<Decoder *>(p)->next(*frame);
 }
+#ifdef OCHA_BINK2
+OCHA_MEDIA_EXPORT int ocha_bink_next(void *p, OchaMediaFrame *frame, OchaBinkPlanes *planes) {
+    if (!p || !frame || !planes) return -1;
+    auto *d = static_cast<Decoder *>(p);
+    *planes = {};
+    d->planes = planes;
+    int result = d->next(*frame);
+    d->planes = nullptr;
+    return result;
+}
+#endif
 OCHA_MEDIA_EXPORT void ocha_media_close(void *p) {
     delete static_cast<Decoder *>(p);
 }

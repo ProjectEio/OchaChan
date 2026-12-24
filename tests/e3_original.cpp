@@ -31,8 +31,8 @@ int main(int argc, char **argv) {
     }
     cout << "E3 scripts=" << scripts << " malformed=" << malformed << " commands=" << commands
          << " movements=" << actions << " messages=" << lines << " selections=" << menus << endl;
-    assert(scripts == 157 && malformed == 6 && commands == 60800 && actions == 74 &&
-           lines == 21394 && menus == 56);
+    assert(scripts == 159 && malformed == 4 && commands == 61298 && actions == 74 &&
+           lines == 21561 && menus == 58);
     Flow f;
     assert(f.begin(game));
     unsigned messages = 0;
@@ -58,6 +58,61 @@ int main(int argc, char **argv) {
     assert(targets.size() == 3);
     cout << "PASS E3 entry to first choice, messages=" << messages
          << " distinct destinations=" << targets.size() << endl;
+    // Explore the complete control-flow graph from AppAccess. No media
+    // lookups are skipped in Player. Flow tests only calls and branches.
+    using Cursor=vector<pair<string,size_t>>;
+    struct Trail{u64 routes=0; unsigned choices=0;};
+    map<Cursor,Trail> memo;
+    set<pair<string,size_t>> pages, menuSites;
+    set<string> units;
+    unsigned links=0,operations=0,terminations=0;
+    auto visit=[&](auto &&self,Flow vm,unsigned level)->Trail {
+        assert(level<=128);
+        for(;;){
+            assert(++operations<=2000000);
+            auto c=vm.readNext();
+            if(!c){
+                assert(vm.ended && vm.error.empty());
+                ++terminations;
+                return {1,0};
+            }
+            auto &frame=vm.stack.back();
+            units.insert(frame.script->path);
+            if(c->op==Op::Message && !c->text.empty())
+                pages.emplace(frame.script->path,c->line);
+            if(!vm.waiting)continue;
+            menuSites.emplace(frame.script->path,c->line);
+            Cursor state;
+            for(auto &parent:vm.stack)state.emplace_back(parent.script->path,parent.pc);
+            auto [it,fresh]=memo.try_emplace(std::move(state));
+            if(!fresh){
+                // Revisiting an unfinished state would be an endless loop.
+                assert(it->second.routes);
+                return it->second;
+            }
+            Trail sum;
+            for(size_t pick=0;pick<c->items.size();++pick){
+                Flow path=vm;
+                assert(path.resume(pick));
+                ++links;
+                auto result=self(self,std::move(path),level+1);
+                assert(result.routes<=UINT64_MAX-sum.routes);
+                sum.routes+=result.routes;
+                sum.choices=max(sum.choices,result.choices+1);
+            }
+            it->second=sum;
+            return sum;
+        }
+    };
+    Flow start;
+    assert(start.begin(game));
+    auto summary=visit(visit,std::move(start),0);
+    cout<<"E3 routes="<<summary.routes<<" depth="<<summary.choices<<" commands="<<operations
+        <<" scripts="<<units.size()<<" messages="<<pages.size()<<" menus="<<menuSites.size()
+        <<" transitions="<<links<<" terminations="<<terminations<<endl;
+    assert(summary.routes==25920 && summary.choices==17);
+    assert(operations==709325 && units.size()==50 && pages.size()==5387 && menuSites.size()==18);
+    assert(memo.size()==1314 && links==2633 && terminations==768);
     assert(!Player::verify(game));
     assert(game.error.find("PNG") != game.error.npos);
     cout << "PASS E3 incomplete update blocked before playback" << endl;

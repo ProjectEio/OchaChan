@@ -55,7 +55,6 @@ class RuntimeKeyboard extends StatefulWidget {
     super.key,
     required this.router,
     required this.shortcuts,
-    required this.labels,
     required this.compact,
     required this.onCompact,
     required this.top,
@@ -65,7 +64,6 @@ class RuntimeKeyboard extends StatefulWidget {
   });
   final InputRouter router;
   final List<String> shortcuts;
-  final Map<String, String> labels;
   final bool compact;
   final bool top;
   final VoidCallback onMove;
@@ -75,6 +73,8 @@ class RuntimeKeyboard extends StatefulWidget {
   @override
   State<RuntimeKeyboard> createState() => _RuntimeKeyboardState();
 }
+
+enum _Press { regular, modifier, chordModifier }
 
 class _RuntimeKeyboardState extends State<RuntimeKeyboard> {
   int _page = 0;
@@ -106,9 +106,7 @@ class _RuntimeKeyboardState extends State<RuntimeKeyboard> {
     'NumpadEnter': 'Enter',
   };
   final _sticky = <String>{};
-  final _held = <int, String>{};
-  final _used = <int>{};
-  final _regular = <int>{};
+  final _held = <int, _Press>{};
 
   void _clearSticky({bool cancel = false}) {
     for (final code in _sticky) {
@@ -126,40 +124,40 @@ class _RuntimeKeyboardState extends State<RuntimeKeyboard> {
   void _down(int id, String code) {
     widget.feedback();
     if (_modifiers.contains(code)) {
-      _held[id] = code;
+      _held[id] = _Press.modifier;
     } else {
-      _used.addAll(_held.keys);
-      _regular.add(id);
+      _held.updateAll(
+        (_, press) => press == _Press.modifier ? _Press.chordModifier : press,
+      );
+      _held[id] = _Press.regular;
     }
     widget.router.press(id, code);
   }
 
-  void _up(int id, bool cancel) {
-    final mod = _held.remove(id);
-    if (mod != null) {
-      final used = _used.remove(id);
-      if (!cancel && !used) {
-        if (_sticky.remove(mod)) {
-          widget.router.release('sticky:$mod');
-        } else {
-          _sticky.add(mod);
-          widget.router.press('sticky:$mod', mod);
-        }
-        setState(() {});
+  void _up(int id, String code, bool cancel) {
+    final press = _held.remove(id);
+    if (!cancel && press == _Press.modifier) {
+      // Transfer the hold before releasing the finger to avoid a spurious key-up.
+      if (_sticky.add(code)) {
+        widget.router.press('sticky:$code', code);
+      } else {
+        _sticky.remove(code);
+        widget.router.release('sticky:$code');
       }
+      setState(() {});
     }
     widget.router.release(id, cancel: cancel);
-    if (_regular.remove(id) && _regular.isEmpty && _sticky.isNotEmpty) {
-      _clearSticky(cancel: cancel);
-      if (cancel) {
-        // A held key can be cancelled while its widget is being unmounted.
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) setState(() {});
-        });
-      } else {
-        setState(() {});
-      }
+    if (press != _Press.regular ||
+        _sticky.isEmpty ||
+        _held.containsValue(_Press.regular)) {
+      return;
     }
+    _clearSticky(cancel: cancel);
+    if (!cancel) return setState(() {});
+    // Disposal of a held key can occur during a widget rebuild.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) setState(() {});
+    });
   }
 
   List<List<String>> get _rows => switch (_page) {
@@ -224,30 +222,27 @@ class _RuntimeKeyboardState extends State<RuntimeKeyboard> {
 
   String _label(String code) => _symbols[code] ?? keyLabel(code, numpad: true);
 
+  int _flex(String code) {
+    if (widget.compact) return 1;
+    return switch (code) {
+      'Space' => 42,
+      'CapsLock' || 'Tab' || 'ShiftLeft' || 'Enter' || 'Backspace' => 15,
+      _ => 10,
+    };
+  }
+
   Widget _cap(String code) {
-    final label = widget.compact
-        ? widget.labels[code] ?? _label(code)
-        : _label(code);
+    final label =
+        (widget.compact ? widget.router.panel?.actions[code]?.label : null) ??
+        _label(code);
     return Expanded(
-      flex: widget.compact
-          ? 1
-          : code == 'Space'
-          ? 42
-          : [
-              'CapsLock',
-              'Tab',
-              'ShiftLeft',
-              'Enter',
-              'Backspace',
-            ].contains(code)
-          ? 15
-          : 10,
+      flex: _flex(code),
       child: Padding(
         padding: const EdgeInsets.all(1.5),
         child: HeldKey(
           key: ValueKey(ButtonId.keyboard(code, compact: widget.compact)),
           onDown: (id) => _down(id, code),
-          onUp: _up,
+          onUp: (id, cancel) => _up(id, code, cancel),
           builder: (held) => DecoratedBox(
             decoration: BoxDecoration(
               color: held || _sticky.contains(code)
@@ -287,7 +282,7 @@ class _RuntimeKeyboardState extends State<RuntimeKeyboard> {
   Widget _collapse() => IconButton(
     tooltip: widget.compact ? '展开键盘' : '切换快捷键栏',
     onPressed: () {
-      if (_regular.isEmpty && _held.isEmpty) widget.onCompact(!widget.compact);
+      if (_held.isEmpty) widget.onCompact(!widget.compact);
     },
     padding: EdgeInsets.zero,
     icon: Icon(
@@ -400,7 +395,7 @@ class _RuntimeKeyboardState extends State<RuntimeKeyboard> {
                           Expanded(
                             child: InkWell(
                               onTap: () {
-                                if (_regular.isEmpty && _held.isEmpty) {
+                                if (_held.isEmpty && _page != i) {
                                   setState(() => _page = i);
                                 }
                               },

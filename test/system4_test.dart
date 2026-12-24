@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart' as zip;
@@ -39,9 +38,7 @@ List<int> _ain({bool damage = false}) {
 void main() {
   test('System 4 selects the configured script, validates AI2 and needs Android libraries', () async {
     final root = Directory.systemTemp.createTempSync('ocha-sys4-');
-    final port = ReceivePort();
     addTearDown(() {
-      port.close();
       root.deleteSync(recursive: true);
     });
     final store = Storage(root.path, developerMode: true);
@@ -55,7 +52,7 @@ void main() {
         ..writeAsBytesSync(zip.ZipEncoder().encode(z));
       final info = await store.inspect(file.path);
       expect(info.engine?.id, 'system4');
-      final result = await store.importGame(info, port.sendPort);
+      final result = await store.importGame(info);
       expect(result['engine_id'], 'system4');
       expect(result['playable'], 'no');
       return result;
@@ -84,7 +81,10 @@ void main() {
       expect(result['reason'], contains('Android'));
     }
     expect((await check({'x.afa': archive}))['reason'], contains('AFA'));
-    expect((await check({'x.ain': _ain(damage: true)}))['reason'], contains('损坏'));
+    expect(
+      (await check({'x.ain': _ain(damage: true)}))['reason'],
+      contains('损坏'),
+    );
     expect(
       (await check({
         'nested/AliceStart.ini': ini(ascii.encode('../game')),
@@ -93,7 +93,7 @@ void main() {
       contains('CodeName'),
     );
     if (Platform.environment['OCHA_TEST_SYSTEM4_ZIP'] case final String path) {
-      final result = await store.importGame(await store.inspect(path), port.sendPort);
+      final result = await store.importGame(await store.inspect(path));
       expect(result['metadata'], endsWith('AliceStart.ini'));
       expect(result['entry'], endsWith('.ain'));
       expect(result['entry'], isNot(endsWith('back.ain')));

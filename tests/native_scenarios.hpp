@@ -1,4 +1,5 @@
 #pragma once
+#include "frame_json.hpp"
 #include <map>
 
 // Exercise the real import -> open -> controller -> save path on both hosts.
@@ -77,7 +78,7 @@ struct Game {
     }
     string key(const char *code) {
         host.dispatchInput(code, OCHA_PHASE_UP, 0, 0, OCHA_DEV_KEY);
-        return host.frameResponseJson(1, .1f);
+        return ocha::test::frameJson(host, 1, .1f);
     }
     void expect(const char *code, const string &part) {
         string result = key(code);
@@ -92,23 +93,7 @@ struct Game {
         host.dispatch(stop);
     }
 };
-static string little(unsigned n) {
-    return string{char(n), char(n >> 8), char(n >> 16), char(n >> 24)};
-}
-static string storedZlib(const string &bytes) {
-    unsigned a = 1, b = 0, n = unsigned(bytes.size());
-    for (unsigned char c : bytes) {
-        a = (a + c) % 65521;
-        b = (b + a) % 65521;
-    }
-    auto sum = little(b << 16 | a);
-    reverse(sum.begin(), sum.end());
-    return "\x78\x01\x01"s + little(n | ((~n) << 16)) + bytes + sum;
-}
-static string wave() {
-    return "RIFF"s + little(100) + "WAVEfmt " + little(16) + little(0x10001) + little(8000) +
-           little(16000) + little(0x100002) + "data" + little(64) + string(64, 0);
-}
+#include "fixture_bytes.hpp"
 static void playAI6(ocha::Engine &host, const fs::path &root) {
     auto imm = [](unsigned n) {
         return string{char(0x32), char(n >> 24), char(n >> 16), char(n >> 8), char(n)};
@@ -785,7 +770,7 @@ chapter main {
         assert((out.pixel(100, 40) & 255) == 255);
 #endif
         for (int frame = 0; frame < 4; frame++)
-            host.frameResponseJson(1, .1f);
+            ocha::test::frameJson(host, 1, .1f);
 #ifdef __ANDROID__
         assert(out.pixel(165, 40) == 0xff);
         host.setSurface(nullptr, 0, 0);

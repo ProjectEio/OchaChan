@@ -19,18 +19,16 @@ class ImporterSheet extends StatefulWidget {
 
 class _ImporterSheetState extends State<ImporterSheet> {
   TextEditingController? _path;
-  GamePreview? _preview;
+  GameSelection? _selection;
   String? _error;
-  bool _loading = false;
-  ({int bytes, int total, String file})? _progress;
+  ImportProgress? _progress;
+  bool get _loading => _progress != null;
 
-  void _report(int bytes, int total, String file) {
-    if (mounted) setState(() => _progress = (bytes: bytes, total: total, file: file));
+  void _report(ImportProgress progress) {
+    if (mounted) setState(() => _progress = progress);
   }
 
-  Widget _indicator() {
-    final progress = _progress;
-    if (progress == null) return const LinearProgressIndicator();
+  Widget _indicator(ImportProgress progress) {
     final (:bytes, :total, :file) = progress;
     final fraction = total > 0 ? (bytes / total).clamp(0.0, 1.0) : null;
     return Column(
@@ -38,7 +36,10 @@ class _ImporterSheetState extends State<ImporterSheet> {
       children: [
         LinearProgressIndicator(value: fraction),
         if (fraction != null)
-          Text('${(fraction * 100).round()}% · ${_formatBytes(bytes)} / ${_formatBytes(total)}', style: noteStyle),
+          Text(
+            '${(fraction * 100).round()}% · ${_formatBytes(bytes)} / ${_formatBytes(total)}',
+            style: noteStyle,
+          ),
         if (file.isNotEmpty) Text(file, style: noteStyle),
       ],
     );
@@ -59,15 +60,19 @@ class _ImporterSheetState extends State<ImporterSheet> {
   }
 
   void _clear() {
-    unawaited(Engine.releaseSelection(_preview?.path));
-    _preview = null;
+    unawaited(_selection?.release?.call());
+    _selection = null;
     _error = null;
   }
 
   Future<void> _run(Future<void> Function() task, String failure) async {
     if (_loading) return;
     setState(() {
-      _loading = true;
+      _progress = (
+        bytes: 0,
+        total: _selection?.preview.totalBytes ?? 0,
+        file: '',
+      );
       _error = null;
     });
     try {
@@ -76,10 +81,7 @@ class _ImporterSheetState extends State<ImporterSheet> {
       _error = errorMessage(error, failure);
     } finally {
       if (mounted) {
-        setState(() {
-          _loading = false;
-          _progress = null;
-        });
+        setState(() => _progress = null);
       } else {
         _clear();
       }
@@ -91,38 +93,44 @@ class _ImporterSheetState extends State<ImporterSheet> {
     final path = browse ? null : _path!.text.trim();
     if (path != null && path.isEmpty) throw const FormatException('请输入文件路径');
     final store = widget.store;
-    _preview = await Engine.inspect(
+    _selection = await store.engine.selectGame(
       path,
       engines: [
         for (final p in store.available)
-          if (p.kind == PluginKind.engines && store.enabled(p) && store.includesNew(p))
-            p.name,
+          if (p.kind == PluginKind.engines &&
+              store.enabled(p) &&
+              store.includesNew(p))
+            p.id,
       ],
     );
   }, '无法读取文件，请检查文件格式');
 
   Future<void> _confirm(GamePreview preview) => _run(() async {
-    final game = await Engine.importGame(preview, _report);
+    final engine = widget.store.engine;
+    final game = await engine.importGame(preview, onProgress: _report);
     if (!mounted) {
-      await Engine.discard(game['id']!);
+      await engine.discard(game['id']!);
       return;
     }
-    Navigator.pop(context, OchaContainer.fromImport(game, widget.store.accent.primary));
+    Navigator.pop(
+      context,
+      OchaContainer.fromImport(game, widget.store.accent.primary),
+    );
   }, '导入失败，请检查游戏文件');
 
   String _hint(GamePreview preview) {
     if (preview.engine?.name case final engine?) {
-      return '初步识别为 $engine，导入后验证入口。';
+      return '可能使用 $engine。导入时会验证游戏入口。';
     }
     if (preview.engineIds.isEmpty) {
       return '未启用引擎。导入后可在插件页启用。';
     }
-    return '暂未识别引擎，导入后将按顺序检查。';
+    return '尚未识别引擎。导入时会按插件顺序检查。';
   }
 
   @override
   Widget build(BuildContext context) {
-    final preview = _preview;
+    final preview = _selection?.preview;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -137,13 +145,15 @@ class _ImporterSheetState extends State<ImporterSheet> {
           ),
           const SizedBox(height: 8),
           const Text(
-            '支持 ZIP 游戏包、PCK、LÖVE 和卡带文件等，具体格式取决于已安装的插件。',
+            '可导入 ZIP、PCK、LÖVE 或卡带文件。支持的格式取决于已启用的引擎。',
             textAlign: TextAlign.center,
             style: noteStyle,
           ),
           if (_path == null)
             TextButton(
-              onPressed: _loading ? null : () => setState(() => _path = TextEditingController()),
+              onPressed: _loading
+                  ? null
+                  : () => setState(() => _path = TextEditingController()),
               child: const Text('输入路径'),
             ),
           if (_loading) const LinearProgressIndicator(),
@@ -188,9 +198,9 @@ class _ImporterSheetState extends State<ImporterSheet> {
           ),
           const SizedBox(height: 4),
           Text(_hint(preview), style: noteStyle),
-          if (_loading) ...[
+          if (_progress case final progress?) ...[
             const SizedBox(height: 12),
-            _indicator(),
+            _indicator(progress),
           ],
           const SizedBox(height: 16),
           FilledButton(

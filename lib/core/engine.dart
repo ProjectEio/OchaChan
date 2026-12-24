@@ -4,33 +4,49 @@ import 'dart:isolate';
 import 'package:file_selector/file_selector.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'cover_files.dart';
 import 'document.dart';
-import 'models.dart';
+import 'manifest.dart';
 import 'native.dart';
 import 'storage.dart';
 import 'trust.dart';
 import 'updates.dart';
 
-abstract final class Engine {
-  static Future<String?> Function(bool plugin) pick = _select;
-  static Updates? updates;
-  static bool developerMode = false;
+typedef GameSelection = ({
+  GamePreview preview,
+  Future<void> Function()? release,
+});
 
-  static Storage get storage {
-    final service = updates!;
-    return Storage(service.base, developerMode: developerMode, channel: service.channel);
+class Engine {
+  Engine(Directory home, {this.developerMode = false})
+    : updates = Updates(home.absolute.path);
+
+  static Future<Engine> open({bool developerMode = false}) async {
+    final engine = Engine(
+      await getApplicationSupportDirectory(),
+      developerMode: developerMode,
+    );
+    final s = engine.storage;
+    try {
+      await Isolate.run(s.cleanupTempDirs);
+    } on FileSystemException {
+      // Never block app startup if a leftover temp entry cannot be removed.
+    }
+    return engine;
   }
 
-  static Future<void> initialize([
-    Directory? directory,
-    bool developer = false,
-  ]) async {
-    final home = directory ?? await getApplicationSupportDirectory();
-    updates = Updates(home.absolute.path);
-    developerMode = developer;
-  }
+  final Updates updates;
+  bool developerMode;
 
-  static Future<String?> _select(bool plugin) async {
+  CoverFiles get covers => CoverFiles(updates.base);
+
+  Storage get storage => Storage(
+    updates.base,
+    developerMode: developerMode,
+    channel: updates.channel,
+  );
+
+  Future<String?> pick(bool plugin) async {
     final result = await openFile(
       acceptedTypeGroups: [
         if (plugin)
@@ -45,69 +61,35 @@ abstract final class Engine {
         else
           XTypeGroup(
             label: '游戏',
-            extensions: storage.importExtensions,
+            // Android uses */* and the ZIP marker to request a seekable document.
+            extensions: Platform.isAndroid
+                ? Storage.gameExtensions
+                : await Isolate.run(storage.importExtensions),
             mimeTypes: const ['*/*'],
           ),
       ],
     );
-    final path = result?.path;
-    if (Platform.isAndroid &&
-        path != null &&
-        (PickedArchive.matches(path) ||
-            File(path).parent.path.split('/').last.startsWith('ocha-picked-')))
-      _picked.add(path);
-    return path;
+    return result?.path;
   }
 
-  static final Set<String> _picked = {};
-  static Future<void> releaseSelection(String? path) async {
-    if (path == null || !_picked.remove(path)) return;
-    final doc = PickedArchive.parse(path);
-    if (doc != null) {
-      doc.release();
-      return;
-    }
-    final file = File(path);
-    try {
-      await file.delete();
-      await file.parent.delete();
-    } on FileSystemException {
-      // Android may already have evicted this cache file.
-    }
-  }
+  Future<List<OchaPlugin>> plugins() => Isolate.run(storage.catalog);
 
-  static Future<List<OchaPlugin>> plugins() async {
-    final s = storage;
-    final rows = await Isolate.run(s.catalog);
-    return [
-      for (final f in rows)
-        OchaPlugin(
-          f[1],
-          f[2],
-          f[3],
-          f[4],
-          PluginKind.values.byName(f[0]),
-          path: f[5],
-        ),
-    ];
-  }
-
-  static Future<String?> install() async {
+  Future<String?> install() async {
     final path = await pick(true);
     if (path == null) return null;
     final s = storage;
     try {
       return await Isolate.run(() => s.installFile(path));
     } finally {
-      await releaseSelection(path);
+      await releasePickedFile(path);
     }
   }
 
-  static Future<String> download(
+  Future<String> download(
     Listing listing,
     void Function(double) progress,
   ) async {
-    final file = await updates!.downloadPlugin(listing, progress);
+    final file = await updates.downloadPlugin(listing, progress);
     try {
       final s = storage;
       requireTrust(s.channel?.available.contains(listing) == true, '商店已更新，请刷新');
@@ -119,52 +101,58 @@ abstract final class Engine {
     }
   }
 
-  static Future<String> installPath(String path) {
+  Future<String> installPath(String path) {
     final s = storage;
     return Isolate.run(() => s.install(path, direct: true));
   }
 
-  static Future<void> remove(String id) {
+  Future<void> remove(String id) {
     final s = storage;
     return Isolate.run(() => s.remove(id));
   }
 
-  static Future<void> discard(String id) async {
+  Future<void> discard(String id) async {
     final dir = Directory(storage.game(id));
     if (await dir.exists()) await dir.delete(recursive: true);
   }
 
-  static Future<void> moveEngine(String id, int delta) {
+  Future<List<OchaPlugin>> moveEngine(String id, int delta) {
     final s = storage;
     return Isolate.run(() => s.moveEngine(id, delta));
   }
 
-  static Future<GamePreview?> inspect(
+  Future<GamePreview> inspect(String path, {List<String>? engines}) {
+    final s = storage;
+    return Isolate.run(() => s.inspect(path, engines: engines));
+  }
+
+  Future<GameSelection?> selectGame(
     String? path, {
-    List<String>? engines,
+    required List<String> engines,
   }) async {
-    if (path != null && PickedArchive.matches(path))
-      throw const FormatException('请使用系统文件选择器');
-    path ??= await pick(false);
-    if (path == null) return null;
-    final s = storage, source = path;
+    if (path != null) {
+      if (PickedArchive.matches(path))
+        throw const FormatException('请使用系统文件选择器');
+      return (preview: await inspect(path, engines: engines), release: null);
+    }
+    final picked = await pick(false);
+    if (picked == null) return null;
     try {
-      return await Isolate.run(() => s.inspect(source, engines: engines));
+      final preview = await inspect(picked, engines: engines);
+      return (preview: preview, release: () => releasePickedFile(picked));
     } catch (_) {
-      await releaseSelection(source);
+      await releasePickedFile(picked);
       rethrow;
     }
   }
 
-  static Future<Map<String, String>> importGame(
-    GamePreview info,
-    Progress progress,
-  ) async {
+  Future<Map<String, String>> importGame(
+    GamePreview info, {
+    void Function(ImportProgress)? onProgress,
+  }) async {
+    if (onProgress == null) return _extract(storage, info);
     final messages = ReceivePort();
-    messages.listen((event) {
-      final e = event as (int, int, String);
-      progress(e.$1, e.$2, e.$3);
-    });
+    messages.cast<ImportProgress>().listen(onProgress);
     try {
       return await _extract(storage, info, messages.sendPort);
     } finally {
@@ -174,11 +162,11 @@ abstract final class Engine {
 
   static Future<Map<String, String>> _extract(
     Storage s,
-    GamePreview info,
-    SendPort port,
-  ) => Isolate.run(() => s.importGame(info, port));
+    GamePreview info, [
+    SendPort? port,
+  ]) => Isolate.run(() => s.importGame(info, onProgress: port?.send));
 
-  static Future<(NativeSession, Map<String, dynamic>)> start(
+  Future<(NativeSession, NativeFrame)> start(
     String id,
     Iterable<String> enabled,
   ) async {

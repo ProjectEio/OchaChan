@@ -15,9 +15,9 @@ class _UnavailableClient extends Fake implements HttpClient {
   @override
   Duration? connectionTimeout;
   @override
-  Future<HttpClientRequest> getUrl(Uri url) async {
+  Future<HttpClientRequest> getUrl(Uri url) {
     hosts.add(url.host);
-    throw failure;
+    return Future.error(failure);
   }
 
   @override
@@ -170,32 +170,118 @@ void main() {
     },
   );
 
-  test('Only transport failures use the mirror and only fresh caches survive', () async {
-    final tmp = Directory.systemTemp.createTempSync('ocha-updates-');
+  test(
+    'Only transport failures use the mirror and only fresh caches survive',
+    () async {
+      final tmp = Directory.systemTemp.createTempSync('ocha-updates-');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final cache = File('${tmp.path}/channel.json')..createSync();
+      final live = await channel(now);
+      final service = Updates(tmp.path)..channel = live;
+      final client = _UnavailableClient();
+      await HttpOverrides.runZoned(() async {
+        final first = service.refresh();
+        expect(identical(first, service.refresh()), isTrue);
+        await first;
+        expect(client.hosts, ['raw.githubusercontent.com', 'cdn.jsdelivr.net']);
+        expect(service.channel, same(live));
+        expect(service.error, contains('7 天'));
+
+        client.hosts.clear();
+        client.failure = const FormatException('invalid metadata');
+        cache.setLastModifiedSync(
+          DateTime.now().subtract(const Duration(days: 8)),
+        );
+        await service.refresh();
+        expect(client.hosts, ['raw.githubusercontent.com']);
+        expect(service.channel, isNull);
+
+        cache.deleteSync();
+        service.channel = live;
+        await service.refresh();
+        expect(service.channel, isNull);
+      }, createHttpClient: (_) => client);
+    },
+  );
+
+  test('Streaming verifyDirectory checks multi-chunk files and detects tampering', () async {
+    final tmp = Directory.systemTemp.createTempSync('ocha-stream-');
     addTearDown(() => tmp.deleteSync(recursive: true));
-    final cache = File('${tmp.path}/channel.json')..createSync();
-    final live = await channel(now);
-    final service = Updates(tmp.path)..channel = live;
-    final client = _UnavailableClient();
-    await HttpOverrides.runZoned(() async {
-      final first = service.refresh();
-      expect(identical(first, service.refresh()), isTrue);
-      await first;
-      expect(client.hosts, ['raw.githubusercontent.com', 'cdn.jsdelivr.net']);
-      expect(service.channel, same(live));
-      expect(service.error, contains('7 天'));
+    final dir = Directory('${tmp.path}/demo')..createSync();
+    const manifest =
+        'id=demo\nkind=plugin\nname=Demo\nversion=1.0.0\nabi=8\nentry=demo.so\n';
+    // Exceed the 64 KiB streaming chunk size so multiple readIntoSync passes run.
+    final large = List<int>.generate(200 * 1024 + 17, (i) => i & 0xff);
+    final ini = File('${dir.path}/ocha.ini')..writeAsStringSync(manifest);
+    final so = File('${dir.path}/demo.so')..writeAsBytesSync(large);
+    final files = {
+      'ocha.ini': sha256.convert(ini.readAsBytesSync()).toString(),
+      'demo.so': sha256.convert(large).toString(),
+    };
+    final cert = await sign('certificate', {
+      'serial': serial,
+      'key': key,
+      'ids': ['demo'],
+      'kinds': ['plugin'],
+      'notBefore': now - 60,
+      'expires': now + 3600,
+    }, root);
+    final pkg = await sign('package', {
+      'serial': serial,
+      'id': 'demo',
+      'kind': 'plugin',
+      'version': '1.0.0',
+      'abi': 8,
+      'size': 1,
+      'sha256': '0' * 64,
+      'files': files,
+    }, developer);
+    final raw = Uint8List.fromList(
+      utf8.encode(jsonEncode({'certificate': cert, 'package': pkg})),
+    );
+    final proof = await PackageProof.verify(
+      raw,
+      await channel(now),
+      anchor: anchor,
+    );
+    expect(proof.verifyDirectory(dir)['id'], 'demo');
 
-      client.hosts.clear();
-      client.failure = const FormatException('invalid metadata');
-      cache.setLastModifiedSync(DateTime.now().subtract(const Duration(days: 8)));
-      await service.refresh();
-      expect(client.hosts, ['raw.githubusercontent.com']);
-      expect(service.channel, isNull);
+    // Flip one byte in the tail chunk and verify tampering is caught.
+    large[large.length - 1] ^= 1;
+    so.writeAsBytesSync(large);
+    expect(() => proof.verifyDirectory(dir), throwsFormatException);
+  });
 
-      cache.deleteSync();
-      service.channel = live;
-      await service.refresh();
-      expect(service.channel, isNull);
-    }, createHttpClient: (_) => client);
+  test('Storage.cleanupTempDirs removes orphaned staging entries only', () {
+    final tmp = Directory.systemTemp.createTempSync('ocha-cleanup-');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    final storage = Storage(tmp.path);
+    final library = Directory('${tmp.path}/library')..createSync();
+    final plugins = Directory(storage.plugins)..createSync(recursive: true);
+
+    final keepGame = Directory('${library.path}/g-123')..createSync();
+    final staleImport = Directory('${library.path}/.import-old')..createSync();
+    final keepPlugin = Directory('${plugins.path}/sample')..createSync();
+    final staleVerify = Directory('${plugins.path}/.verify-old')..createSync();
+    final stalePlugin = Directory('${plugins.path}/.plugin-old')..createSync();
+    final stalePrev = Directory('${plugins.path}/.plugin-old.previous')
+      ..createSync();
+    final staleActive = File('${plugins.path}/active.next')..createSync();
+    final keepActive = storage.active..writeAsStringSync('sample\n');
+
+    expect(storage.cleanupTempDirs(), 5);
+    expect(keepGame.existsSync(), isTrue);
+    expect(keepPlugin.existsSync(), isTrue);
+    expect(keepActive.existsSync(), isTrue);
+    expect(staleImport.existsSync(), isFalse);
+    expect(staleVerify.existsSync(), isFalse);
+    expect(stalePlugin.existsSync(), isFalse);
+    expect(stalePrev.existsSync(), isFalse);
+    expect(staleActive.existsSync(), isFalse);
+
+    // maxAge protects active in-flight staging directories.
+    final fresh = Directory('${library.path}/.import-fresh')..createSync();
+    expect(storage.cleanupTempDirs(maxAge: const Duration(minutes: 10)), 0);
+    expect(fresh.existsSync(), isTrue);
   });
 }

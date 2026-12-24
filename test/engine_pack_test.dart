@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:archive/archive.dart' as zip;
 import 'package:flutter_test/flutter_test.dart';
@@ -9,11 +8,7 @@ import 'package:ocha_engine/core/storage.dart';
 void main() {
   test('Install the complete Windows pack and select engines after extraction', () async {
     final temp = Directory.systemTemp.createTempSync('ocha-catalog-');
-    final port = ReceivePort();
-    addTearDown(() {
-      port.close();
-      temp.deleteSync(recursive: true);
-    });
+    addTearDown(() => temp.deleteSync(recursive: true));
     final store = Storage(temp.path, developerMode: true);
     const samples = 'build/engine-fixtures';
     final modules = File('$samples/plugins.txt').readAsLinesSync()..sort();
@@ -23,7 +18,7 @@ void main() {
       for (final id in expected) store.install('build/plugins/$id-win.zip'),
     ];
     expect(ids, orderedEquals(expected));
-    expect((await store.catalog()).map((row) => row[1]), orderedEquals(ids));
+    expect((await store.catalog()).map((row) => row.id), orderedEquals(ids));
     const stories = {
       'webgal',
       'renpy',
@@ -45,7 +40,6 @@ void main() {
     for (final id in modules) {
       final valid = await store.importGame(
         await store.inspect('$samples/$id-valid.zip'),
-        port.sendPort,
       );
       expect(valid['engine_id'], id, reason: '$id positive');
       expect(
@@ -55,7 +49,6 @@ void main() {
       );
       final negative = await store.importGame(
         await store.inspect('$samples/$id-negative.zip'),
-        port.sendPort,
       );
       expect(negative['engine_id'], '', reason: '$id false positive');
     }
@@ -68,7 +61,6 @@ void main() {
       final [id, name] = row.split('\t');
       final result = await store.importGame(
         await store.inspect('$samples/$name'),
-        port.sendPort,
       );
       expect(result['engine_id'], id, reason: name);
       expect(result['playable'], 'yes', reason: name);
@@ -81,7 +73,7 @@ void main() {
         archive.addFile(zip.ArchiveFile(name, data.length, data));
       });
       source.writeAsBytesSync(zip.ZipEncoder().encode(archive));
-      return store.importGame(await store.inspect(source.path), port.sendPort);
+      return store.importGame(await store.inspect(source.path));
     }
 
     final mixed = await check({
@@ -100,7 +92,6 @@ void main() {
     expect(mixed['reason'], isNotEmpty);
     final story = await store.importGame(
       await store.inspect(source.path, engines: ['renpy']),
-      port.sendPort,
     );
     expect(story['engine_id'], 'renpy');
     expect(story['playable'], 'yes');
@@ -133,7 +124,7 @@ void main() {
       for (final row in cases) {
         final [name, id] = row.split('\t');
         final preview = await store.inspect('$folder/$name.zip');
-        final report = await store.importGame(preview, port.sendPort);
+        final report = await store.importGame(preview);
         final engine = switch (name.split('-').first) {
           'gm' => 'gamemaker',
           'cocos' => 'cocos2d',
@@ -148,7 +139,9 @@ void main() {
           expect(report['runtime'], isNot('Android WebView'), reason: name);
         }
       }
-      print('Verified ${cases.length} original project and malformed ZIP imports');
+      print(
+        'Verified ${cases.length} original project and malformed ZIP imports',
+      );
     }
     if (Platform.environment['OCHA_TEST_BITSY_DIR'] case final String folder) {
       for (final name in [
@@ -157,14 +150,16 @@ void main() {
         'the-king-is-back',
       ]) {
         final path = '$folder/$name.zip';
-        final report = await store.importGame(await store.inspect(path), port.sendPort);
+        final report = await store.importGame(await store.inspect(path));
         expect(report['engine_id'], 'bitsy', reason: name);
         expect(report['playable'], 'yes', reason: name);
         expect(report['runtime'], 'Bitsy', reason: name);
         final world = zip.ZipDecoder()
             .decodeBytes(File(path).readAsBytesSync())
             .findFile('world.bitsy')!;
-        final text = await check({'game/$name.txt': world.content as List<int>});
+        final text = await check({
+          'game/$name.txt': world.content as List<int>,
+        });
         expect(text['engine_id'], 'bitsy', reason: name);
         expect(text['playable'], 'yes', reason: name);
       }
@@ -172,7 +167,7 @@ void main() {
     }
     if (Platform.environment['OCHA_TEST_MAJIRO_ZIP'] case final String path) {
       final preview = await store.inspect(path);
-      final report = await store.importGame(preview, port.sendPort);
+      final report = await store.importGame(preview);
       expect(report['engine_id'], 'majiro');
       expect(report['playable'], 'yes');
     }

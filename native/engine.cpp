@@ -116,10 +116,14 @@ Fields manifestFields(const string &path) {
     require(input.good(), "无法打开 " + path);
     Fields result;
     for (string line; readLine(input, line);) {
+        if (result.empty() && line.starts_with("\xef\xbb\xbf")) line.erase(0, 3);
+        if (line.empty()) continue;
         const auto i = line.find('=');
-        if (!i || i == string::npos ||
-            !result.emplace(line.substr(0, i), clean(line.substr(i + 1))).second)
-            throw runtime_error("无效字段 " + line);
+        if (!i || i == string::npos) throw runtime_error("插件清单格式错误");
+        const auto key = line.substr(0, i);
+        if (static_cast<unsigned char>(key.front()) <= ' ' || static_cast<unsigned char>(key.back()) <= ' ' ||
+            !result.emplace(key, clean(line.substr(i + 1))).second)
+            throw runtime_error("插件清单字段无效或重复「" + key + "」");
     }
     return result;
 }
@@ -191,7 +195,7 @@ struct Module {
         description = m["description"];
         require(m["abi"] == to_string(OCHA_ABI) && validPluginId(m["id"]) &&
                     (m["kind"] == "engine" || m["kind"] == "plugin") &&
-                    !name.empty() && !version.empty(),
+                    name.find_first_not_of(' ') != string::npos && version.find_first_not_of(' ') != string::npos,
                 "无效清单 " + path);
         return m;
     }
@@ -227,12 +231,12 @@ struct Module {
         require(validPluginId(id), "无效插件 ID");
         auto m = readManifest(dir + "/ocha.ini");
         require(m["id"] == id, "清单 ID 不匹配 " + id);
-        const string explicitPath = m["path"];
-        const string entry = m["entry"];
-        if (!explicitPath.empty()) {
-            require(hasAllowedBinaryExt(explicitPath), "插件路径必须是动态库: " + explicitPath);
-            soPath = explicitPath;
+        require(m.contains("entry") != m.contains("path"), "插件清单必须指定唯一入口 " + id);
+        if (auto it = m.find("path"); it != m.end()) {
+            require(hasAllowedBinaryExt(it->second), "插件路径必须是动态库 " + it->second);
+            soPath = it->second;
         } else {
+            const auto &entry = m.at("entry");
             require(hasAllowedBinaryExt(entry) && ocha_valid_path_n(entry.data(), entry.size()),
                     "无效插件入口 " + id);
             soPath = dir + "/" + entry;
@@ -241,7 +245,7 @@ struct Module {
     }
 
     static unique_ptr<Module> fromPath(const string &path) {
-        require(hasAllowedBinaryExt(path), "插件路径必须是动态库: " + path);
+        require(hasAllowedBinaryExt(path), "插件路径必须是动态库 " + path);
         auto m = unique_ptr<Module>(new Module());
         m->soPath = path;
         auto parent = fsPath(path).parent_path();
@@ -266,44 +270,44 @@ struct Module {
 
 OchaHost *Engine::sessionFor(Module *m) {
     auto &s = m->session;
-    if (!s.context) {
-        s = host;
-        s.data_dir = dataDir_.c_str();
-        s.save_dir = root.c_str();
-        s.plugin_dir = m->dir.c_str();
-        if (m->api.create) {
-            s.instance = m->api.create(&s);
-            if (!s.instance) {
-                s = {};
-                throw runtime_error(m->id + " 创建会话失败");
-            }
+    if (s.context) return &s;
+    s = host;
+    s.data_dir = dataDir_.c_str();
+    s.save_dir = root.c_str();
+    s.plugin_dir = m->dir.c_str();
+    if (m->api.create) {
+        s.instance = m->api.create(&s);
+        if (!s.instance) {
+            s = {};
+            throw runtime_error(m->id + " 创建会话失败");
         }
     }
-    s.window = window_;
-    s.view_width = viewW_;
-    s.view_height = viewH_;
     return &s;
 }
 
+OchaEvent Engine::surfaceEvent(int type) const noexcept {
+    OchaEvent event{};
+    event.type = type;
+    event.window = host.window;
+    event.width = static_cast<float>(host.view_width);
+    event.height = static_cast<float>(host.view_height);
+    return event;
+}
+
 void Engine::setSurface(void *window, unsigned width, unsigned height) {
-    window_ = window;
-    if (width > 0)
-        viewW_ = width;
-    if (height > 0)
-        viewH_ = height;
-    host.window = window_;
-    host.view_width = viewW_;
-    host.view_height = viewH_;
+    host.window = window;
+    if (width) host.view_width = width;
+    if (height) host.view_height = height;
     if (!runner) return;
-    if (runner->session.context) sessionFor(runner);
-    for (auto *m : effects)
-        if (m->session.context) sessionFor(m);
-    OchaEvent ev{};
-    ev.type = OCHA_SURFACE;
-    ev.window = window_;
-    ev.width = static_cast<float>(viewW_);
-    ev.height = static_cast<float>(viewH_);
-    dispatch(ev);
+    auto refresh = [this](OchaHost &session) {
+        if (!session.context) return;
+        session.window = host.window;
+        session.view_width = host.view_width;
+        session.view_height = host.view_height;
+    };
+    refresh(runner->session);
+    for (auto *m : effects) refresh(m->session);
+    dispatch(surfaceEvent(OCHA_SURFACE));
 }
 
 void Engine::clearBindings() {
@@ -371,10 +375,10 @@ bool Engine::dispatchInput(const string &code, int phase, float x, float y, int 
         ev.action = resolveAction(code, ev.device);
     }
     ev.phase = phase;
-    ev.x = x * 1280.0f;
-    ev.y = y * 720.0f;
-    ev.width = static_cast<float>(viewW_);
-    ev.height = static_cast<float>(viewH_);
+    ev.x = x * static_cast<float>(OCHA_LOGICAL_WIDTH);
+    ev.y = y * static_cast<float>(OCHA_LOGICAL_HEIGHT);
+    ev.width = static_cast<float>(OCHA_LOGICAL_WIDTH);
+    ev.height = static_cast<float>(OCHA_LOGICAL_HEIGHT);
     return dispatch(ev);
 }
 
@@ -430,25 +434,6 @@ int Engine::publishControls(const OchaControl *items, unsigned count) {
     return 0;
 }
 
-string Engine::controlsJson() const {
-    string out = "{\"plugin\":" + quoteJson(runner->id) + ",\"revision\":" + to_string(revision_) +
-                 ",\"bindings\":" + bindingsJson() + ",\"items\":[";
-    for (size_t i = 0; i < controls_.size(); ++i) {
-        const auto &c = controls_[i];
-        if (i) out += ',';
-        out += "{\"id\":" + to_string(c.id) + ",\"kind\":" + to_string(c.kind) +
-               ",\"label\":" + quoteJson(c.label) + ",\"value\":" + to_string(c.value) +
-               ",\"min\":" + to_string(c.min) + ",\"max\":" + to_string(c.max) +
-               ",\"step\":" + to_string(c.step) + ",\"options\":[";
-        for (size_t j = 0; j < c.options.size(); ++j) {
-            if (j) out += ',';
-            out += quoteJson(c.options[j]);
-        }
-        out += "]}";
-    }
-    return out + "]}";
-}
-
 bool Engine::hasAction(int id) const {
     return any_of(controls_.begin(), controls_.end(),
                   [id](const auto &c) { return c.id == id && c.kind == OCHA_BUTTON; }) ||
@@ -492,27 +477,11 @@ bool Engine::dispatchControl(int id, int phase, int value, unsigned revision, in
     return dispatch(event);
 }
 
-string Engine::bindingsJson() const {
-    string out = "[";
-    for (size_t i = 0; i < bindings_.size(); ++i) {
-        if (i)
-            out += ',';
-        const auto &b = bindings_[i];
-        out += "{\"action\":" + to_string(b.action) + ",\"device\":" + to_string(b.device) +
-               ",\"code\":" + quoteJson(b.code) + ",\"label\":" + quoteJson(b.label) + "}";
-    }
-    return out + "]";
-}
-
 void Engine::updateFrame(float dt) {
     textCount_ = 0;
     if (runner) {
-        OchaEvent ev{};
-        ev.type = OCHA_FRAME;
+        auto ev = surfaceEvent(OCHA_FRAME);
         ev.dt = clamp(dt, 0.f, .1f);
-        ev.window = window_;
-        ev.width = static_cast<float>(viewW_);
-        ev.height = static_cast<float>(viewH_);
         dispatch(ev);
     }
 
@@ -626,44 +595,6 @@ unsigned Engine::eventMask() const noexcept {
     return events;
 }
 
-string Engine::frameResponseJson(int64_t sessionId, float dt) {
-    updateFrame(dt);
-    if (timerMs_) notifications_.push_back({OCHA_NOTICE_TIMER, to_string(timerMs_)});
-    if (animation_ >= 0) notifications_.push_back({OCHA_NOTICE_ANIMATING, animation_ ? "1" : "0"});
-    if (modal_) notifications_.push_back({OCHA_NOTICE_MODAL, "1"});
-    ostringstream ss;
-    ss << "{\"id\":" << sessionId << ",\"width\":1280,\"height\":720,\"font\":";
-    if (font_.valid) {
-        ss << "{\"file\":" << quoteJson(font_.file) << ",\"offset\":" << font_.offset
-           << ",\"length\":" << font_.length << "}";
-    } else {
-        ss << "null";
-    }
-    ss << ",\"texts\":[";
-    for (size_t i = 0; i < texts_.size(); ++i) {
-        if (i)
-            ss << ',';
-        const auto &t = texts_[i];
-        ss << '[' << (t.centered ? 1 : 0) << ',' << t.x << ',' << t.y << ',' << t.size << ','
-           << t.maxW << ',' << t.argb << ',' << quoteJson(t.text) << ']';
-    }
-    ss << "],\"notifications\":[";
-    for (size_t i = 0; i < notifications_.size(); ++i) {
-        if (i)
-            ss << ',';
-        const auto &n = notifications_[i];
-        ss << '[' << quoteJson(ocha_notice_name(n.kind)) << ',' << quoteJson(n.value);
-        if (n.kind == OCHA_NOTICE_OPEN_PLAYER)
-            ss << ',' << quoteJson(runner->id);
-        ss << ']';
-    }
-    ss << ']';
-    if (runner && panelChange_) ss << ",\"panel\":" << controlsJson();
-    finishFrame();
-    ss << '}';
-    return ss.str();
-}
-
 string Engine::inspectPlugin(const string &soPath) {
     return Module::fromPath(soPath)->catalogRow();
 }
@@ -733,8 +664,10 @@ void Engine::loadModules(const string &code, const string *enabled) {
     };
     if (!code.empty() && (!enabled || !selected.empty())) {
         ifstream active(fsPath(code + "/plugins/active.txt"), ios::binary);
-        for (string id; readLine(active, id);)
-            if (!enabled || selected.contains(id)) add(make_unique<Module>(code, id));
+        for (string id; readLine(active, id);) {
+            if (enabled && !selected.erase(id)) continue;
+            add(make_unique<Module>(code, id));
+        }
     }
     for (const auto &path : directPaths) add(Module::fromPath(path));
 
@@ -781,9 +714,8 @@ Engine::Engine(const string &code, const string *enabled) : libDir_(detectBuilti
     host.save_dir = "";
     host.plugin_dir = "";
     host.lib_dir = libDir_.c_str();
-    host.window = nullptr;
-    host.view_width = viewW_;
-    host.view_height = viewH_;
+    host.view_width = OCHA_LOGICAL_WIDTH;
+    host.view_height = OCHA_LOGICAL_HEIGHT;
     host.lib_path = [](void *p, const char *name) -> const char * {
         if (!name) return nullptr;
         auto &e = *static_cast<Engine *>(p);
@@ -839,15 +771,13 @@ Engine::Engine(const string &code, const string *enabled) : libDir_(detectBuilti
     host.set_font = [](void *p, const char *absFile, unsigned long long offset, unsigned length) {
         auto &e = *static_cast<Engine *>(p);
         if (!absFile || !*absFile || !length) {
-            if (e.font_.valid) {
-                e.font_ = {};
-                e.fontChanged_ = true;
-            }
-            return;
+            if (!e.font_.length) return;
+            e.font_ = {};
+        } else {
+            if (e.font_.length == length && e.font_.offset == offset && e.font_.file == absFile)
+                return;
+            e.font_ = {absFile, offset, length};
         }
-        if (e.font_.valid && e.font_.offset == offset && e.font_.length == length &&
-            e.font_.file == absFile) return;
-        e.font_ = FontSpec{absFile, offset, length, true};
         e.fontChanged_ = true;
     };
     host.draw_text = [](void *p, int centered, float x, float y, float size, float maxW,
@@ -908,23 +838,15 @@ void Engine::releaseSession() noexcept {
     clearBindings();
     heldActions_.clear();
     controls_.clear();
-    panelChange_ = 0;
     fileIndex_.clear();
     webRunner_ = false;
     startingRunner_ = false;
     texts_.clear();
     textCount_ = 0;
-    animation_ = -1;
-    timerMs_ = 0;
-    modal_ = fontChanged_ = textChanged_ = false;
-    notifications_.clear();
+    finishFrame();
     font_ = FontSpec{};
     runner = nullptr;
-    window_ = nullptr;
     host.window = nullptr;
-    host.data_dir = "";
-    host.save_dir = "";
-    host.plugin_dir = "";
 }
 
 Engine::~Engine() {
@@ -1069,12 +991,7 @@ void Engine::open(const string &path) {
                 fields["reason"].empty()
                     ? fields["engine"] + " 已识别游戏，但暂不支持此格式或场景"
                     : fields["reason"]);
-        OchaEvent ev{};
-        ev.type = OCHA_START;
-        ev.window = window_;
-        ev.width = static_cast<float>(viewW_);
-        ev.height = static_cast<float>(viewH_);
-        dispatch(ev);
+        dispatch(surfaceEvent(OCHA_START));
     } catch (...) {
         releaseSession();
         throw;
@@ -1097,7 +1014,7 @@ bool Engine::dispatch(const OchaEvent &event) {
         }
         const auto handler = m->api.events[event.type];
         if (!handler) return 0;
-        auto *session = m->session.context ? &m->session : sessionFor(m);
+        auto *session = sessionFor(m);
         if (event.type == OCHA_START) startingRunner_ = m == runner;
         const int result = handler(session, &event);
         if (event.type == OCHA_START) startingRunner_ = false;

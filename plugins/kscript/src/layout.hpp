@@ -22,7 +22,6 @@ struct Picture {
     string clip;
     unsigned time = 0, maskMs = 0;
     string transition;
-    int blend = 0;
     bool flip = false;
     unsigned snapshot = 0;
     unsigned duration() const { return max({x.ms, y.ms, w.ms, h.ms, alpha.ms}); }

@@ -158,6 +158,12 @@ inline bool WinRuntime::win(std::string_view name,HostCall &a) {
         }
     }
     else if (name=="OutputDebugStringW") guestNote("win: %s",narrow(a.ptr<char16_t>(0)).c_str());
+#ifdef FUSION_DIAGNOSTICS
+    else if (name=="MessageBoxA") {
+        guestNote("Windows message [%.120s]: %.1000s", z ? a.ptr<char>(2) : "", y ? a.ptr<char>(1) : "");
+        return false;
+    }
+#endif
     else if (name=="MultiByteToWideChar" || name=="WideCharToMultiByte") {
         const size_t cap=uint32_t(a[5]);
         if(name=="MultiByteToWideChar") {

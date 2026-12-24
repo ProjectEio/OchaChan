@@ -244,7 +244,7 @@ void configScreen() {
         dot(526 + s.textSpeed * 35.8f, 687);
         dot(518 + s.autoRate * 36.1f, 742.5f);
         word(progress.skipAll ? 5 : 4, 786);
-        constexpr float lines[] = {293, 353, 413, 473, 536, 702, 758, 818};
+        constexpr float lines[] = {292.5f, 352.5f, 412.5f, 472.5f, 535.5f, 701.5f, 757.5f, 817.5f};
         mark = lines[row];
     } else if (pc.config == 1) {
         int levels[]{s.mix[1], s.mix[0], s.mix[2], int(s.movie)};
@@ -252,14 +252,14 @@ void configScreen() {
             dot(539 + 3.64f * levels[i], 277.5f + i * 60);
         paste(1920, s.sync ? 154 : 190, 50, 36, 613.5f, 501);
         paste(1920, s.skipVoice ? 154 : 190, 50, 36, 613.5f, 564);
-        mark = 296 + row * 60;
+        mark = 297 + row * 60;
     } else {
         for (int i = 0; i < 12; ++i) {
             if (s.voice[i])
                 paste(2340, 46, 59, 56, 162, 249 + i * 46.5f);
             dot(545 + 3.64f * s.voice[i], 279.75f + i * 46.5f);
         }
-        mark = 299 + row * 46.5f;
+        mark = 297 + row * 46.5f;
     }
     float length = !pc.config ? 777 : 805;
     chip("config", 1922, 0, 648, 29, layout::px(151 + shift), layout::px(mark - 15), layout::px(length),

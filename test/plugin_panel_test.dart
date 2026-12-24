@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -11,35 +10,77 @@ import 'package:ocha_engine/input/plugin_panel.dart';
 import 'package:ocha_engine/input/runtime_input.dart';
 import 'package:ocha_engine/input/widgets/plugin_sidebar.dart';
 
-Map<String, dynamic> item(int id, int kind, String label, {int max = 1}) => {
-  'id': id,
-  'kind': kind,
-  'label': label,
-  'value': 0,
-  'min': 0,
-  'max': max,
-  'step': 1,
-  'options': kind == 4 ? ['慢', '快'] : [],
-};
-
-PluginPanel snapshot(int revision) => PluginPanel({
-  'plugin': 'test',
-  'revision': revision,
-  'bindings': [
-    {'device': 2, 'code': 'Enter', 'action': 1, 'label': '确认'},
-    {'device': 1, 'code': 'MouseRight', 'action': 1, 'label': '确认'},
+PluginPanel snapshot(int revision) => PluginPanel(
+  plugin: 'test',
+  revision: revision,
+  bindings: const [
+    (device: 2, code: 'Enter', action: 1, label: '确认'),
+    (device: 1, code: 'MouseRight', action: 1, label: '确认'),
   ],
-  'items': revision == 1
+  items: revision == 1
       ? [
-          item(10, 1, '继续对话'),
-          item(11, 2, '音效'),
-          item(12, 3, '音量', max: 10),
-          item(13, 4, '速度'),
+          PluginControl('test', 10, ControlKind.button, '继续对话'),
+          PluginControl('test', 11, ControlKind.toggle, '音效'),
+          PluginControl('test', 12, ControlKind.slider, '音量', max: 10),
+          PluginControl(
+            'test',
+            13,
+            ControlKind.select,
+            '速度',
+            options: ['慢', '快'],
+          ),
         ]
-      : [item(20, 1, '返回标题')],
-});
+      : [PluginControl('test', 20, ControlKind.button, '返回标题')],
+);
 
 void main() {
+  test('Android keys without scan codes reach the same bindings as USB', () {
+    KeyDownEvent virtual(LogicalKeyboardKey key, int androidCode) =>
+        KeyDownEvent(
+          physicalKey: PhysicalKeyboardKey(
+            LogicalKeyboardKey.androidPlane | androidCode,
+          ),
+          logicalKey: key,
+          timeStamp: Duration.zero,
+        );
+    final events = <InputPacket>[];
+    final router = InputRouter({}, events.add);
+    for (final (logical, id, expected) in [
+      (LogicalKeyboardKey.f1, 131, 'F1'),
+      (LogicalKeyboardKey.f9, 139, 'F9'),
+      (LogicalKeyboardKey.f11, 141, 'F11'),
+      (LogicalKeyboardKey.keyZ, 54, 'KeyZ'),
+      (LogicalKeyboardKey.space, 62, 'Space'),
+      (LogicalKeyboardKey.digit1, 8, 'Digit1'),
+      (LogicalKeyboardKey.enter, 66, 'Enter'),
+      (LogicalKeyboardKey.arrowUp, 19, 'ArrowUp'),
+      (LogicalKeyboardKey.controlLeft, 113, 'ControlLeft'),
+    ]) {
+      final down = virtual(logical, id);
+      expect(eventCode(down), expected);
+      expect(router.hardware(down), isTrue);
+      expect(events.last['code'], expected);
+      expect(
+        router.hardware(
+          KeyUpEvent(
+            physicalKey: down.physicalKey,
+            logicalKey: logical,
+            timeStamp: const Duration(milliseconds: 20),
+          ),
+        ),
+        isTrue,
+      );
+      expect(events.last['phase'], 'up');
+    }
+    const real = KeyDownEvent(
+      physicalKey: PhysicalKeyboardKey.keyZ,
+      logicalKey: LogicalKeyboardKey.keyY,
+      timeStamp: Duration.zero,
+    );
+    expect(eventCode(real), 'KeyZ');
+    expect(router.hardware(virtual(LogicalKeyboardKey.goBack, 4)), isFalse);
+  });
+
   test(
     'Physical and virtual keys share the plugin code, separate from labels',
     () {
@@ -83,19 +124,42 @@ void main() {
   });
 
   test('A new panel replaces all cached action targets', () {
-    final router = InputRouter({}, (_) {})..panel = snapshot(1);
+    final router = InputRouter({}, (_) {})..panels = ValueNotifier(snapshot(1));
     expect(router.available(['ControlLeft', 'action:test:10']), isTrue);
-    router.panel = snapshot(2);
+    router.panels = ValueNotifier(snapshot(2));
     expect(router.available(['ControlLeft', 'action:test:10']), isFalse);
     expect(router.available(['ControlLeft', 'action:test:20']), isTrue);
   });
+
+  test(
+    'A detached panel cannot cancel buttons routed through its replacement',
+    () {
+      final old = ValueNotifier<PluginPanel?>(snapshot(1));
+      final current = ValueNotifier<PluginPanel?>(snapshot(1));
+      addTearDown(old.dispose);
+      addTearDown(current.dispose);
+      final packets = <InputPacket>[];
+      final router = InputRouter({}, packets.add)
+        ..panels = old
+        ..panels = current;
+      expect(router.pressButton('go', 0, ['action:test:10']), isTrue);
+      old.value = null;
+      expect(router.buttonPressed('go', 0), isTrue);
+      current.value = snapshot(2);
+      expect(router.buttonPressed('go', 0), isFalse);
+      router.releaseButton('go', 0);
+      expect(packets.map((p) => p['phase']), ['down', 'cancel']);
+      router.panels = null;
+      expect(router.panel, isNull);
+    },
+  );
 
   test('Dynamic commands, mixed sources and pointer cancellation', () {
     final panel = snapshot(1);
     final events = <InputPacket>[];
     final router = InputRouter({
       'KeyZ': [panel.target(10)],
-    }, events.add)..panel = panel;
+    }, events.add)..panels = ValueNotifier(panel);
     router.press(1, 'KeyZ');
     router.press(2, 'KeyZ');
     router.release(1);
@@ -107,7 +171,7 @@ void main() {
       'device': 2,
       'phase': 'cancel',
     });
-    router.panel = snapshot(2);
+    router.panels = ValueNotifier(snapshot(2));
     final before = events.length;
     router.press(3, 'KeyZ');
     router.release(3);
@@ -133,6 +197,11 @@ void main() {
     });
     pointer('down', 1);
     expect(events.last['kind'], 'pointer');
+    expect(panel.actions['action:test:1']!.defaults, ['Enter', 'MouseRight']);
+    expect(panel.action('test:1'), 1);
+    expect(panel.action('test:10'), 10);
+    expect(panel.action('test:010'), isNull);
+    expect(panel.action('test:+10'), isNull);
     expect(panel.action('other:10'), isNull);
     expect(panel.action('test:11'), isNull);
   });
@@ -143,9 +212,7 @@ void main() {
     final panel = ValueNotifier<PluginPanel?>(snapshot(1));
     final profile = ContainerProfile();
     final events = <InputPacket>[];
-    final router = InputRouter(profile.bindings, events.add)
-      ..panel = panel.value;
-    panel.addListener(() => router.panel = panel.value);
+    final router = InputRouter(profile.bindings, events.add)..panels = panel;
     addTearDown(panel.dispose);
     final values = <int, int>{};
     var saves = 0;
@@ -155,7 +222,6 @@ void main() {
           body: Align(
             alignment: Alignment.centerRight,
             child: PluginSidebar(
-              panel: panel,
               profile: profile,
               router: router,
               onBindingsChanged: () => saves++,
@@ -165,6 +231,10 @@ void main() {
         ),
       ),
     );
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(find.text('继续对话'), findsNothing);
     await tester.tap(find.byTooltip('游戏控制'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('继续对话'));
@@ -221,32 +291,27 @@ void main() {
   });
   test('Typed session dispatch updates Ink settings, rejects stale commands and reloads values', () async {
     final temp = Directory.systemTemp.createTempSync('ocha-session-');
-    final port = ReceivePort();
-    addTearDown(() {
-      port.close();
-      temp.deleteSync(recursive: true);
-    });
+    addTearDown(() => temp.deleteSync(recursive: true));
     final store = Storage(temp.path, developerMode: true);
     store.install('build/plugins/ink-win.zip');
     final info = await store.importGame(
       await store.inspect('build/engine-fixtures/ink-valid.zip'),
-      port.sendPort,
     );
     final root = store.game(info['id']!);
     final session = NativeSession();
     final opening = await session.open(store.code, root, 'ink');
     try {
-      final panel = PluginPanel(opening['panel']);
+      final panel = opening.panel!;
       expect(panel.plugin, 'ink');
       final settings = panel.items.firstWhere((item) => item.label == '设置');
       final tick = await session.send(
         const SessionEvent(NativeEvent.frame, x: 0.016),
       );
-      expect(tick.containsKey('panel'), isFalse);
-      expect(tick.containsKey('texts'), isFalse);
-      expect(tick.containsKey('font'), isFalse);
-      expect(tick['modal'], isFalse);
-      Future<Map<String, dynamic>> pressSettings(int phase) => session.send(
+      expect(tick.panel, isNull);
+      expect(tick.texts, isNull);
+      expect(tick.fontChanged, isFalse);
+      expect(tick.modal, isFalse);
+      Future<NativeFrame> pressSettings(int phase) => session.send(
         SessionEvent(
           NativeEvent.input,
           device: 1,
@@ -255,11 +320,11 @@ void main() {
           revision: panel.revision,
         ),
       );
-      expect((await pressSettings(2))['stale'], isTrue);
+      expect((await pressSettings(2)).stale, isTrue);
       await pressSettings(1);
       final result = await pressSettings(2);
-      expect(result['modal'], isTrue);
-      final config = PluginPanel(result['panel']);
+      expect(result.modal, isTrue);
+      final config = result.panel!;
       final volume = config.items.firstWhere(
         (item) => item.kind == ControlKind.slider,
       );
@@ -272,7 +337,7 @@ void main() {
           revision: panel.revision,
         ),
       );
-      expect(stale['stale'], isTrue);
+      expect(stale.stale, isTrue);
       final changed = await session.send(
         SessionEvent(
           NativeEvent.config,
@@ -283,9 +348,7 @@ void main() {
         ),
       );
       expect(
-        PluginPanel(changed['panel']).items
-            .firstWhere((item) => item.id == volume.id)
-            .value,
+        changed.panel!.items.firstWhere((item) => item.id == volume.id).value,
         80,
       );
     } finally {
@@ -297,7 +360,7 @@ void main() {
       final result = await reopened.send(
         const SessionEvent(NativeEvent.input, device: 2, phase: 2, code: 'F10'),
       );
-      final controls = PluginPanel(result['panel']).items;
+      final controls = result.panel!.items;
       expect(
         controls.firstWhere((item) => item.kind == ControlKind.slider).value,
         80,

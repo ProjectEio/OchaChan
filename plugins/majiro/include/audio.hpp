@@ -20,9 +20,9 @@ struct Channel : Track {
         single.put(name, *file);
         return Track::open(single, name.substr(0, name.size() - 4), repeat);
     }
-    void adjust(const Cue &cue) {
+    void adjust(const Cue &cue, int master) {
         pan = cue.balance * .001f;
-        level = cue.volume * .001f;
+        level = (cue.volume * master) / 1000000.f;
         paused = cue.paused;
         if (cue.action == Cue::Fade)
             remaining = duration = u32(cue.fadeMs) * 48;
@@ -56,7 +56,7 @@ struct Channel : Track {
     }
 };
 
-struct Mixer : SoundMixer<AudioState::numbered + AudioState::channels, Channel> {
+struct Mixer : SoundMixer<AudioState::voices + AudioState::voiceCount, Channel> {
     // Decode a replacement before locking. The output thread can finish
     // its block while the archive is being read on the game thread.
     bool apply(const Archive &arc, const AudioState &commands, bool restore) {
@@ -70,6 +70,8 @@ struct Mixer : SoundMixer<AudioState::numbered + AudioState::channels, Channel> 
             if (reset && !cue.file.empty() &&
                 (!restore || i < 2 || cue.loop || cue.action == Cue::Play)) {
                 replacement = make_unique<Channel>(lib);
+                if (i >= AudioState::voices)
+                    replacement->group = 1;
                 if (!replacement->open(arc, cue.file, cue.loop)) {
                     replacement.reset();
                     ok = false;
@@ -81,7 +83,7 @@ struct Mixer : SoundMixer<AudioState::numbered + AudioState::channels, Channel> 
             if (!i && (reset || cue.action == Cue::Fade))
                 currentMusic = tracks[i] ? cue.file : string{};
             if (tracks[i])
-                tracks[i]->adjust(cue);
+                tracks[i]->adjust(cue, commands.master[AudioState::group(i)]);
         }
         return ok;
     }

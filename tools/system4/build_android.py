@@ -153,8 +153,10 @@ def build_engine(work, env, sdl):
     shutil.copytree(work / "AliceHub/xsystem4", xs, dirs_exist_ok=True)
     shutil.copytree(work / "AliceHub/cmake/android", out / "cmake/android", dirs_exist_ok=True)
     patch = (HERE / "xsystem4.patch").read_text(encoding="utf-8")
-    for name in re.findall(r"^--- a/(.+)$", patch, re.MULTILINE):
-        path = out / name
+    for line in patch.splitlines():
+        if not line.startswith("--- a/"):
+            continue
+        path = out / line.removeprefix("--- a/")
         path.write_bytes(path.read_bytes().replace(b"\r\n", b"\n"))
     subprocess.run(["git", "apply", "--no-index", "--whitespace=nowarn", "-"],
                    input=patch.encode(), cwd=out, check=True,

@@ -263,6 +263,8 @@ public:
         return true;
     }
     bool failed() const { return workerFailed; }
+    void beforePlayerLoad() { main.machine.beforePlayerLoad(); }
+    bool afterPlayerLoad() { return main.machine.afterPlayerLoad(); }
     inline static thread_local WinThread *current = nullptr;
     ~WinRuntime() {
         for(auto &worker:workers) if(worker.joinable()) worker.join();

@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:math';
 
 import 'package:archive/archive.dart' as zip;
@@ -12,7 +11,7 @@ import 'manifest.dart';
 import 'native.dart';
 import 'trust.dart';
 
-typedef Progress = void Function(int bytes, int total, String file);
+typedef ImportProgress = ({int bytes, int total, String file});
 
 typedef EngineHint = ({String id, String name});
 typedef GamePreview = ({
@@ -74,16 +73,16 @@ abstract class _GameInput {
   List<int> prefixAt(int i);
   void extractEntry(int index, File file, void Function(int) report);
 
-  void extract(String dir, {SendPort? port}) {
-    final watch = Stopwatch()..start();
+  void extract(String dir, {void Function(ImportProgress)? onProgress}) {
+    late final watch = Stopwatch()..start();
     int done = 0, nextReport = 0;
     late String name;
     void report(int bytes) {
-      if (port == null) return;
+      if (onProgress == null) return;
       done += bytes;
       final now = watch.elapsedMilliseconds;
       if (now < nextReport && done != size) return;
-      port.send((done, size, name));
+      onProgress((bytes: done, total: size, file: name));
       nextReport = now + 100;
     }
 
@@ -347,18 +346,22 @@ class Storage {
     if (!file.existsSync()) return null;
     try {
       final fields = readPluginManifest(file);
-      return fields['abi'] == '$pluginAbi' ? fields : null;
+      return fields['id'] == id && fields['abi'] == '$pluginAbi'
+          ? fields
+          : null;
     } on FormatException {
       // Isolate a damaged installation from the rest of the catalog.
       return null;
     }
   }
 
-  Future<Map<String, Map<String, String>>> _selected(Iterable<String> ids) async {
+  Future<Map<String, Map<String, String>>> _selected(
+    Iterable<String> ids,
+  ) async {
     final selected = <String, Map<String, String>>{};
     for (final id in ids) {
-      final fields = _manifest(_validId(id));
-      if (fields != null && await _allowed(id)) selected[id] = fields;
+      final fields = await _installed(id);
+      if (fields != null) selected[id] = fields;
     }
     return selected;
   }
@@ -381,8 +384,8 @@ class Storage {
     return formats;
   }
 
-  List<String> get importExtensions =>
-      _formats(_ids().map(_manifest).nonNulls).keys.toList();
+  Future<List<String>> importExtensions() async =>
+      _formats((await _selected(_ids())).values).keys.toList();
 
   _GameSource _source(String path, Iterable<Map<String, String>> manifests) {
     final doc = PickedArchive.parse(path);
@@ -390,7 +393,9 @@ class Storage {
     final name = doc?.name ?? file.uri.pathSegments.last;
     final formats = _formats(manifests);
     final lower = name.toLowerCase();
-    final ext = formats.keys.where((ext) => lower.endsWith('.$ext')).firstOrNull;
+    final ext = formats.keys
+        .where((ext) => lower.endsWith('.$ext'))
+        .firstOrNull;
     return (
       document: doc,
       title: ext != null && name.length > ext.length + 1
@@ -406,26 +411,32 @@ class Storage {
   final Channel? channel;
 
   // Verify the current files for this operation. Never retain trust across loads.
-  Future<bool> _allowed(String id) async {
+  Future<Map<String, String>?> _installed(String id) async {
+    _validId(id);
     final directory = Directory('$plugins/$id');
     final receipt = File('${directory.path}/${PackageProof.receipt}');
-    if (!receipt.existsSync()) return developerMode;
+    if (!receipt.existsSync()) return developerMode ? _manifest(id) : null;
     try {
       requireTrust(receipt.lengthSync() <= PackageProof.maxHeader, '插件签名过大');
-      final proof = await PackageProof.verify(receipt.readAsBytesSync(), channel);
+      final proof = await PackageProof.verify(
+        receipt.readAsBytesSync(),
+        channel,
+      );
       requireTrust(proof.id == id, '插件目录不符');
-      proof.verifyDirectory(directory);
-      return true;
+      return proof.verifyDirectory(directory);
     } catch (_) {
       // An invalid receipt cannot be treated as an unsigned developer plugin.
-      return false;
+      return null;
     }
   }
 
   Future<String> sessionPlugins(List<String> ids) async {
     for (final id in ids) {
-      if (developerMode && !id.contains(',') && id.toLowerCase().endsWith(_binaryExt)) continue;
-      if (!await _allowed(_validId(id))) {
+      if (developerMode &&
+          !id.contains(',') &&
+          id.toLowerCase().endsWith(_binaryExt))
+        continue;
+      if (await _installed(id) == null) {
         throw FormatException('插件签名无效或证书已吊销「$id」');
       }
     }
@@ -456,14 +467,23 @@ class Storage {
         engineIds: ids,
         engine: ids.isEmpty
             ? null
-            : z.preview(Native.call('formats', code: code, enabled: ids.join(','))['formats']),
+            : z.preview(
+                Native.call(
+                  'formats',
+                  code: code,
+                  enabled: ids.join(','),
+                )['formats'],
+              ),
         stamp: source.stamp,
       ),
       game: source,
     );
   }
 
-  Future<Map<String, String>> importGame(GamePreview info, SendPort port) async {
+  Future<Map<String, String>> importGame(
+    GamePreview info, {
+    void Function(ImportProgress)? onProgress,
+  }) async {
     final selected = await _selected(info.engineIds);
     requireTrust(selected.length == info.engineIds.length, '引擎已变更，请重新选择文件');
     final source = _source(info.path, selected.values);
@@ -475,7 +495,7 @@ class Storage {
       final library = Directory('$base/library')..createSync(recursive: true);
       final stage = library.createTempSync('.import-');
       try {
-        z.extract('${stage.path}/data', port: port);
+        z.extract('${stage.path}/data', onProgress: onProgress);
         File('${stage.path}/index.tsv').writeAsStringSync(z.index);
         File('${stage.path}/title.txt').writeAsStringSync(info.name);
         final String raw = Native.call(
@@ -501,11 +521,7 @@ class Storage {
   }
 
   List<String> _ids() => active.existsSync()
-      ? active
-            .readAsLinesSync()
-            .where((s) => s.isNotEmpty)
-            .map(_validId)
-            .toList()
+      ? active.readAsLinesSync().where(validPluginId).toSet().toList()
       : [];
   void _save(List<String> ids) {
     final tmp = File('$plugins/active.next')
@@ -513,8 +529,10 @@ class Storage {
     tmp.renameSync(active.path);
   }
 
-  Future<List<List<String>>> catalog() async {
-    final selected = (await _selected(_ids())).keys;
+  Future<List<OchaPlugin>> catalog() async =>
+      _catalog((await _selected(_ids())).keys);
+
+  List<OchaPlugin> _catalog(Iterable<String> selected) {
     if (selected.isEmpty) return [];
     final String data = Native.call(
       'catalog_selected',
@@ -523,9 +541,8 @@ class Storage {
     )['data'];
     return const LineSplitter()
         .convert(data)
-        .where((s) => s.isNotEmpty)
-        .map((s) => s.split('\t'))
-        .toList();
+        .map(OchaPlugin.fromCatalogRow)
+        .toList(growable: false);
   }
 
   static final _binaryExt = Platform.isWindows ? '.dll' : '.so';
@@ -541,19 +558,16 @@ class Storage {
     }
     // inspect registers the module and verifies its exports.
     final String metadata = Native.call('inspect', game: binary)['data'];
-    final [group, id, name, description, version, filename] = metadata.split(
-      '\t',
-    );
-    if (direct && filename != binary) {
+    final plugin = OchaPlugin.fromCatalogRow(metadata);
+    if (direct && plugin.path != binary) {
       throw const FormatException('插件路径包含无效字符');
     }
-    final kind = group == 'engines' ? 'engine' : 'plugin';
-    final location = direct ? 'path=$filename' : 'entry=module$_binaryExt';
+    final location = direct ? 'path=$binary' : 'entry=module$_binaryExt';
     File('${stage.path}/ocha.ini').writeAsStringSync(
-      'id=$id\nkind=$kind\nname=$name\nversion=$version\n'
-      'description=$description\nabi=$pluginAbi\n$location\n',
+      'id=${plugin.id}\nkind=${plugin.kind.id}\nname=${plugin.label}\n'
+      'version=${plugin.version}\ndescription=${plugin.description}\nabi=$pluginAbi\n$location\n',
     );
-    return id;
+    return plugin.id;
   }
 
   String _stagePackage(String path, Directory stage) {
@@ -565,10 +579,9 @@ class Storage {
     final id = _validId(fields['id'] ?? '');
     if (fields['abi'] != '$pluginAbi')
       throw const FormatException('插件需要 ABI $pluginAbi');
-    final external = fields['path'] ?? '';
-    final entry = external.isEmpty ? fields['entry'] ?? '' : external;
+    final entry = fields['entry'] ?? fields['path']!;
     if (!entry.toLowerCase().endsWith(_binaryExt) ||
-        (external.isEmpty && !validArchivePath(entry))) {
+        (fields.containsKey('entry') && !validArchivePath(entry))) {
       throw const FormatException('缺少当前平台的插件入口');
     }
     return id;
@@ -602,11 +615,7 @@ class Storage {
     return _install(path, direct: direct);
   }
 
-  String _install(
-    String path, {
-    bool direct = false,
-    PackageProof? proof,
-  }) {
+  String _install(String path, {bool direct = false, PackageProof? proof}) {
     final parent = Directory(plugins)..createSync(recursive: true);
     final stage = parent.createTempSync('.plugin-');
     try {
@@ -647,23 +656,23 @@ class Storage {
     }
   }
 
-  Future<void> moveEngine(String id, int delta) async {
-    final engines = (await catalog())
-        .where((row) => row[0] == 'engines')
-        .map((row) => row[1])
-        .toList();
-    final index = engines.indexOf(id);
-    if (index < 0 ||
-        delta.abs() != 1 ||
-        index + delta < 0 ||
-        index + delta >= engines.length) {
-      throw const FormatException('无法调整引擎顺序');
-    }
+  Future<List<OchaPlugin>> moveEngine(String id, int delta) async {
+    const invalid = FormatException('无法调整引擎顺序');
+    if (delta.abs() != 1) throw invalid;
     final ids = _ids();
-    final a = ids.indexOf(id), b = ids.indexOf(engines[index + delta]);
+    final selected = await _selected(ids);
+    final engines = [
+      for (final entry in selected.entries)
+        if (entry.value['kind'] == PluginKind.engines.id) entry.key,
+    ];
+    final index = engines.indexOf(id);
+    final target = index + delta;
+    if (index < 0 || target < 0 || target >= engines.length) throw invalid;
+    final a = ids.indexOf(id), b = ids.indexOf(engines[target]);
     ids[a] = ids[b];
     ids[b] = id;
     _save(ids);
+    return _catalog(selected.keys);
   }
 
   void remove(String id) {
@@ -671,5 +680,42 @@ class Storage {
     if (!ids.remove(_validId(id))) throw const FormatException('插件未安装');
     _save(ids);
     Directory('$plugins/$id').deleteSync(recursive: true);
+  }
+
+  /// Removes orphaned staging directories/files left behind by an interrupted
+  /// import or plugin install (`.import-*`, `.verify-*`, `.plugin-*`, `active.next`).
+  int cleanupTempDirs({Duration maxAge = Duration.zero}) {
+    final cutoff = maxAge == Duration.zero ? null : DateTime.now().subtract(maxAge);
+    var removed = 0;
+
+    void sweep(String dirPath, bool Function(String name, bool isDir) match) {
+      final dir = Directory(dirPath);
+      if (!dir.existsSync()) return;
+      for (final entity in dir.listSync(followLinks: false)) {
+        final name = entity.uri.pathSegments.where((s) => s.isNotEmpty).last;
+        final isDir = entity is Directory;
+        if (!match(name, isDir)) continue;
+        if (!isDir && entity is! File) continue;
+        try {
+          if (cutoff != null &&
+              entity.statSync().modified.isAfter(cutoff)) {
+            continue;
+          }
+          entity.deleteSync(recursive: true);
+          removed++;
+        } on FileSystemException {
+          // Best-effort cleanup; ignore entries locked by an active operation.
+        }
+      }
+    }
+
+    sweep('$base/library', (name, isDir) => isDir && name.startsWith('.import-'));
+    sweep(
+      plugins,
+      (name, isDir) => isDir
+          ? name.startsWith('.verify-') || name.startsWith('.plugin-')
+          : name == 'active.next',
+    );
+    return removed;
   }
 }

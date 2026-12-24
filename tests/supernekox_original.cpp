@@ -64,8 +64,13 @@ int main(int argc, char **argv) {
     Player boot;
     boot.begin(program);
     assert(boot.run() && boot.frames.back().pc == 405);
-    assert(!boot.step() && !boot.ended && boot.opcode == 0x23);
-    assert(!Player::validate(program));
+    bool advanced=boot.step();
+    std::cout<<"SNX bootstrap pc="<<boot.fault<<" opcode="<<std::hex<<boot.opcode<<std::dec
+             <<" cycles="<<boot.cycles<<" globals="<<boot.global.size()
+             <<" files="<<boot.profile.files.size()<<" error="<<program.error<<std::endl;
+    assert(!advanced && !boot.ended && boot.opcode==0x70 && boot.fault==2936);
+    assert(boot.profile.files.size()==1 && boot.profile.files.begin()->second.size()>=15);
+    assert(!Player::validate(program) && program.error.find("sysdata.gpc #9")!=string::npos);
     Player terminal;
     terminal.program = &program;
     terminal.frames.emplace_back(*program.script({"system.gpc", 28}));
@@ -76,7 +81,7 @@ int main(int argc, char **argv) {
     read.program = &program;
     read.frames.emplace_back(*program.script({"system.gpc", 7}));
     auto &context = read.frames.back();
-    context.locals = {{22, 2}, {301, 0}, {21, 0}};
+    context.locals = {{22, 2}, {301, 1}, {21, 0}};
     context.pc = 0x907;
     for (auto op : {0x64u, 0x70u, 0x74u, 0x64u})
         assert(read.run() && read.opcode == op);

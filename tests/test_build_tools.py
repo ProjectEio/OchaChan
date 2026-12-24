@@ -7,10 +7,23 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from zipfile import ZipFile
 
-from tools import android_env, charsets, check_pack, engine_pack
+from tools import android_env, charsets, check_pack, engine_pack, plugin_manifest
 
 
 class BuildToolsTest(unittest.TestCase):
+    def test_arm64_module_requires_a_shared_object(self):
+        header = b"\x7fELF\x02\x01" + bytes(10) + b"\x03\x00\xb7\x00"
+        self.assertTrue(plugin_manifest.is_arm64_module(header))
+        for invalid in (
+            header[:-1],
+            header[:4] + b"\x01" + header[5:],
+            header[:5] + b"\x02" + header[6:],
+            header[:16] + b"\x02" + header[17:],
+            header[:18] + b"\x3e\x00",
+        ):
+            with self.subTest(invalid=invalid):
+                self.assertFalse(plugin_manifest.is_arm64_module(invalid))
+
     @patch("tools.check_pack.LLVM", Path("mock-ndk/bin"))
     @patch("tools.check_pack.subprocess.check_output")
     def test_export_tables_ignore_imports_and_reject_extra_exports(self, readelf):
@@ -37,9 +50,7 @@ class BuildToolsTest(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             dest = Path(tmp)
             (dest / "pvz.so").write_bytes(b"module")
-            engine_pack.package_module(
-                "pvz", dest, android=True, licenses=[("FEXCore/LICENSE", b"notice")]
-            )
+            engine_pack.package_module("pvz", dest, android=True, licenses=[("FEXCore/LICENSE", b"notice")])
             with ZipFile(dest / "pvz.zip") as package:
                 engine_pack.verify_entries("pvz", package)
                 manifest = engine_pack.manifest_fields("pvz", package.read("ocha.ini").decode())
@@ -58,9 +69,38 @@ class BuildToolsTest(unittest.TestCase):
     def test_manifest_values_and_duplicate_fields(self):
         text = "id=book\nname=A=B\nversion=1\nabi=8\nkind=engine\nentry=book.so\n"
         self.assertEqual(engine_pack.manifest_fields("book", text)["name"], "A=B")
-        for bad in (text + "abi=8", text + "broken", text.replace("book.so", "other.so")):
+        for bad in (
+            text + "abi=8",
+            text + "broken",
+            text + "path=module.so",
+            text + " entry=module.so",
+            text + "description =text",
+            text.replace("book.so", "other.so"),
+            text.replace("A=B", "  "),
+            text.replace("engine", "plugin"),
+        ):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 engine_pack.manifest_fields("book", bad)
+        for key in ("direct", "auto", "A", "1", "a" * 61, "../book"):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                engine_pack.manifest_fields(key, text.replace("book", key))
+        plugin = plugin_manifest.parse_manifest(text.replace("engine", "plugin"))
+        self.assertEqual(plugin["kind"], "plugin")
+
+    def test_windows_package_only_changes_the_entry_field(self):
+        text = "id=book\nname=A=B\nversion=1\nabi=8\nkind=engine\nentry=book.so\ndescription=entry=book.so\n"
+        fields = engine_pack.manifest_fields("book", text)
+        with (
+            TemporaryDirectory() as tmp,
+            patch.object(engine_pack, "read_manifest", return_value=(text, fields)),
+        ):
+            dest = Path(tmp)
+            (dest / "book.dll").write_bytes(b"module")
+            engine_pack.package_module("book", dest, android=False)
+            with ZipFile(dest / "book-win.zip") as package:
+                self.assertEqual(
+                    package.read("ocha.ini").decode(), text.replace("\nentry=book.so", "\nentry=book.dll")
+                )
 
     def test_environment_precedes_android_local_properties(self):
         with TemporaryDirectory() as tmp, patch.dict(os.environ, {}, clear=True):
@@ -82,11 +122,28 @@ class BuildToolsTest(unittest.TestCase):
         ):
             self.assertIsNone(android_env.android_sdk())
 
+    def test_gbk_maps_only_valid_pairs(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            charsets.generate_gbk(root)
+            data = (root / "pvz_gbk.inc").read_text(encoding="ascii")
+            table = [int(s) for s in data.replace("\n", "").split(",") if s]
+            self.assertEqual(len(table), 126 * 191)
+            for lead in range(0x81, 0xff):
+                for trail in range(0x40, 0xff):
+                    pair = bytes((lead, trail))
+                    try:
+                        expected = ord(pair.decode("gbk"))
+                    except UnicodeDecodeError:
+                        expected = 0
+                    self.assertEqual(table[(lead - 129) * 191 + trail - 64], expected, pair)
+
     def test_repeated_generation_preserves_unchanged_headers(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             for generate, name in (
                 (charsets.generate_cp932, "cp932.inc"),
+                (charsets.generate_gbk, "pvz_gbk.inc"),
                 (charsets.generate_system4, "system4_charset.inc"),
             ):
                 path = root / name

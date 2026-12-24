@@ -1,5 +1,5 @@
 #pragma once
-#include "script.hpp"
+#include "pc_text.hpp"
 
 namespace ocha::mages {
 struct Letter {
@@ -10,6 +10,44 @@ struct Letter {
     vector<u32> keywordOffsets;
     bool incoming() const { return !(kind & 1); }
 };
+// A keyword can begin halfway across a line or wrap onto the next one.
+// Store its range in the original binary glyph run, not a string search.
+struct MailSpan { int key, left, width; string text; };
+using MailLines = vector<vector<MailSpan>>;
+inline MailLines layoutMail(const Letter &mail) {
+    MailLines lines(1);
+    int x = 0;
+    size_t nextKey = 0, end = 0;
+    for (size_t i = 0; i < mail.body.size();) {
+        if (nextKey < min(mail.keywordOffsets.size(), mail.keywords.size()) &&
+            i == mail.keywordOffsets[nextKey]) {
+            end = i + mail.keywords[nextKey++].size();
+        }
+        int key = i < end ? int(nextKey) - 1 : -1;
+        if (!mail.body[i]) {
+            ++i;
+            x = 0;
+            lines.emplace_back();
+            continue;
+        }
+        if (u8(mail.body[i]) < 128 || i + 1 >= mail.body.size())
+            break;
+        int id = (u8(mail.body[i]) - 128) * 256 + u8(mail.body[i+1]);
+        int w = PcText::phoneAdvance(id,36);
+        if (x + w > 414) {
+            lines.emplace_back();
+            x = 0;
+        }
+        auto &spans = lines.back();
+        if (spans.empty() || spans.back().key != key)
+            spans.push_back({key,x,0,{}});
+        spans.back().text.append(mail.body, i, 2);
+        spans.back().width += w;
+        i += 2;
+        x += w;
+    }
+    return lines;
+}
 struct Tip {
     string category, title, reading, body, sortKey;
     int group = 9;
@@ -29,6 +67,7 @@ struct Directory {
     vector<Letter> mail;
     vector<pair<string, string>> contacts;
     array<string, 82> mobileText{};
+    array<string,5> dialInstructions{};
     vector<Attachment> attachments;
     map<u32, vector<u32>> forumStops;
     vector<string> wallpaperNames, soundNames;
@@ -227,6 +266,8 @@ struct Directory {
 
     // MACROSYS2 selects one pending reply from a list of allowed message IDs.
     bool loadDeliveries(const Sc3 &macro) {
+        for (u32 i=0;i<dialInstructions.size();++i)
+            if (!field(macro,i,dialInstructions[i])) dialInstructions[i].clear();
         // MACROSYS2 calls 297 to inspect unread mail, then 289 or 291
         // to erase ranges before applying the worldline-specific changes.
         u32 start = macro.label(302), endTable = macro.label(303);

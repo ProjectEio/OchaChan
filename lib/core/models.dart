@@ -2,6 +2,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../input/button_ids.dart';
 
+export 'manifest.dart' show OchaPlugin, PluginKind;
+
 part 'profile.dart';
 part '../input/input_spec.dart';
 
@@ -36,37 +38,8 @@ const appName = 'Ocha Chan';
 const appVersion = '1.0.0';
 const appBuild = 10000;
 
-enum PluginKind {
-  engines('engine', '引擎插件'),
-  plugins('plugin', '功能插件');
-
-  const PluginKind(this.id, this.label);
-  final String id, label;
-}
-
 bool matchesPlugin(String query, String id, String name, String description) =>
     query.isEmpty || '$id $name $description'.toLowerCase().contains(query);
-
-class OchaPlugin {
-  const OchaPlugin(
-    this.name,
-    this.label,
-    this.description,
-    this.version,
-    this.kind, {
-    required this.path,
-  });
-  final String name, label, description, version, path;
-  final PluginKind kind;
-  Color get color => switch (kind) {
-    PluginKind.engines => const Color(0xff2876f6),
-    PluginKind.plugins => const Color(0xff8453df),
-  };
-  @override
-  bool operator ==(Object other) => other is OchaPlugin && other.name == name;
-  @override
-  int get hashCode => name.hashCode;
-}
 
 class OchaContainer {
   OchaContainer({
@@ -96,18 +69,28 @@ class OchaContainer {
 
   final Map<String, String> recognition;
 
+  // Persist only the fields shown in the library and container details.
+  static Map<String, String> _recognition(Object? data) {
+    if (data is! Map) return const {};
+    return Map.unmodifiable({
+      for (final key in const [
+        'engine_id',
+        'engine',
+        'format',
+        'playable',
+        'metadata',
+        'reason',
+      ])
+        if (data[key] case final String value when value.isNotEmpty) key: value,
+    });
+  }
+
   factory OchaContainer.fromImport(Map<String, String> game, Color accent) =>
       OchaContainer(
         id: game['id']!,
         name: game['title']!,
         entry: game['entry']!,
-        recognition: {
-          for (final key in const [
-            'engine_id', 'engine', 'runtime', 'format', 'playable', 'metadata', 'reason',
-          ])
-            if (game[key] case final String value when value.isNotEmpty)
-              key: value,
-        },
+        recognition: _recognition(game),
         bootTheme: BootSceneTheme.matchaWave,
         accentColor: accent,
         profile: ContainerProfile()
@@ -115,12 +98,14 @@ class OchaContainer {
           ..direction = ScreenDirection.landscape,
       );
 
+  bool get entryVerified => recognition['playable'] == 'yes';
+
   String get importStatus {
     final engine = recognition['engine'];
     if (engine == null || !recognition.containsKey('engine_id')) {
       return '未识别引擎';
     }
-    final status = recognition['playable'] == 'yes' ? '入口已验证' : '仅索引';
+    final status = entryVerified ? '入口已验证' : '仅索引';
     return '$engine · $status';
   }
 
@@ -131,10 +116,10 @@ class OchaContainer {
     'entry': entry,
     'scene': bootTheme.id,
     'color': accentColor.toARGB32(),
-    'group': group,
-    'coverPath': coverPath,
-    'favorite': favorite,
-    'lastOpened': lastOpened,
+    'group': ?group,
+    'coverPath': ?coverPath,
+    if (favorite) 'favorite': true,
+    if (lastOpened != 0) 'lastOpened': lastOpened,
     'profile': profile.toJson(),
   };
 
@@ -144,16 +129,13 @@ class OchaContainer {
       name: map['name'],
       coverPath: map['coverPath'],
       entry: map['entry'],
-      bootTheme: BootSceneTheme.fromId(map['scene']) ?? BootSceneTheme.matchaWave,
+      bootTheme:
+          BootSceneTheme.fromId(map['scene']) ?? BootSceneTheme.matchaWave,
       accentColor: Color(map['color']),
       group: map['group'],
       favorite: map['favorite'] ?? false,
       lastOpened: map['lastOpened'] ?? 0,
-      recognition: {
-        if (map['recognition'] case final Map info)
-          for (final entry in info.entries)
-            if (entry.value case final String value) entry.key: value,
-      },
+      recognition: _recognition(map['recognition']),
       profile: ContainerProfile.fromJson(map['profile']),
     );
   }

@@ -394,6 +394,7 @@ struct Runtime : Reader<Interpreter, Program> {
     int onParse(ocha_session env) {
         if (!beginParse(env, entry))
             return OCHA_API_ERROR;
+        const string path = ocha_data_dir(env);
         auto base = entry.substr(0, entry.rfind('/') + 1);
         string main;
         auto add = [&](string name, Entry item) {

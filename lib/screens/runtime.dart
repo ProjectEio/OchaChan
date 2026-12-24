@@ -22,56 +22,47 @@ import '../widgets/components.dart';
 import '../widgets/game_canvas.dart';
 import '../widgets/session_controls.dart';
 
-/// Preview and per-container design share an isolated instance of the editor.
-/// Nothing is written to the user's global controls or usage history here.
+enum StageMode {
+  play,
+  preview,
+  design,
+  defaults,
+  test;
+
+  bool get editor => this == design || this == defaults;
+  bool get isolated => editor || this == test;
+}
+
 Future<void> openContainerStage(
   BuildContext context,
   OchaStore store,
   OchaContainer item, {
+  StageMode mode = StageMode.play,
   Set<OchaPlugin>? scope,
-  bool design = false,
-  bool testOnly = false,
-}) async {
-  final local = store.forPreview(item, scope: scope);
-  final route = MaterialPageRoute<void>(
-    builder: (_) => ListenableBuilder(
-      listenable: local,
-      builder: (_, _) => RuntimeStageScreen(
-        container: item,
-        store: local,
-        design: design,
-        testOnly: testOnly,
-        onBindingsChanged: store.saveControls,
-      ),
+}) => Navigator.of(context).push<void>(
+  MaterialPageRoute(
+    builder: (_) => RuntimeStageScreen(
+      container: item,
+      store: store,
+      mode: mode,
+      scope: scope,
     ),
-  );
-  final nav = Navigator.of(context);
-  try {
-    await nav.push(route);
-    if (design && item.profile.inputMode == InputMode.preset) {
-      local.captureLayout(item.profile);
-    }
-    await route.completed;
-  } finally {
-    local.dispose();
-  }
-}
+  ),
+);
 
 class RuntimeStageScreen extends StatefulWidget {
   const RuntimeStageScreen({
     super.key,
     required this.container,
     required this.store,
-    this.design = false,
-    this.testOnly = false,
-    this.onBindingsChanged,
-  }) : assert(design || testOnly || onBindingsChanged != null);
+    this.mode = StageMode.play,
+    this.scope,
+  });
 
   final OchaContainer container;
-  final bool design;
-  final bool testOnly;
-  final VoidCallback? onBindingsChanged;
   final OchaStore store;
+  final StageMode mode;
+  final Set<OchaPlugin>? scope;
 
   @override
   State<RuntimeStageScreen> createState() => _RuntimeStageScreenState();
@@ -82,17 +73,45 @@ enum _MenuAction { edit, bindings, keyboard, hide, restore, exit }
 class _RuntimeStageScreenState extends State<RuntimeStageScreen>
     with TickerProviderStateMixin, WidgetsBindingObserver {
   GameCanvas? _game;
-  bool _firstFrame = false;
   String? _launchMessage;
-  String? _toastMessage;
-  Timer? _toastTimer;
-  late final AnimationController _sceneCtrl;
+  ({String message, Timer timer})? _toast;
+  AnimationController? _sceneCtrl;
   late final AnimationController _rippleCtrl;
   bool _trial = false;
   bool _rotated = false;
-  bool get _isolated => widget.design || widget.testOnly;
-  bool get _testing => widget.testOnly || _trial;
-  bool get _editControls => (widget.design || _liveDraft != null) && !_trial;
+  bool get _testing => widget.mode == StageMode.test || _trial;
+  bool get _editControls =>
+      (widget.mode.editor || _liveDraft != null) && !_trial;
+  bool get _haptics => profile.haptics ?? widget.store.haptics;
+  PresetLayout get _preset => profile.layout ?? widget.store.touchLayout;
+  double get _presetOpacity => widget.store.presetOpacity(profile);
+
+  void _feedback() {
+    if (_haptics) HapticFeedback.lightImpact();
+  }
+
+  void _saveBindings() {
+    if (widget.mode == StageMode.play) widget.store.saveControls();
+  }
+
+  void _saveDefaults() {
+    if (widget.mode == StageMode.defaults) widget.store.saveControls();
+  }
+
+  set _preset(PresetLayout layout) {
+    if (widget.mode == StageMode.defaults) {
+      widget.store.touchLayout = layout;
+    } else {
+      profile.layout = layout;
+    }
+  }
+
+  void _changePreset(PresetLayout layout) {
+    if (identical(layout, _preset)) return;
+    setState(() => _preset = layout);
+    _saveDefaults();
+  }
+
   final _inputMonitor = InputMonitor();
   ContainerProfile get profile => widget.container.profile;
 
@@ -107,7 +126,7 @@ class _RuntimeStageScreenState extends State<RuntimeStageScreen>
   bool get _inheritsPreset =>
       profile.inputMode == InputMode.preset && profile.customKeys.isEmpty;
   double? get _draftOpacity =>
-      _liveDraft != null && _inheritsPreset ? widget.store.touchOpacity : null;
+      _liveDraft != null && _inheritsPreset ? _presetOpacity : null;
   List<OverlayKey> get _keys => _liveDraft ?? profile.customKeys;
   ButtonLayout get _layout => ButtonLayout(_keys);
   bool get _separate => _keys.any((key) => key.landscape != null);
@@ -126,16 +145,12 @@ class _RuntimeStageScreenState extends State<RuntimeStageScreen>
   }
 
   void _beginLiveEdit({String? label, List<String>? keys}) {
-    if (_isolated || _liveDraft != null || _game == null) return;
+    if (widget.mode.isolated || _liveDraft != null || _game == null) return;
     // Copy a preset only the first time. Editing must never replace an existing
     // container layout or mutate global defaults.
     var layout = _layout;
     if (_inheritsPreset) {
-      layout = ButtonLayout.preset(
-        widget.store.touchPreset,
-        widget.store.touchButtons,
-        _router.bindings,
-      );
+      layout = ButtonLayout.preset(_preset, _router.bindings);
     }
     if (keys != null && !layout.canAdd) {
       showNotice(context, '布局已满，请先移除一个按键');
@@ -148,7 +163,11 @@ class _RuntimeStageScreenState extends State<RuntimeStageScreen>
       _liveDraft = layout.items;
       if (keys != null) {
         _remember();
-        final name = (label ?? '').trim().characters.take(InputSpec.maxLabel).toString();
+        final name = (label ?? '')
+            .trim()
+            .characters
+            .take(InputSpec.maxLabel)
+            .toString();
         final button = layout.create(
           label: name.isEmpty ? '按键' : name,
           keys: InputSpec.chord(keys),
@@ -171,7 +190,7 @@ class _RuntimeStageScreenState extends State<RuntimeStageScreen>
       _future.clear();
     });
     _syncPause();
-    if (save) widget.onBindingsChanged!();
+    if (save) _saveBindings();
   }
 
   void _remember() {
@@ -194,7 +213,7 @@ class _RuntimeStageScreenState extends State<RuntimeStageScreen>
   int _generation = 0;
   Offset? _lastTouch;
   late final _router = InputRouter(profile.bindings, (event) {
-    if (!_isolated && _liveDraft == null) {
+    if (!widget.mode.isolated && _liveDraft == null) {
       _game?.input(event);
     } else if (_testing) {
       _inputMonitor.accept(event);
@@ -204,7 +223,8 @@ class _RuntimeStageScreenState extends State<RuntimeStageScreen>
   InputMode? _keyboard;
   InputMode get _mode {
     if (_liveDraft != null) return InputMode.layout;
-    return _keyboard ?? (_controlsHidden ? InputMode.direct : profile.inputMode);
+    return _keyboard ??
+        (_controlsHidden ? InputMode.direct : profile.inputMode);
   }
 
   void _restoreControls() {
@@ -220,7 +240,7 @@ class _RuntimeStageScreenState extends State<RuntimeStageScreen>
   bool get _typing => _mode.usesKeyboard;
 
   void _enterImmersive() {
-    if (!_isolated) {
+    if (!widget.mode.isolated) {
       SystemChrome.setEnabledSystemUIMode(
         _game?.fullscreen == false
             ? SystemUiMode.edgeToEdge
@@ -245,18 +265,25 @@ class _RuntimeStageScreenState extends State<RuntimeStageScreen>
         milliseconds: (7200 / math.max(profile.speed, .1)).round(),
       ),
     );
-    if (profile.speed > 0) _sceneCtrl.repeat();
-    if (!_isolated) unawaited(_start());
+    if (profile.speed > 0) _sceneCtrl!.repeat();
+    if (!widget.mode.isolated) unawaited(_start());
     if (profile.direction != ScreenDirection.auto) {
-      SystemChrome.setPreferredOrientations(
-        profile.direction == ScreenDirection.landscape
-            ? [
-                DeviceOrientation.landscapeLeft,
-                DeviceOrientation.landscapeRight,
-              ]
-            : [DeviceOrientation.portraitUp, DeviceOrientation.portraitDown],
-      );
+      _orient(profile.direction);
     }
+  }
+
+  void _orient(ScreenDirection direction) {
+    SystemChrome.setPreferredOrientations(switch (direction) {
+      ScreenDirection.landscape => [
+        DeviceOrientation.landscapeLeft,
+        DeviceOrientation.landscapeRight,
+      ],
+      ScreenDirection.portrait => [
+        DeviceOrientation.portraitUp,
+        DeviceOrientation.portraitDown,
+      ],
+      ScreenDirection.auto => [],
+    });
   }
 
   @override
@@ -269,29 +296,36 @@ class _RuntimeStageScreenState extends State<RuntimeStageScreen>
     _syncPause();
   }
 
+  void _showToast(String message) {
+    if (!mounted) return;
+    _toast?.timer.cancel();
+    final timer = Timer(const Duration(milliseconds: 1800), () {
+      setState(() => _toast = null);
+    });
+    setState(() => _toast = (message: message, timer: timer));
+  }
+
   Future<void> _start() async {
     final item = widget.container;
     try {
-      final enabled = widget.store.available.where(
-        (p) => widget.store.enabledFor(p, item.id),
+      final store = widget.store;
+      final scope = widget.scope;
+      final enabled = store.available.where(
+        (plugin) => scope == null
+            ? store.enabledFor(plugin, item.id)
+            : store.enabled(plugin) && scope.contains(plugin),
       );
-      final view = await GameCanvas.open(item.id, enabled.map((p) => p.name), (
-        message,
-      ) {
-        if (!mounted) return;
-        _toastTimer?.cancel();
-        setState(() => _toastMessage = message);
-        _toastTimer = Timer(const Duration(milliseconds: 1800), () {
-          if (mounted) setState(() => _toastMessage = null);
-        });
-      });
+      final view = await GameCanvas.open(
+        widget.store.engine,
+        item.id,
+        enabled.map((p) => p.id),
+        _showToast,
+      );
       if (!mounted) {
         view.dispose();
         return;
       }
-      void syncPanel() => _router.panel = view.panel.value;
-      view.panel.addListener(syncPanel);
-      syncPanel();
+      _router.panels = view.panel;
       setState(() => _game = view);
       _syncPause();
       view.onCloseGame = () {
@@ -316,9 +350,10 @@ class _RuntimeStageScreenState extends State<RuntimeStageScreen>
   }
 
   void _showGame() {
-    if (!mounted || _firstFrame) return;
-    _sceneCtrl.stop();
-    setState(() => _firstFrame = true);
+    final scene = _sceneCtrl;
+    if (!mounted || scene == null) return;
+    scene.dispose();
+    setState(() => _sceneCtrl = null);
   }
 
   Orientation? _orientation;
@@ -335,21 +370,22 @@ class _RuntimeStageScreenState extends State<RuntimeStageScreen>
 
   @override
   void dispose() {
-    if (!_isolated) {
+    if (!widget.mode.isolated) {
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     }
     if (_rotated || profile.direction != ScreenDirection.auto) {
-      SystemChrome.setPreferredOrientations([]);
+      _orient(ScreenDirection.auto);
     }
     HardwareKeyboard.instance.removeHandler(_hardware);
     WidgetsBinding.instance.removeObserver(this);
-    _toastTimer?.cancel();
-    _game?.dispose();
+    _toast?.timer.cancel();
     _surface.dispose();
     _router.reset();
+    _router.panels = null;
+    _game?.dispose();
     _inputMonitor.dispose();
 
-    _sceneCtrl.dispose();
+    _sceneCtrl?.dispose();
     _rippleCtrl.dispose();
     super.dispose();
   }
@@ -368,7 +404,7 @@ class _RuntimeStageScreenState extends State<RuntimeStageScreen>
       final yes = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: Text(_isolated ? '退出预览？' : '退出容器？'),
+          title: Text(widget.mode.isolated ? '退出预览？' : '退出容器？'),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx),
@@ -387,8 +423,7 @@ class _RuntimeStageScreenState extends State<RuntimeStageScreen>
   }
 
   Future<void> _manageBindings() async {
-    final game = _game;
-    if (game == null || !_current || _liveDraft != null) return;
+    if (_game == null || !_current || _liveDraft != null) return;
     _resetInput();
     _bindingSheet = true;
     _syncPause();
@@ -397,7 +432,7 @@ class _RuntimeStageScreenState extends State<RuntimeStageScreen>
         context,
         widget.container,
         panel: _router.panel,
-        onChanged: widget.onBindingsChanged,
+        onChanged: _saveBindings,
       );
     } finally {
       _bindingSheet = false;
@@ -506,24 +541,42 @@ class _RuntimeStageScreenState extends State<RuntimeStageScreen>
                         '继续',
                         primary: true,
                       ),
-                      if (!_isolated &&
-                          _game != null &&
-                          _game!.playerEntry == null) ...[
-                        action(_MenuAction.edit, Icons.open_with_rounded, '编辑布局'),
-                        action(_MenuAction.bindings, Icons.swap_horiz_rounded, '输入绑定'),
+                      if (_game case GameCanvas(playerEntry: null)) ...[
+                        action(
+                          _MenuAction.edit,
+                          Icons.open_with_rounded,
+                          '编辑布局',
+                        ),
+                        action(
+                          _MenuAction.bindings,
+                          Icons.swap_horiz_rounded,
+                          '输入绑定',
+                        ),
                       ],
                       if (!_typing)
-                        action(_MenuAction.keyboard, Icons.keyboard_outlined, '显示键盘'),
+                        action(
+                          _MenuAction.keyboard,
+                          Icons.keyboard_outlined,
+                          '显示键盘',
+                        ),
                       if (_mode != InputMode.direct)
-                        action(_MenuAction.hide, Icons.visibility_off_outlined, '隐藏按键'),
+                        action(
+                          _MenuAction.hide,
+                          Icons.visibility_off_outlined,
+                          '隐藏按键',
+                        ),
                       if (_mode != profile.inputMode &&
                           profile.inputMode != InputMode.direct &&
                           profile.inputMode != InputMode.keyboard)
-                        action(_MenuAction.restore, Icons.gamepad_outlined, '恢复按键布局'),
+                        action(
+                          _MenuAction.restore,
+                          Icons.gamepad_outlined,
+                          '恢复按键布局',
+                        ),
                       action(
                         _MenuAction.exit,
                         Icons.logout_rounded,
-                        _isolated ? '退出预览' : '退出容器',
+                        widget.mode.isolated ? '退出预览' : '退出容器',
                       ),
                     ],
                   ),
@@ -557,7 +610,7 @@ class _RuntimeStageScreenState extends State<RuntimeStageScreen>
   }
 
   void _hideKeyboard() {
-    if (widget.testOnly) return _endTest();
+    if (widget.mode == StageMode.test) return _endTest();
     _resetInput();
     setState(() {
       _keyboard = null;
@@ -577,7 +630,7 @@ class _RuntimeStageScreenState extends State<RuntimeStageScreen>
           if (e is PointerDownEvent &&
               _surface.mode == SurfaceMode.touch &&
               _mode != InputMode.direct &&
-              _isolated) {
+              widget.mode.isolated) {
             setState(() => _lastTouch = e.localPosition);
             _rippleCtrl.forward(from: 0);
           }
@@ -596,11 +649,11 @@ class _RuntimeStageScreenState extends State<RuntimeStageScreen>
             child: Stack(
               fit: StackFit.expand,
               children: [
-                if (!_firstFrame)
+                if (_sceneCtrl case final animation?)
                   BootSceneBackdrop(
                     theme: profile.scene ?? item.bootTheme,
                     accent: item.accentColor,
-                    animation: _sceneCtrl,
+                    animation: animation,
                     intensity: profile.intensity,
                     touchPoint: _lastTouch,
                     ripple: _rippleCtrl,
@@ -627,7 +680,8 @@ class _RuntimeStageScreenState extends State<RuntimeStageScreen>
                                 },
                                 creationParamsCodec:
                                     const StandardMessageCodec(),
-                                onPlatformViewCreated: (id) => game.connectWeb(id, _showGame),
+                                onPlatformViewCreated: (id) =>
+                                    game.connectWeb(id, _showGame),
                               ),
                             )
                           else ...[
@@ -653,7 +707,8 @@ class _RuntimeStageScreenState extends State<RuntimeStageScreen>
         );
       },
     );
-    final ratio = profile.ratio.value ??
+    final ratio =
+        profile.ratio.value ??
         (_game?.isNative == true ? GameCanvas.aspectRatio : null);
     return ratio == null
         ? scene
@@ -682,13 +737,12 @@ class _RuntimeStageScreenState extends State<RuntimeStageScreen>
       _endLiveEdit(save: true);
       return;
     }
-    if (_mode == InputMode.preset) widget.store.saveControls();
     Navigator.pop(context);
   }
 
   @override
   Widget build(BuildContext context) {
-    final show = widget.design || _mode != InputMode.direct;
+    final show = widget.mode.editor || _mode != InputMode.direct;
     final feedbackBelow = _typing ? _keyboardTop : _editorBelow;
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: SystemUiOverlayStyle.light.copyWith(
@@ -717,7 +771,7 @@ class _RuntimeStageScreenState extends State<RuntimeStageScreen>
             fit: StackFit.expand,
             children: [
               _backdrop(widget.container),
-              if (_toastMessage case final toast?)
+              if (_toast case final toast?)
                 IgnorePointer(
                   child: SafeArea(
                     child: Align(
@@ -733,7 +787,7 @@ class _RuntimeStageScreenState extends State<RuntimeStageScreen>
                           borderRadius: BorderRadius.circular(20),
                         ),
                         child: Text(
-                          toast,
+                          toast.message,
                           style: const TextStyle(
                             color: Colors.white,
                             fontSize: 13,
@@ -758,9 +812,9 @@ class _RuntimeStageScreenState extends State<RuntimeStageScreen>
                             style: const TextStyle(color: Colors.white),
                           ),
                           TextButton(
-                              onPressed: () => Navigator.pop(context),
-                              child: const Text('返回容器库'),
-                            ),
+                            onPressed: () => Navigator.pop(context),
+                            child: const Text('返回容器库'),
+                          ),
                         ],
                       ),
                     ),
@@ -784,9 +838,7 @@ class _RuntimeStageScreenState extends State<RuntimeStageScreen>
                           child: InputFeedbackBar(
                             monitor: _inputMonitor,
                             below: feedbackBelow,
-                            onFlip: _typing
-                                ? _moveKeyboard
-                                : _flipTools,
+                            onFlip: _typing ? _moveKeyboard : _flipTools,
                             onClose: _endTest,
                             editing: _trial,
                           ),
@@ -803,19 +855,20 @@ class _RuntimeStageScreenState extends State<RuntimeStageScreen>
                     ],
                   ),
                 ),
-              if (_game?.isNative == true && _liveDraft == null && _launchMessage == null)
+              if (_game?.isNative == true &&
+                  _liveDraft == null &&
+                  _launchMessage == null)
                 SafeArea(
                   child: Align(
                     alignment: Alignment.centerRight,
                     child: PluginSidebar(
-                      panel: _game!.panel,
                       router: _router,
                       profile: profile,
                       onConfig: _game!.configure,
                       onPlace: (label, keys) =>
                           _beginLiveEdit(label: label, keys: keys),
                       onEditLayout: _beginLiveEdit,
-                      onBindingsChanged: widget.onBindingsChanged!,
+                      onBindingsChanged: _saveBindings,
                     ),
                   ),
                 ),
@@ -827,52 +880,59 @@ class _RuntimeStageScreenState extends State<RuntimeStageScreen>
   }
 
   Widget _inputOverlay() {
+    final panel = _router.panels;
+    if (panel == null || _liveDraft != null || _mode == InputMode.preset) {
+      return _overlayControls();
+    }
+    return ListenableBuilder(
+      listenable: panel,
+      builder: (_, _) => _overlayControls(),
+    );
+  }
+
+  Widget _overlayControls() {
     if (_typing) {
       return RuntimeKeyboard(
         top: _keyboardTop,
         onMove: _moveKeyboard,
         compact: _mode == InputMode.strip,
         shortcuts: profile.shortcuts,
-        labels: _router.panel?.targets ?? const {},
         onCompact: (compact) => setState(
           () => _keyboard = compact ? InputMode.strip : InputMode.keyboard,
         ),
         router: _router,
         onHide: _hideKeyboard,
-        feedback: widget.store.lightHaptic,
+        feedback: _feedback,
       );
     }
-    if (_isolated || _liveDraft != null) return _controls();
-    final panel = _game?.panel;
-    return IdleControls(
-      delay: profile.fadeDelay,
-      child: panel != null && _mode == InputMode.layout
-          ? ValueListenableBuilder(valueListenable: panel, builder: (_, _, _) => _controls())
-          : _controls(),
-    );
+    if (widget.mode.isolated || _liveDraft != null) return _controls();
+    return IdleControls(delay: profile.fadeDelay, child: _controls());
   }
 
   Future<void> _editCustom({String? id, bool pad = false}) async {
     final before = _layout;
     final old = id == null ? null : before.byId[id];
     if (old == null && (id != null || !before.canAdd)) return;
-    final next = await editOverlayKey(
+    final change = await editOverlayKey(
       context,
       widget.container,
       old ?? before.create(pad: pad),
-      adding: old == null,
-      usedIds: before.byId.keys.toSet(),
+      usedIds: old == null ? before.byId.keys : null,
       panel: _router.panel,
     );
-    if (next == null || !mounted || !_editControls) return;
+    if (change == null || !mounted || !_editControls) return;
     final current = _layout;
-    if (old == null) {
-      if (current.canAdd && !current.byId.containsKey(next.id))
-        _commit(current.add(next));
-    } else if (next.id.isEmpty) {
-      _commit(current.remove(old.id));
-    } else {
-      _commit(current.update(old.id, (_) => next));
+    final next = change.button;
+    if (old != null) {
+      _commit(
+        next == null
+            ? current.remove(old.id)
+            : current.update(old.id, (_) => next),
+      );
+      return;
+    }
+    if (next != null && current.canAdd && !current.byId.containsKey(next.id)) {
+      _commit(current.add(next));
     }
   }
 
@@ -939,11 +999,7 @@ class _RuntimeStageScreenState extends State<RuntimeStageScreen>
   void _rotate() {
     _rotated = true;
     final wide = MediaQuery.orientationOf(context) == Orientation.landscape;
-    SystemChrome.setPreferredOrientations(
-      wide
-          ? [DeviceOrientation.portraitUp, DeviceOrientation.portraitDown]
-          : [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight],
-    );
+    _orient(wide ? ScreenDirection.portrait : ScreenDirection.landscape);
   }
 
   Widget _customBar() {
@@ -960,7 +1016,7 @@ class _RuntimeStageScreenState extends State<RuntimeStageScreen>
       below: _editorBelow,
       snap: _snap,
       separate: _separate,
-      add: canAdd ? () => _editCustom() : null,
+      add: canAdd ? _editCustom : null,
       addPad: canAdd ? () => _editCustom(pad: true) : null,
       onManage: keys.isEmpty ? null : _manageButtons,
       onCancel: _liveDraft == null ? null : () => _endLiveEdit(save: false),
@@ -978,9 +1034,7 @@ class _RuntimeStageScreenState extends State<RuntimeStageScreen>
   Widget _controls() => LayoutBuilder(
     builder: (context, box) {
       final custom = _mode == InputMode.layout;
-      final keys = custom
-          ? _keys.where((key) => !key.hidden)
-          : widget.store.touchButtons;
+      final keys = custom ? _keys.where((key) => !key.hidden) : _preset.buttons;
       return Stack(
         children: [
           if (custom && _editControls && _snap)
@@ -1016,7 +1070,7 @@ class _RuntimeStageScreenState extends State<RuntimeStageScreen>
   Widget _button(OverlayKey b, Size area, bool custom) {
     final buttonId = custom
         ? b.buttonId
-        : ButtonId.preset(widget.store.touchPreset.name, b.id);
+        : ButtonId.preset(_preset.preset.name, b.id);
     final arrow = custom
         ? null
         : switch (b.id) {
@@ -1049,7 +1103,7 @@ class _RuntimeStageScreenState extends State<RuntimeStageScreen>
     );
     final dx = math.max(1.0, area.width - w),
         dy = math.max(1.0, area.height - h);
-    final opacity = custom ? _draftOpacity ?? profile.opacity : widget.store.touchOpacity;
+    final opacity = custom ? _draftOpacity ?? profile.opacity : _presetOpacity;
     Widget face(bool held) => Opacity(
       opacity: held || _editControls ? 1 : opacity,
       child: DecoratedBox(
@@ -1057,7 +1111,9 @@ class _RuntimeStageScreenState extends State<RuntimeStageScreen>
           color: held ? widget.store.accent.deep : Colors.black45,
           borderRadius: BorderRadius.circular(b.circle ? 200 : 12),
           border: Border.all(
-            color: _editControls ? widget.container.accentColor : Colors.white60,
+            color: _editControls
+                ? widget.container.accentColor
+                : Colors.white60,
             width: _editControls ? 2 : 1,
           ),
         ),
@@ -1094,7 +1150,7 @@ class _RuntimeStageScreenState extends State<RuntimeStageScreen>
             opacity: _editControls ? 1 : opacity,
             editing: _editControls,
             accent: widget.store.accent.primary,
-            feedback: widget.store.lightHaptic,
+            feedback: _feedback,
           );
     final content = _editControls
         ? GestureDetector(
@@ -1118,12 +1174,12 @@ class _RuntimeStageScreenState extends State<RuntimeStageScreen>
                       .items,
                 );
               } else {
-                widget.store.moveTouchButton(b, x, y);
+                _preset = _preset.move(b.id, x, y);
               }
             }),
             onPanEnd: (_) {
               if (!custom) {
-                widget.store.saveControls();
+                _saveDefaults();
               } else if (_snap) {
                 final layout = _layout;
                 final key = layout.byId[b.id];
@@ -1151,7 +1207,7 @@ class _RuntimeStageScreenState extends State<RuntimeStageScreen>
         : pad ??
               HeldKey(
                 onDown: (id) {
-                  widget.store.lightHaptic();
+                  _feedback();
                   if (custom) {
                     _router.pressButton(
                       buttonId,
@@ -1209,7 +1265,7 @@ class _RuntimeStageScreenState extends State<RuntimeStageScreen>
                 ),
                 IconButton(
                   tooltip: '重置位置',
-                  onPressed: widget.store.resetLayout,
+                  onPressed: () => _changePreset(_preset.reset()),
                   icon: const Icon(Icons.restore_rounded),
                 ),
                 IconButton(
@@ -1221,27 +1277,37 @@ class _RuntimeStageScreenState extends State<RuntimeStageScreen>
                 TextButton(onPressed: _finishEditing, child: const Text('完成')),
               ],
             ),
-            if (!_collapsed) TouchSelector(store: widget.store),
-            if (!_collapsed)
+            if (!_collapsed) ...[
+              TouchSelector(
+                preset: _preset.preset,
+                color: widget.store.accent.primary,
+                onChanged: (value) {
+                  if (_haptics) HapticFeedback.selectionClick();
+                  _changePreset(_preset.select(value));
+                },
+              ),
               Row(
                 children: [
                   const Text('透明度', style: noteStyle),
                   Expanded(
                     child: Slider(
-                      value: widget.store.touchOpacity,
+                      value: _presetOpacity,
                       min: .25,
                       max: 1,
-                      onChanged: (value) =>
-                          setState(() => widget.store.setTouchOpacity(value)),
-                      onChangeEnd: (_) => widget.store.saveControls(),
+                      onChanged: (value) => setState(() {
+                        if (widget.mode == StageMode.defaults) {
+                          widget.store.setTouchOpacity(value);
+                        } else {
+                          profile.opacity = value;
+                        }
+                      }),
+                      onChangeEnd: (_) => _saveDefaults(),
                     ),
                   ),
-                  Text(
-                    '${(widget.store.touchOpacity * 100).round()}%',
-                    style: noteStyle,
-                  ),
+                  Text('${(_presetOpacity * 100).round()}%', style: noteStyle),
                 ],
               ),
+            ],
           ],
         ),
       ),

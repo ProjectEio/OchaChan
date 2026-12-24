@@ -1,4 +1,5 @@
 #pragma once
+#include "frame_json.hpp"
 // Original, small SQLite 3 databases. Each table gets a rowid leaf page.
 // The tests also cover multi-page trees from the publisher's scene database
 // in gem_original.cpp.
@@ -91,7 +92,16 @@ inline string playData(int issue) {
                                                         {{}, "kite"},
                                                         {{}, "\x88\xca\x92\x75"},
                                                         {{}, "\x95\x73\x93\xa7\x96\xbe\x93\x78"},
-                                                        {{}, "Future"}});
+                                                        {{}, "Future"},
+                                                        {{}, "\x83\x8c\x83\x43\x83\x84"},
+                                                        {{}, "\x95\x60\x89\xe6"},
+                                                        {{}, "\x95\x5c\x8e\xa6"},
+                                                        {{}, "\x83\x8c\x83\x43\x83\x84\x83\x82\x81\x5b\x83\x68"},
+                                                        {{}, "\x83\x43\x83\x78\x83\x93\x83\x67"},
+                                                        {{}, "\x83\x4a\x83\x81\x83\x89"},
+                                                        {{}, "\x83\x4a\x83\x81\x83\x89\x91\xd2\x82\xbf"},
+                                                        {{}, "\x8a\x67\x91\xe5"},
+                                                        {{}, "\x83\x8c\x83\x43\x83\x84\x8d\xed\x8f\x9c"}});
     db.add("scene(sceneid INTEGER PRIMARY KEY,number,title,memo,prevNo)",
            {{{}, 3, "West", {}, {}},
             {{}, 1, "Start", {}, {}},
@@ -109,6 +119,16 @@ inline string playData(int issue) {
                 cmd(5, 6, {num(1), num(2), num(40)}) + cmd(5, 7, {num(75), num(40)}) +
                 cmd(1, 3, {num(1), num(80)}) + cmd(1, 4, {s("gong")});
     auto cut = cmd(1, 2, {num(50)});
+    if(issue>=32){
+        string nil(1,char(0)),off=string(1,char(1))+char(0);
+        call=cmd(1,9,{s("kite"),num(0),num(0),num(issue==43?0:800),num(600),nil,
+                      num(issue==37?9:8),off})+
+             cmd(5,11,{num(1)})+cmd(5,10,{s(issue==40?"missing":"cloud.bmp")})+
+             cmd(5,12,{num(issue==38?8:3)})+cmd(1,13,{s("signal")})+
+             cmd(1,14,{num(240),nil,num(issue==41?-1:50)})+
+             cmd(1,16,{num(75)})+cmd(1,3,{num(1),num(50)})+cmd(1,4,{s("gong")});
+        cut=cmd(1,15,{})+cmd(1,13,{})+cmd(1,17,{s("kite")})+cmd(1,2,{num(50)});
+    }
     if (issue == 5)
         call.pop_back();
     if (issue == 6)
@@ -122,6 +142,9 @@ inline string playData(int issue) {
     string init = issue == 17 ? "unknown();" : R"(gameScene["A"] = true;)";
     if (issue == 26)
         init = "movie(\"missing.mpg\");";
+    if(issue>=32)init+=issue==36?" gameScene.setNextSceneNo(99);":
+                               issue==42?" gameScene.setNextSceneNo(2x);":
+                                         " gameScene.setNextSceneNo(2);";
     Rows lines{{2, 0, 3, init},
                {2, 1, 2, Cell(call, true)},
                {2, 1, 1, issue == 10 ? 77 : 5},
@@ -140,6 +163,7 @@ inline string playData(int issue) {
         lines[6] = {1, 0, 2, Cell(cmd(1, -1, {s("absent")}), true)};
     if (issue == 27)
         lines[7] = {1, 1, 5, 99};
+    if(issue>=32)lines.push_back({2,issue==35?73:1,0,"note"});
     db.add("line(sceneId,lineNo,type,param)", lines);
     db.add("talk(sceneId,talkId,target,name,flag,waitMul,waitAdd)", {{2, 5, "A", "A", 0, {}, 50},
                                                                      {3, 5, {}, {}, 0, {}, {}},
@@ -171,9 +195,15 @@ inline string playData(int issue) {
             {2, 3, 3, "Forbidden", 3, {}, no}});
     return db.assemble();
 }
-inline string settings() {
+inline string settings(int issue=0) {
     Fixture db;
-    db.add("VariableTable(name,value)", {{"title", "North Station"}, {"version", 120}});
+    db.add("VariableTable(name,value)", {{"title", "North Station"}, {"version", issue>=32 && issue!=34 ? 100 : 120}});
+    if(issue>=32){
+        db.add("LayerInit(name,file,width,height,color,alpha,layerMode,opacity,x,y,offsetMode,level)",
+               {{"cell","cloud",800,600,{},{},3,{},{},{},8,{}}});
+        db.add("envEvent(name,image,desc,title,disp)",
+               {{"signal",issue==39 ? "missing" : "cloud",{},{},{}}});
+    }
     db.add("Image(name,width,height,color,alpha)", {{"paper", {}, {}, 0xa0a0a0, {}}});
     db.add("envLayer(name,mode,grp,image,type,opacity,x,y,offsetMode,level,levelOffset,lock,"
            "description,title,disp)",
@@ -189,9 +219,9 @@ inline string settings() {
 namespace native_scenarios {
 static void playGem(ocha::Engine &host, const fs::path &root) {
     using namespace gem_fixture;
-    for (int i = 0; i < 32; ++i) {
+    for (int i = 0; i < 44; ++i) {
         Game game(host, root / to_string(i));
-        auto scene = playData(i), systemDb = settings();
+        auto scene = playData(i), systemDb = settings(i);
         if (i == 1)
             game.add("patch.ax2", "AXRe" + string(20, 'x'));
         if (i == 2)
@@ -206,20 +236,31 @@ static void playGem(ocha::Engine &host, const fs::path &root) {
             scene.replace(28, 4, big(20));
         if (i == 31)
             systemDb[16] = 1;
-        if (i != 3)
-            game.add("system.db3", systemDb);
-        game.add("scene.db6", scene);
+        if(i>=32){
+            game.add("scene.db",scene);
+            game.add("system.db",systemDb);
+            if(i==33)game.add("scene.db6",scene);
+        }else{
+            if(i!=3)game.add("system.db3",systemDb);
+            game.add("scene.db6",scene);
+        }
         if (i != 20)
             game.add("cg/cloud.bmp", bitmap(false));
         if (i == 25)
             game.add("cg/cloud.png", bitmap(true));
         game.add("se/kick.wav", wave());
         game.add("voice/line.wav", wave());
-        game.check("gem", i < 3);
-        if (i >= 3)
+        bool supported=i<3 || i==32;
+        game.check("gem",supported);
+        if (!supported)
             continue;
         game.expect("Enter", "Railway");
         auto menu = game.key("Enter");
+        if(i==32){
+            // The classic fixture has a separate camera wait before the cut.
+            assert(menu.find("East")==string::npos);
+            menu=ocha::test::frameJson(host, 1,.1f);
+        }
         assert(menu.find("East") != string::npos && menu.find("West") != string::npos &&
                menu.find("Forbidden") == string::npos);
         game.key("F5");

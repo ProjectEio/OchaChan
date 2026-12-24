@@ -1,9 +1,10 @@
 #pragma once
+#include "frame_json.hpp"
 #include "e3_fixture.hpp"
 namespace native_scenarios {
 static void playE3(ocha::Engine &host, const fs::path &root) {
     using namespace e3_fixture;
-    for (int i = 0; i < 43; ++i) {
+    for (int i = 0; i < 49; ++i) {
         Game game(host, root / to_string(i));
         auto source = scripts();
         auto bg = images();
@@ -135,9 +136,31 @@ static void playE3(ocha::Engine &host, const fs::path &root) {
         case 39:
             edit(branch, "#IFMode, 1;", "#MoveWait;\n#IFMode, 2;");
             break;
+        case 43:
+            edit(main,"\"B\", \"Show\";","\"B\", \"Show;");
+            break;
+        case 44:
+            edit(main,"\"B\", \"Show\";","\"B\", \"UnknownMotion;");
+            break;
+        case 45:
+            edit(main,"\"B\", \"Show\";","\"B\", \"Show, Extra;");
+            break;
         case 40:
             edit(main, "data/bg/blue.png", "data/other/blue.png");
             break;
+        }
+        if(i==46 || i==47){
+            // 24 independent binary menus have over 16 million paths.
+            // A reset on the second arm of the first menu invalidates the
+            // message layer at the next menu even at the same script cursor.
+            string calls;
+            for(int n=0;n<24;n++)calls+="#ScpCall, \"data/scp/choice.txt\";\n";
+            edit(main,"#ScpCall, \"data/scp/choice.txt\";",calls);
+            if(i==47)edit(branch,"@End;","#Reset;\n@End;");
+        }
+        if(i==48){
+            branch="@Loop;\n"+branch;
+            edit(branch,"@End;","@End;\n#LabelJump, \"Loop\";");
         }
         auto bin = cabinet(source);
         if (i == 41)
@@ -147,13 +170,28 @@ static void playE3(ocha::Engine &host, const fs::path &root) {
         game.add(i == 1 ? "Data/ScP.CAB" : "Data/scp.cab", bin);
         game.add("Data/bg.cab", cabinet(bg));
         game.add("Data/Sound.cab", cabinet(audio));
-        game.check("e3", i < 2);
-        if (i >= 2)
+        bool ready=i<2 || i==43 || i==46;
+        game.check("e3", ready);
+        if (!ready)
             continue;
         game.expect("Enter", "Start");
         game.key("Enter");
         game.key("Enter");
         game.key("Enter");
+        if(i==46){
+            for(int n=0;n<24;++n){
+                if(n==23)game.key("F5");
+                if(n%2)game.key("ArrowDown");
+                game.expect("Enter",n%2?"Ocean":"Pines");
+                if(n!=23)game.key("Enter");
+            }
+            game.expect("Enter","Return");
+            game.key("F9");
+            game.expect("Enter","Pines");
+            game.expect("Enter","Return");
+            game.stop();
+            continue;
+        }
         game.key("F5");
         if (i == 0) {
             game.key("ArrowDown");
@@ -169,7 +207,7 @@ static void playE3(ocha::Engine &host, const fs::path &root) {
             input.type = OCHA_TOUCH;
             input.phase = OCHA_PHASE_UP;
             host.dispatch(input);
-            assert(host.frameResponseJson(1, .1f).find("Ocean") != string::npos);
+            assert(ocha::test::frameJson(host, 1, .1f).find("Ocean") != string::npos);
         }
         game.expect("Enter", "Return");
         game.key("F9");

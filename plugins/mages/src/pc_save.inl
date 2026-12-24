@@ -131,7 +131,8 @@ void drawQuestion() {
     int count = questionLines();
     float w = float(questionWidth());
     float left = 957 - w / 2;
-    chip("data01", 0, 1270, 795, 259, layout::px(left), 228, layout::px(w), 174);
+    // The pane has transparent borders outside the logical text area.
+    chip("data01", 0, 1270, 795, 259, layout::px(left - 8), 228, layout::px(w + 16), 174);
     for (int i = 0; i < count; ++i)
         pcText(arc.words.get(pc.question + i, true), left + 48, 354 + 51 * i, 48, w - 64);
     if (information())
@@ -241,19 +242,21 @@ void slotButtons(vector<Button> &b) const {
 static string two(unsigned n) {
     return to_string(100 + n % 100).substr(1);
 }
-string chapterName(const StoryMark &m) const {
+int chapterCaption(const StoryMark &m) const {
     auto it = arc.scripts.find(m.chapterId);
-    if (it == arc.scripts.end())
-        return {};
     unsigned chapter = 0;
-    if (sscanf(it->second.c_str(), "sg%2u", &chapter) != 1 || chapter > 11)
-        return {};
-    if (!chapter)
-        return arc.words.get(108);
-    int index = 107 + 2 * chapter;
-    if (chapter == 11 || (chapter == 10 && m.chapterId > 176))
-        index += 2;
-    return arc.words.get(index) + PcText::latin(" ") + arc.words.get(index + 1);
+    if (it==arc.scripts.end() || sscanf(it->second.c_str(),"sg%2u",&chapter)!=1 || chapter>11)
+        return -1;
+    if (!chapter) return 108;
+    if (chapter==11 || (chapter==10 && (m.chapterId>176 || (m.line&StoryMark::alternateTitle))))
+        ++chapter;
+    return 108+2*int(chapter);
+}
+string chapterName(const StoryMark &m) const {
+    int index=chapterCaption(m);
+    if (index<0) return {};
+    if (index==108) return arc.words.get(index);
+    return arc.words.get(index-1) + PcText::latin(" ") + arc.words.get(index);
 }
 void slotPreview(int n, float x, float y) {
     int index = slotIndex(n);
@@ -302,12 +305,15 @@ void slotScreen() {
         auto field = [&](const string &s, float x, float y, float size, float w, u32 color = white) {
             pcText(s, r.x + x, r.y + y, size, w, color);
         };
-        field(arc.words.get(11) + PcText::latin(two(n + 1)), 268.5f, 20.5f, 30, 174);
+        field(arc.words.get(11), 270.5f, 22.5f, 27, 72);
+        field(PcText::latin(two(n + 1),true), 330.5f, 22.5f, 27, 72);
         if (!mark.page || writingNew) {
-            field(arc.words.get(6), 268.5f, 62, 37, 320);
+            field(arc.words.get(6), 270.5f, 63, 36, 320);
             continue;
         }
-        field(chapterName(mark), 268.5f, 62, 36, 496);
+        int caption=chapterCaption(mark);
+        if (caption>108) field(arc.words.get(caption-1),625.5f,22.5f,27,157);
+        if (caption>=0) field(arc.words.get(caption),270.5f,63,36,496);
         if (stamp.signature == signature(mark) && stamp.date) {
             auto clock = [](unsigned seconds) {
                 return to_string(seconds/3600) + ":" + two(seconds/60%60) + ":" + two(seconds%60);
@@ -331,7 +337,7 @@ void slotScreen() {
             auto &info = pc.quick ? pc.book->recent[quickIndex(n)] : pc.book->manual[n];
             field(PcText::latin(Pc::calendar(info.date)), 357, 103, 24, 422);
             auto line = arc.story.find(mark.chapterId);
-            u32 row = (mark.line & ~StoryMark::currentMail) - 1;
+            u32 row = (mark.line & StoryMark::lineMask) - 1;
             if (line != arc.story.end() && row < line->second.lines.size())
                 field(PcText::split(line->second.lines[row]).second, 357, 134, 24, 423);
         }
@@ -347,8 +353,7 @@ void slotScreen() {
         pcChip(atlas, 2403, 171, 56, 60, 1734, 868.5f);
     } else
         pcText(PcText::latin(to_string(slotPage + 1) + "/10"), 1293, 909, 48, 141);
-    if (!hasPrompt())
-        prompt(Prompt::Save);
+    prompt(Prompt::Save);
     if (pc.saveTick > 0 && panel == Panel::Save && !hasPrompt())
         messageWindow({85});
 }

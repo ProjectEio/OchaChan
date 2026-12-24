@@ -11,8 +11,10 @@ from pathlib import Path
 
 if __package__:
     from .charsets import generate_cp932, generate_system4
+    from .plugin_manifest import is_arm64_module, parse_manifest
 else:
     from charsets import generate_cp932, generate_system4
+    from plugin_manifest import is_arm64_module, parse_manifest
 
 ROOT = Path(__file__).resolve().parents[1]
 PLUGINS = ROOT / "plugins"
@@ -52,14 +54,17 @@ CATALOG = tuple(key for key in ALL_ENGINES if recipe(key).get("matrix", True))
 
 def runtime_files(key, android=True):
     section = "runtime_files" if android else "windows_runtime_files"
+    files = recipe(key).get(section)
+    if not files:
+        return
+    base = (ROOT / "build" / key).resolve()
     library = r"lib[\w-]+\.so" if android else r"[\w-]+\.dll"
-    for name, source in recipe(key).get(section, {}).items():
+    for name, source in files.items():
         if (not re.fullmatch(library + r"|assets/licenses/[\w.-]+\.txt", name) or
                 name.casefold() == key + (".so" if android else ".dll")):
             raise ValueError(f"{key}: invalid runtime entry {name}")
-        base = ROOT / "build" / key
         path = (base / source).resolve()
-        if not path.is_relative_to(base.resolve()):
+        if not path.is_relative_to(base):
             raise ValueError(f"{key}: invalid runtime path {source}")
         yield name, path
 
@@ -73,7 +78,7 @@ def verify_entries(key, archive):
         if name.endswith(".so"):
             with archive.open(name) as library:
                 header = library.read(20)
-            if header[:6] != b"\x7fELF\x02\x01" or header[16:20] != b"\x03\x00\xb7\x00":
+            if not is_arm64_module(header):
                 raise ValueError(f"{key}: invalid ARM64 runtime {name}")
     for asset in (folder / "assets").rglob("*"):
         if asset.is_file():
@@ -94,19 +99,9 @@ def verify_entries(key, archive):
 
 
 def manifest_fields(key, text):
-    fields = {}
-    for line in text.splitlines():
-        if not line.strip():
-            continue
-        name, sep, value = line.partition("=")
-        if not sep or not name or name in fields:
-            raise ValueError(f"{key}: malformed or duplicate manifest field {name!r}")
-        fields[name] = value
-    expected = {"id": key, "abi": "8", "kind": "engine", "entry": key + ".so"}
-    if (not re.fullmatch("[a-z][a-z0-9_-]{0,59}", key)
-            or not fields.items() >= expected.items() or not fields.get("name")
-            or not fields.get("version")):
-        raise ValueError(f"Invalid plugin manifest for {key}")
+    fields = parse_manifest(text)
+    if fields["id"] != key or fields["kind"] != "engine":
+        raise ValueError(f"Expected an engine manifest for {key}")
     return fields
 
 
@@ -126,10 +121,11 @@ def read_manifest(key):
 
 
 def package_module(key, dest, android, *, licenses=()):
-    manifest, _ = read_manifest(key)
+    manifest, fields = read_manifest(key)
     binary = key + (".so" if android else ".dll")
     if not android:
-        manifest = manifest.replace(f"entry={key}.so", f"entry={binary}")
+        fields["entry"] = binary
+        manifest = "".join(f"{name}={value}\n" for name, value in fields.items())
     folder = PLUGINS / key
     zip_name = key + (".zip" if android else "-win.zip")
     with zipfile.ZipFile(dest / zip_name, "w", zipfile.ZIP_DEFLATED) as z:
@@ -142,6 +138,30 @@ def package_module(key, dest, android, *, licenses=()):
                 z.write(asset, asset.relative_to(folder).as_posix())
         for name, data in licenses:
             z.writestr("assets/licenses/" + name, data)
+
+
+def _android_link_flags(key, binary):
+    flags = ["-Wl,-z,max-page-size=16384", "-Wl,-z,relro,-z,now",
+             "-Wl,-soname," + binary, "-Wl,--exclude-libs,ALL,--gc-sections",
+             "-Wl,--no-undefined", "-Wl,--strip-all"]
+    src = PLUGINS / key / "src"
+    if native_player(key):
+        flags.extend(["-static-libstdc++", "-lEGL", "-lGLESv3", "-laaudio", "-landroid", "-ljnigraphics"])
+    elif (src / "web.hpp").is_file() or (src / "package.hpp").is_file():
+        flags.append("-static-libstdc++")
+    else:
+        flags.append("-nostdlib++")
+    return [*flags, *recipe(key).get("android_ldflags", [])]
+
+
+def _stage_runtime(tool, key, dest, android):
+    if android:
+        tool.stage(6)
+        return
+    tool.stage(6, "windows")
+    for name, source in runtime_files(key, android=False):
+        if name.endswith(".dll"):
+            shutil.copy2(source, dest / name)
 
 
 def build_modules(tmp, dest, toolchain, run, android, keys):
@@ -171,31 +191,13 @@ def build_modules(tmp, dest, toolchain, run, android, keys):
     def build(key):
         folder = PLUGINS / key
         if builder := platform_builder(key, android):
-            tool = importlib.import_module("." + builder, __package__) if __package__ else importlib.import_module(builder)
-            if not android:
-                tool.stage(6, "windows")
-                for name, source in runtime_files(key, android):
-                    if name.endswith(".dll"):
-                        shutil.copy2(source, dest / name)
-            elif recipe(key).get("runtime_files"):
-                tool.stage(6)
-            else:
+            tool = importlib.import_module(f"{__package__}.{builder}" if __package__ else builder)
+            if android and not recipe(key).get("runtime_files"):
                 tool.build(os.environ.get("OCHA_OFFLINE") == "1", 6, dest)
                 return
+            _stage_runtime(tool, key, dest, android)
         binary = key + (".so" if android else ".dll")
-        link = []
-        if android:
-            link = ["-Wl,-z,max-page-size=16384", "-Wl,-z,relro,-z,now",
-                    "-Wl,-soname," + binary, "-Wl,--exclude-libs,ALL,--gc-sections",
-                    "-Wl,--no-undefined", "-Wl,--strip-all"]
-            if native_player(key):
-                link += ["-static-libstdc++", "-lEGL", "-lGLESv3", "-laaudio",
-                         "-landroid", "-ljnigraphics"]
-            elif any((folder / "src" / header).is_file() for header in ("web.hpp", "package.hpp")):
-                link += ["-static-libstdc++"]
-            else:
-                link += ["-nostdlib++"]
-            link.extend(recipe(key).get("android_ldflags", []))
+        link = _android_link_flags(key, binary) if android else []
         extra = []
         for unit in sorted((folder / "src").glob("*.c")):
             obj = tmp / f"{key}-{unit.stem}.o"

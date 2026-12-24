@@ -25,13 +25,12 @@ class ButtonLayout {
   }
 
   factory ButtonLayout.preset(
-    TouchPreset preset,
-    Iterable<OverlayKey> buttons,
+    PresetLayout layout,
     Map<String, List<String>> bindings,
   ) => ButtonLayout([
-    for (final b in buttons)
+    for (final b in layout.buttons)
       OverlayKey(
-        id: ButtonId.preset(preset.name, b.id),
+        id: ButtonId.preset(layout.preset.name, b.id),
         label: b.label,
         keys: List.unmodifiable(bindings[b.keys.single] ?? b.keys),
         x: b.x,

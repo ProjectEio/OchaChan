@@ -10,18 +10,18 @@ struct Runtime : Base {
     array<unsigned, 19> changes{};
     array<bool, 2> speaking{};
     unsigned page = 0;
-    bool paused = false, shown = false;
+    bool shown = false;
     int onParse(ocha_session env) {
         stop();
         canvas = {};
         changes = {};
         speaking = {};
         page = 0;
-        paused = shown = false;
+        shown = false;
         entry = ocha_get(env, OCHA_FIELD_ENTRY);
         if (!ocha_valid_path(entry.c_str()))
             return OCHA_API_ERROR;
-        path = string(ocha_data_dir(env)) + "/";
+        const string path = string(ocha_data_dir(env)) + "/";
         auto dir = entry.substr(0, entry.rfind('/') + 1);
         ocha::pack::MountedPack first;
         if (!ocha::pack::mountArchive<ocha::pack::mountDen>((path + entry).c_str(), first))
@@ -132,7 +132,7 @@ struct Runtime : Base {
         if (cmd == OCHA_ACT_QLOAD || cmd == NewGame || cmd == Resume ||
             (panel == Panel::Load && cmd >= Slot && cmd < Slot + 5))
             page = 0;
-        if (!atTitle && !hidden && panel == Panel::None && !automatic) {
+        if (reading() && !hidden && !automatic) {
             if (cmd == OCHA_ACT_CONFIRM && player.choices.empty() &&
                 reveal() < player.text.size()) {
                 shown = true;
@@ -150,7 +150,7 @@ struct Runtime : Base {
         return false;
     }
     bool customFrame(float, bool &playing) {
-        if (atTitle || paused || panel != Panel::None)
+        if (inBackground || !reading())
             return false;
         if (player.delay && elapsed * .06 >= player.delay)
             next();
@@ -232,7 +232,7 @@ struct Runtime : Base {
         }
     }
     bool customScreen() {
-        if (atTitle || panel != Panel::None)
+        if (!reading())
             return false;
         if (stage.ready) {
             if (!canvas.render(player, float(elapsed * .06), speaking)) {
@@ -254,18 +254,6 @@ struct Runtime : Base {
         else if (!player.text.empty())
             dialogueBox();
         return true;
-    }
-    int onFrame(ocha_session, ocha_event e) {
-        draw(paused || !isfinite(e->dt) ? 0.f : clamp(e->dt, 0.f, .25f));
-        return 0;
-    }
-    int onPause(ocha_session env, ocha_event e) {
-        paused = true;
-        return Base::onPause(env, e);
-    }
-    int onResume(ocha_session env, ocha_event e) {
-        paused = false;
-        return Base::onResume(env, e);
     }
     int onStop(ocha_session, ocha_event) {
         stop();

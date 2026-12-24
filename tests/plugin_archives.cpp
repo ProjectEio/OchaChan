@@ -44,6 +44,7 @@
 #include "../plugins/gamemaker/src/package.hpp"
 #include "../plugins/gem/src/package.hpp"
 #include "../plugins/giga/src/package.hpp"
+#include "gxp_fixture.hpp"
 #include "../plugins/glib/src/package.hpp"
 #include "../plugins/godot/src/package.hpp"
 #include "../plugins/goldsrc/src/package.hpp"
@@ -763,17 +764,15 @@ int main(int argc, char **argv) {
         assert(!mountArchive<mountCmvsCpzHeader>(argv[1], pack));
     }
 
-    // Giga GXP header validator
+    // Plain GXP directory and file bounds.
     {
+        auto gx = gxp_fixture::bundle({{u"assets\\朝.txt", "abc"}});
         MountedPack pack;
-        string gx = "GXP\0"s;
-        gx.resize(0x51);
-        put(gx, 0x18, 1);
-        put(gx, 0x1c, 0x20);
-        put64(gx, 0x28, 0x50);
         ofstream(argv[1], ios::binary) << gx;
         assert(mountArchive<mountGigaGxp>(argv[1], pack));
-        gx.resize(0x4f);
+        assert(pack.entries.size() == 1 && pack.entries[0].name == "assets/朝.txt");
+        assert(pack.entries[0].offset == gx.size() - 3 && pack.entries[0].size == 3);
+        gx.pop_back();
         ofstream(argv[1], ios::binary) << gx;
         assert(!mountArchive<mountGigaGxp>(argv[1], pack));
     }

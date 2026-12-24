@@ -26,14 +26,23 @@ def generate_cp932(tmp):
     )
 
 
+def _double_byte_rows(codec):
+    for lead in range(0x81, 0xff):
+        row = [bytes((lead, trail)).decode(codec, "replace") for trail in range(0x40, 0xff)]
+        # Invalid pairs and two independent single-byte characters have no entry.
+        yield ",".join(str(ord(s)) if len(s) == 1 else "0" for s in row)
+
+
+def generate_gbk(tmp):
+    _write_table(tmp / "pvz_gbk.inc", "".join(row + ",\n" for row in _double_byte_rows("gbk")))
+
+
 def generate_system4(tmp):
     # Android's libc does not provide Windows-31J / GBK conversion for AliceStart.ini.
     tables = []
     for codec in ("gbk", "cp932"):
         tables.append(f"constexpr unsigned short {codec}[][191] = {{\n")
-        for lead in range(0x81, 0xff):
-            row = [bytes((lead, trail)).decode(codec, "replace") for trail in range(0x40, 0xff)]
-            tables.append("{" + ",".join(str(ord(s)) if len(s) == 1 else "0" for s in row) + "},\n")
+        tables.extend("{" + row + "},\n" for row in _double_byte_rows(codec))
         tables.append("};\n")
     _write_table(tmp / "system4_charset.inc", "".join(tables))
 

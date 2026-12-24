@@ -47,7 +47,7 @@ struct Player {
     size_t pc = 0;
     string missingVoice;
     bool modeMenu = false;
-    bool ended = false, hasText = false, opening = true, preloadReady = false;
+    bool ended = false, hasText = false, opening = true;
     const Picture *preload = nullptr;
     int delay = 0, half = 12, font = 24, speed = -1;
     uint64_t executed = 0;
@@ -316,16 +316,13 @@ struct Player {
             case Op::ThreadLoad:
                 if (!(preload = game->image(in.value)))
                     return fail("预读图片错误");
-                preloadReady = false;
                 break;
             case Op::ThreadWait:
                 if (!preload)
                     return fail("没有待加载图片");
-                preloadReady = true;
                 break;
             case Op::ThreadClear:
                 preload = nullptr;
-                preloadReady = false;
                 break;
             case Op::Hanko:
                 if (n[0] < 0 || n[0] >= int(vars.size()) - 10)

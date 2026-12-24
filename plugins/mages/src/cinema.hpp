@@ -1,5 +1,6 @@
 #pragma once
-#include "media_api.h"
+#include "bink_surface.hpp"
+#include <chrono>
 #include <deque>
 #include "runtime/stage.hpp"
 #include "runtime/native_output.hpp"
@@ -12,6 +13,30 @@ struct Cinema {
     decltype(&ocha_media_open) open = nullptr;
     decltype(&ocha_media_next) next = nullptr;
     decltype(&ocha_media_close) close = nullptr;
+    decltype(&ocha_bink_next) bink = nullptr;
+    BinkSurface surface;
+    OchaBinkPlanes planes{}, visible{};
+    bool planar = false, realtime = false;
+    using Timer=std::chrono::steady_clock;
+    Timer::time_point anchor{};
+    // Frame events are capped at 100 ms by the host. Full-screen videos
+    // must follow the playback clock even when a device misses a vsync.
+    // Layer effects still follow game time so menus freeze the composition.
+    double advance(float dt, bool layer, Timer::time_point now) {
+        double delta=dt;
+        if (realtime && !layer && anchor!=Timer::time_point{})
+            delta=std::chrono::duration<double>(now-anchor).count();
+        anchor=now;
+        return clamp(delta,0.,.5);
+    }
+    int read() { return planar?bink(stream,&frame,&planes):next(stream,&frame); }
+    void paint(Stage &stage, float left=0) {
+        if (!texture && planar && visible.data[0])
+            texture=surface.upload(stage,visible,width,height);
+        if (!texture) return;
+        if (planar) surface.paint(stage,left);
+        else stage.drawQuad(texture,left,0,1280,720,0xffffffff,false);
+    }
     void *stream = nullptr;
     OchaMediaFrame frame{};
     double clock = 0, pictureTime = -1, endTime = 0;
@@ -87,6 +112,7 @@ struct Cinema {
         }
     }
     void suspend(bool value) {
+        anchor={};
         suspended=value;
         if (value) resetAudio();
     }
@@ -103,13 +129,19 @@ struct Cinema {
         constexpr auto file = "/libmages_media.so";
 #endif
         string dir = ocha_plugin_dir(host);
-        return !dir.empty() && library.open(host, (dir + file).c_str()) &&
+        bink=nullptr;
+        realtime=true;
+        bool loaded=!dir.empty() && library.open(host, (dir + file).c_str()) &&
                library.bind(open, "ocha_media_open") && library.bind(next, "ocha_media_next") &&
                library.bind(close, "ocha_media_close");
+        if (loaded) library.bind(bink,"ocha_bink_next");
+        return loaded;
     }
     void release(Stage &stage) {
-        if (texture && stage.makeCurrent())
+        if (planar) surface.release(stage);
+        else if (texture && stage.makeCurrent())
             stage.deleteTexture(texture);
+        anchor={};
         texture = 0;
     }
     void stop(Stage &stage) {
@@ -125,8 +157,11 @@ struct Cinema {
         queued=0;
         pending.clear();
         frame={};
+        planes=visible={};
+        planar=false;
     }
     void pause(bool value) {
+        anchor={};
         paused = value;
         if (value) resetAudio();
     }
@@ -140,27 +175,33 @@ struct Cinema {
         if (finished && !paused && route == path) {
             if (!layer)
                 return false;
-            if (repeat || !texture)
+            if (repeat || (!texture && !visible.data[0]))
                 stop(stage);
             else {
-                stage.drawQuad(texture, 0, 0, 1280, 720, 0xffffffff, false);
+                paint(stage,left);
                 return true;
             }
         }
         if (!stage.ready)
             return true;
-        if (route != path) {
-            stop(stage);
+        bool first=route!=path;
+        if (first) stop(stage);
+        if (!layer && !stage.beginFrame())
+            return true;
+        if (first) {
             stream = open(path.c_str(), "bink");
-            if (!stream || next(stream, &frame) != 1)
+            planar = stream && bink && surface.prepare(stage);
+            if (!stream || read()!=1) {
+                if (!layer) stage.endFrame();
                 return false;
+            }
             route = path;
             audio.attached = true;
             audio.sampleRate = 48000;
+            anchor=Timer::now();
         } else if (!paused && !suspended && isfinite(dt))
-            clock += clamp(dt, 0.f, .15f);
-        if (!layer && !stage.beginFrame())
-            return true;
+            clock += advance(dt,layer,Timer::now());
+        bool refresh=false;
         for (int i = 0; i < 64 && !paused && !suspended && !eof; ++i) {
             if (frame.samples) {
                 if (!queuePcm()) {
@@ -173,13 +214,20 @@ struct Cinema {
                 double interval=pictureTime>=0?clamp(frame.time-pictureTime,1./240,1./8):1./30;
                 pictureTime=frame.time;
                 endTime=max(endTime,pictureTime+interval);
-                if (!frame.rgba || !frame.width || !frame.height || frame.width > 4096 ||
+                if (!(planar?planes.data[0]!=nullptr:frame.rgba!=nullptr) || !frame.width || !frame.height || frame.width > 4096 ||
                     frame.height > 2160) {
                     if (!layer)
                         stage.endFrame();
                     return false;
                 }
-                if (!texture || width != frame.width || height != frame.height) {
+                if (planar) {
+                    // The decoder keeps this image and one future image alive.
+                    // Decode all inter-frame dependencies, upload only once.
+                    visible=planes;
+                    width=frame.width;
+                    height=frame.height;
+                    refresh=true;
+                } else if (!texture || width != frame.width || height != frame.height) {
                     if (texture)
                         stage.deleteTexture(texture);
                     width = frame.width;
@@ -198,7 +246,7 @@ struct Cinema {
 #endif
                 }
             }
-            auto result=next(stream, &frame);
+            auto result=read();
             if (result!=1) {
                 if (result<0) {
                     if (!layer) stage.endFrame();
@@ -209,9 +257,15 @@ struct Cinema {
             }
         }
         drainPcm();
+        if (refresh) {
+            texture=surface.upload(stage,visible,width,height);
+            if (!texture) {
+                if (!layer) stage.endFrame();
+                return false;
+            }
+        }
         finished=eof && clock+.0001>=endTime;
-        if (texture)
-            stage.drawQuad(texture, left, 0, 1280, 720, 0xffffffff, false);
+        paint(stage,left);
         if (!layer) {
             if (beforeSwap)
                 beforeSwap(user);

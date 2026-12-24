@@ -1,4 +1,5 @@
 #include "engine.hpp"
+#include "frame_json.hpp"
 #include <filesystem>
 #include <iostream>
 #include <stdexcept>
@@ -65,7 +66,7 @@ int runGame(int argc, char **argv) {
             throw runtime_error(info);
         host.open(argv[2]);
         if (mode == "platform") {
-            auto result = host.frameResponseJson(1);
+            auto result = ocha::test::frameJson(host, 1);
             if (result.find("[\"open_player\",\"inner/game.pck\",\"godot\"]") == string::npos)
                 throw runtime_error("bad player handoff " + result);
             cout << "PASS Godot handoff" << endl;
@@ -83,7 +84,7 @@ int runGame(int argc, char **argv) {
             if (t == 140) host.dispatchInput("ArrowRight", OCHA_PHASE_UP, 0, 0, OCHA_DEV_KEY);
             if (t == 191) host.dispatchInput("F5", OCHA_PHASE_UP, 0, 0, OCHA_DEV_KEY);
             if (t == 220) host.dispatchInput("F9", OCHA_PHASE_UP, 0, 0, OCHA_DEV_KEY);
-            auto frame = host.frameResponseJson(1, 1.f / 60);
+            auto frame = ocha::test::frameJson(host, 1, 1.f / 60);
             if (id == "tic80" && ((t == 191 && frame.find("已存档") == string::npos) ||
                                   (t == 220 && frame.find("已读档") == string::npos)))
                 throw runtime_error("TIC-80 persistence failed " + frame);
@@ -104,7 +105,7 @@ int runGame(int argc, char **argv) {
 #endif
         if (mode == "game") {
             host.open(argv[2]);
-            if (host.frameResponseJson(1, 1.f / 60).find("[\"animating\",\"1\"]") == string::npos)
+            if (ocha::test::frameJson(host, 1, 1.f / 60).find("[\"animating\",\"1\"]") == string::npos)
                 throw runtime_error("restart failed");
         }
         cout << "PASS " << id << endl;

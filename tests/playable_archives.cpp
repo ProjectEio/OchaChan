@@ -1,4 +1,5 @@
 #include "engine.hpp"
+#include "frame_json.hpp"
 #include <array>
 #include <cassert>
 #include <cstdint>
@@ -69,32 +70,34 @@ static void checkPlay(const fs::path &dllPath, const fs::path &dir, const string
         exit(1);
     }
     host.open(dir.string());
-    string f0 = host.frameResponseJson(1, 0.016f);
+    string f0 = ocha::test::frameJson(host, 1, 0.016f);
     assert(f0.find("开始游戏") != string::npos);
     host.dispatchInput("Enter", OCHA_PHASE_UP, 0.5f, 0.5f, OCHA_DEV_KEY);
-    string f1 = host.frameResponseJson(2, 0.016f);
+    string f1 = ocha::test::frameJson(host, 2, 0.016f);
     if (f1.find(expect1) == string::npos) {
         cerr << "FAIL line1 " << id << ": want '" << expect1 << "' got:\n" << f1 << "\n";
         exit(1);
     }
     host.dispatchInput("Enter", OCHA_PHASE_UP, 0.5f, 0.5f, OCHA_DEV_KEY);
-    string f2 = host.frameResponseJson(3, 0.016f);
+    string f2 = ocha::test::frameJson(host, 3, 0.016f);
     if (f2.find(expect2) == string::npos) {
         cerr << "FAIL line2 " << id << ": want '" << expect2 << "' got:\n" << f2 << "\n";
         exit(1);
     }
     host.dispatchInput("F5", OCHA_PHASE_UP, 0.5f, 0.5f, OCHA_DEV_KEY);
-    host.frameResponseJson(4, 0.016f);
+    ocha::test::frameJson(host, 4, 0.016f);
     OchaEvent stop{};
     stop.type = OCHA_STOP;
     host.dispatch(stop);
+    ocha::test::resetFrameJson(host);
 
     // A fresh session must replay the archived script to the saved second page.
     host.open(dir.string());
-    assert(host.frameResponseJson(5).find("开始游戏") != string::npos);
+    assert(ocha::test::frameJson(host, 5).find("开始游戏") != string::npos);
     assert(host.dispatchInput("F9", OCHA_PHASE_UP, 0.5f, 0.5f, OCHA_DEV_KEY));
-    assert(host.frameResponseJson(6, 0.016f).find(expect2) != string::npos);
+    assert(ocha::test::frameJson(host, 6, 0.016f).find(expect2) != string::npos);
     host.dispatch(stop);
+    ocha::test::resetFrameJson(host);
 }
 
 // Minimal SHA-1 for building a real pf8 test fixture independently of plugin source.

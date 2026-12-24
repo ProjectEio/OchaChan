@@ -62,9 +62,17 @@ struct Runtime : Interface {
             notify("无法写入 DJSYSTEM 存档");
     }
     void levels() {
-        lock_guard<mutex> guard(mixer.lock);
-        for (int i = 0; i < 3; ++i)
-            mixer.volume[i] = saved.levels[i] * .01f;
+        bool muted;
+        {
+            lock_guard<mutex> guard(mixer.lock);
+            muted=all_of(mixer.volume.begin(),mixer.volume.end(),[](float v){return v==0;});
+            for (int i = 0; i < 3; ++i)
+                mixer.volume[i] = saved.levels[i] * .01f;
+        }
+        if(!saved.levels[0] && !saved.levels[1] && !saved.levels[2])
+            mixer.device.close();
+        else if(muted && active() && !mixer.sync(vm,true))
+            block("DJSYSTEM 音频解码失败");
     }
     void show(Panel state) {
         focus = historyPage = 0;
@@ -184,7 +192,7 @@ struct Runtime : Interface {
             restart();
             return;
         }
-        if (action >= MusicLevel && action <= EffectsLevel) {
+        if (action >= MusicLevel && action <= EffectsLevel && panel==Panel::Menu) {
             auto &level = saved.levels[action - MusicLevel];
             level = level >= 100 ? 0 : min(100u, level + 10);
             levels();
@@ -199,7 +207,8 @@ struct Runtime : Interface {
                 load(saved.slots[action - SaveAt]);
             return;
         }
-        if (action >= Choose && panel == Panel::None && vm.stop == Stop::Choice) {
+        if (action >= Choose && panel == Panel::None && vm.stop == Stop::Choice &&
+            size_t(action-Choose)<vm.current().options.size()) {
             advance(action - Choose);
             return;
         }
@@ -290,6 +299,7 @@ struct Runtime : Interface {
             ocha_notify(h, OCHA_NOTICE_MESSAGE, "无法打开或写入 Android 音频设备");
         ocha_request_frames(h, !paused && active() && panel == Panel::None &&
                                    (vm.stop == Stop::Delay || automatic));
+        if(panel!=Panel::None && panel!=Panel::Title)ocha_notify(env,OCHA_NOTICE_MODAL,"1");
         if (!render() && error.empty())
             block("DJSYSTEM 无法绘制图层");
         return 0;
@@ -297,6 +307,15 @@ struct Runtime : Interface {
     int onInput(ocha_session, ocha_event e) {
         if (e->phase == OCHA_PHASE_UP)
             act(e->action);
+        return 0;
+    }
+    int onConfig(ocha_session,ocha_event e){
+        if(!paused && panel==Panel::Menu && e->action>=MusicLevel &&
+           e->action<=EffectsLevel && u32(e->value)<=100){
+            saved.levels[e->action-MusicLevel]=unsigned(e->value);
+            levels();
+            persist();
+        }
         return 0;
     }
     int onBack(ocha_session, ocha_event) {

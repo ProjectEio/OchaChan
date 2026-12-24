@@ -47,7 +47,8 @@ class Updates {
     }
     final stat = await _file.stat();
     return stat.type == FileSystemEntityType.file &&
-        DateTime.now().difference(stat.modified).abs() < const Duration(days: 7);
+        DateTime.now().difference(stat.modified).abs() <
+            const Duration(days: 7);
   }
 
   Future<Uint8List> _fetch(HttpClient client, String url) async {
@@ -62,7 +63,8 @@ class Updates {
 
   // Retry transport failures only. Both endpoints must pass the same checks.
   Future<Uint8List> _readChannel() async {
-    const origin = 'https://raw.githubusercontent.com/$repository/main/channel.json';
+    const origin =
+        'https://raw.githubusercontent.com/$repository/main/channel.json';
     const mirror = 'https://cdn.jsdelivr.net/gh/$repository@main/channel.json';
     const timeout = Duration(seconds: 4);
     final client = HttpClient()..connectionTimeout = timeout;
@@ -88,9 +90,7 @@ class Updates {
     } catch (_) {
       final fresh = await _canReuse(previous);
       channel = fresh ? previous : null;
-      error = fresh
-          ? '检查失败，暂用最近 7 天内验证的吊销列表'
-          : '无法验证吊销列表，已暂停加载签名插件。请联网重试。';
+      error = fresh ? '检查失败，暂用最近 7 天内验证的吊销列表' : '无法验证吊销列表，已暂停加载签名插件。请联网重试。';
       return;
     }
 

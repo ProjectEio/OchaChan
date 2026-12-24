@@ -1,4 +1,5 @@
 #include "engine.hpp"
+#include "frame_json.hpp"
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -25,7 +26,7 @@ int main(int argc, char **argv) try {
             throw runtime_error(sample + "\n" + info);
         if (playable) {
             host.open(root);
-            auto result = host.frameResponseJson(1);
+            auto result = ocha::test::frameJson(host, 1);
             if (result.find("[\"open_player\",\"" + entry + "\",\"system3\"]") == string::npos)
                 throw runtime_error("Missing startup event " + result);
             ofstream(fs::path(root) / "launch.txt") << entry;

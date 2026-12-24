@@ -1,7 +1,7 @@
-import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models.dart';
+import '../../widgets/components.dart';
 import '../plugin_panel.dart';
 import '../runtime_input.dart';
 import 'binding_editor.dart';
@@ -9,7 +9,6 @@ import 'binding_editor.dart';
 class PluginSidebar extends StatefulWidget {
   const PluginSidebar({
     super.key,
-    required this.panel,
     required this.profile,
     required this.router,
     required this.onBindingsChanged,
@@ -18,7 +17,6 @@ class PluginSidebar extends StatefulWidget {
     this.onEditLayout,
   });
 
-  final ValueListenable<PluginPanel?> panel;
   final ContainerProfile profile;
   final InputRouter router;
   final VoidCallback onBindingsChanged;
@@ -35,68 +33,72 @@ class _PluginSidebarState extends State<PluginSidebar> {
   bool _open = false, _editing = false;
   String _filter = '';
 
-  bool _matches(PluginPanel panel, int id) {
+  bool _matches(PluginAction action) {
     if (_filter.isEmpty) return true;
-    final edit = _edit(panel, id);
-    final target = panel.target(id);
+    final edit = _edit(action.buttonId);
     return [
-      panel.actions[id]!,
-      ?panel.buttonIds[id],
-      target,
-      if (edit.label != null) edit.label!,
+      action.label,
+      ?action.buttonId,
+      action.target,
+      ?edit.label,
       ...?edit.keys,
-      ...?panel.defaults[id],
+      ...action.defaults,
       for (final e in widget.profile.bindings.entries)
-        if (e.value.contains(target)) e.key,
+        if (e.value.contains(action.target)) e.key,
     ].any((v) => v.toLowerCase().contains(_filter));
   }
 
-  ButtonEdit _edit(PluginPanel panel, int id) =>
-      widget.profile.buttonEdits[panel.buttonIds[id]] ?? const ButtonEdit();
+  ButtonEdit _edit(String? id) =>
+      widget.profile.buttonEdits[id] ?? const ButtonEdit();
 
-  Future<void> _customize(PluginPanel panel, int id) async {
+  Future<void> _customize(PluginPanel panel, PluginAction action) async {
     widget.router.reset();
-    final result = await editPluginButton(context, panel, id, _edit(panel, id));
-    final buttonId = panel.buttonIds[id]!;
+    final buttonId = action.buttonId!;
+    final result = await editPluginButton(
+      context,
+      panel,
+      action,
+      _edit(buttonId),
+    );
     if (!mounted ||
         result == null ||
-        widget.panel.value?.buttonIds[id] != buttonId)
+        widget.router.panel?.actions[action.target]?.buttonId != buttonId) {
       return;
+    }
     setState(() => widget.profile.setButtonEdit(buttonId, result));
     widget.onBindingsChanged();
   }
 
-  Future<void> _assign(PluginPanel panel, int id) async {
+  Future<void> _assign(String target) async {
     widget.router.reset();
     final key = await readInputKey(context, presets: true);
-    final target = panel.target(id);
     if (!mounted ||
         key == null ||
-        widget.panel.value?.targets.containsKey(target) != true)
+        widget.router.panel?.actions.containsKey(target) != true) {
       return;
+    }
     final bindings = widget.profile.bindings;
     if (!InputSpec.validKey(key) ||
         (!bindings.containsKey(key) &&
             bindings.length >= InputSpec.maxBindings)) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('无法添加绑定，请检查键名或移除多余的按键')));
+      showNotice(context, '无法添加绑定，请检查键名或移除多余的按键');
       return;
     }
     setState(() => bindings[key] = [target]);
     widget.onBindingsChanged();
   }
 
-  Widget _binding(PluginPanel panel, int id) {
-    final target = panel.target(id);
-    final buttonId = panel.buttonIds[id];
+  Widget _binding(PluginPanel panel, PluginAction action) {
+    final target = action.target;
+    final buttonId = action.buttonId;
     final rowId = buttonId ?? target;
-    final edit = _edit(panel, id);
-    final label = edit.label ?? panel.actions[id]!;
+    final edit = _edit(buttonId);
+    final label = edit.label ?? action.label;
     final assigned = [
       for (final entry in widget.profile.bindings.entries)
         if (entry.value.length == 1 && entry.value.single == target) entry.key,
     ];
-    final defaults = panel.defaults[id] ?? const [];
+    final defaults = action.defaults;
     return Column(
       key: ValueKey('binding/$rowId'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -114,7 +116,7 @@ class _PluginSidebarState extends State<PluginSidebar> {
             style: const TextStyle(fontSize: 12),
           ),
           trailing: const Icon(Icons.add_rounded),
-          onTap: () => _assign(panel, id),
+          onTap: () => _assign(target),
         ),
         Wrap(
           children: [
@@ -123,7 +125,7 @@ class _PluginSidebarState extends State<PluginSidebar> {
                 key: ValueKey('edit/$buttonId'),
                 icon: const Icon(Icons.tune_rounded, size: 17),
                 label: const Text('编辑按键'),
-                onPressed: () => _customize(panel, id),
+                onPressed: () => _customize(panel, action),
               ),
             if (widget.onPlace != null)
               TextButton.icon(
@@ -156,7 +158,7 @@ class _PluginSidebarState extends State<PluginSidebar> {
   }
 
   Widget _action(PluginPanel panel, PluginControl button) {
-    final edit = _edit(panel, button.id);
+    final edit = _edit(button.buttonId);
     final label = edit.label ?? button.label;
     final keys = edit.keys ?? [panel.target(button.id)];
     if (!widget.router.available(keys)) {
@@ -173,7 +175,7 @@ class _PluginSidebarState extends State<PluginSidebar> {
 
   Widget _control(PluginPanel panel, PluginControl item) {
     void update(int value) {
-      if (widget.panel.value == panel && value != item.value)
+      if (widget.router.panel == panel && value != item.value)
         widget.onConfig(item.id, value);
     }
 
@@ -213,18 +215,108 @@ class _PluginSidebarState extends State<PluginSidebar> {
     };
   }
 
+  List<Widget> _bindings(PluginPanel panel) {
+    final matches = panel.actions.values.where(_matches).toList();
+    return [
+      if (widget.onEditLayout case final edit?)
+        OutlinedButton.icon(
+          onPressed: () {
+            setState(() => _open = false);
+            edit();
+          },
+          icon: const Icon(Icons.open_with_rounded),
+          label: const Text('编辑屏幕布局'),
+        ),
+      if (panel.actions.length > 6 || _filter.isNotEmpty)
+        TextFormField(
+          initialValue: _filter,
+          decoration: const InputDecoration(
+            prefixIcon: Icon(Icons.search_rounded),
+            hintText: '搜索名称、ID 或按键',
+          ),
+          onChanged: (s) => setState(() => _filter = s.trim().toLowerCase()),
+        ),
+      for (final action in matches) _binding(panel, action),
+      if (matches.isEmpty)
+        const Padding(padding: EdgeInsets.all(16), child: Text('没有匹配的按键')),
+    ];
+  }
+
+  List<Widget> _controls(PluginPanel panel) => [
+    for (final item in panel.items)
+      if (item.kind != ControlKind.button || !_edit(item.buttonId).hidden)
+        Padding(
+          key: ValueKey('row/${item.buttonId}'),
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          child: _control(panel, item),
+        ),
+  ];
+
+  Widget _content(PluginPanel panel) {
+    if (!_open) {
+      // Directional keys belong to the running game. Traversal must not
+      // also focus this handle and let the next Enter cover the game.
+      return ExcludeFocus(
+        child: IconButton(
+          tooltip: '游戏控制',
+          icon: const Icon(Icons.tune_rounded),
+          onPressed: () => setState(() => _open = true),
+        ),
+      );
+    }
+    final canSwitch = panel.items.isNotEmpty && panel.actions.isNotEmpty;
+    final editing = canSwitch ? _editing : panel.items.isEmpty;
+    return SizedBox(
+      width: 304,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              const SizedBox(width: 16),
+              const Expanded(
+                child: Text(
+                  '游戏控制',
+                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+                ),
+              ),
+              IconButton(
+                tooltip: '收起',
+                onPressed: () => setState(() => _open = false),
+                icon: const Icon(Icons.chevron_right_rounded),
+              ),
+            ],
+          ),
+          if (canSwitch)
+            SegmentedButton<bool>(
+              showSelectedIcon: false,
+              segments: const [
+                ButtonSegment(value: false, label: Text('当前界面')),
+                ButtonSegment(value: true, label: Text('按键绑定')),
+              ],
+              selected: {editing},
+              onSelectionChanged: (v) => setState(() => _editing = v.single),
+            ),
+          Flexible(
+            child: ListView(
+              key: ValueKey(editing),
+              shrinkWrap: true,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              children: editing ? _bindings(panel) : _controls(panel),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) => ValueListenableBuilder(
-    valueListenable: widget.panel,
+    valueListenable: widget.router.panels!,
     builder: (context, panel, _) {
       if (panel == null || (panel.items.isEmpty && panel.actions.isEmpty)) {
         return const SizedBox.shrink();
       }
-      final editing =
-          panel.items.isEmpty || (_editing && panel.actions.isNotEmpty);
-      final matches = editing && _open
-          ? panel.actions.keys.where((id) => _matches(panel, id)).toList()
-          : const <int>[];
       return Theme(
         data: _theme,
         child: Material(
@@ -233,101 +325,7 @@ class _PluginSidebarState extends State<PluginSidebar> {
             left: Radius.circular(20),
           ),
           clipBehavior: Clip.antiAlias,
-          child: !_open
-              ? IconButton(
-                  tooltip: '游戏控制',
-                  icon: const Icon(Icons.tune_rounded),
-                  onPressed: () => setState(() => _open = true),
-                )
-              : SizedBox(
-                  width: 304,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Row(
-                        children: [
-                          const SizedBox(width: 16),
-                          const Expanded(
-                            child: Text(
-                              '游戏控制',
-                              style: TextStyle(
-                                fontSize: 17,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ),
-                          IconButton(
-                            tooltip: '收起',
-                            onPressed: () => setState(() => _open = false),
-                            icon: const Icon(Icons.chevron_right_rounded),
-                          ),
-                        ],
-                      ),
-                      if (panel.items.isNotEmpty && panel.actions.isNotEmpty)
-                        SegmentedButton<bool>(
-                          showSelectedIcon: false,
-                          segments: const [
-                            ButtonSegment(value: false, label: Text('当前界面')),
-                            ButtonSegment(value: true, label: Text('按键绑定')),
-                          ],
-                          selected: {editing},
-                          onSelectionChanged: (v) =>
-                              setState(() => _editing = v.single),
-                        ),
-                      Flexible(
-                        child: ListView(
-                          key: ValueKey(editing),
-                          shrinkWrap: true,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 16,
-                            vertical: 10,
-                          ),
-                          children: [
-                            if (editing && widget.onEditLayout != null)
-                              OutlinedButton.icon(
-                                onPressed: () {
-                                  setState(() => _open = false);
-                                  widget.onEditLayout!();
-                                },
-                                icon: const Icon(Icons.open_with_rounded),
-                                label: const Text('编辑屏幕布局'),
-                              ),
-                            if (editing) ...[
-                              if (panel.actions.length > 6 ||
-                                  _filter.isNotEmpty)
-                                TextFormField(
-                                  initialValue: _filter,
-                                  decoration: const InputDecoration(
-                                    prefixIcon: Icon(Icons.search_rounded),
-                                    hintText: '搜索名称、ID 或按键',
-                                  ),
-                                  onChanged: (s) => setState(
-                                    () => _filter = s.trim().toLowerCase(),
-                                  ),
-                                ),
-                              for (final id in matches) _binding(panel, id),
-                              if (matches.isEmpty)
-                                const Padding(
-                                  padding: EdgeInsets.all(16),
-                                  child: Text('没有匹配的按键'),
-                                ),
-                            ] else
-                              for (final item in panel.items)
-                                if (item.kind != ControlKind.button ||
-                                    !_edit(panel, item.id).hidden)
-                                  Padding(
-                                    key: ValueKey('row/${item.buttonId}'),
-                                    padding: const EdgeInsets.symmetric(
-                                      vertical: 4,
-                                    ),
-                                    child: _control(panel, item),
-                                  ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
+          child: _content(panel),
         ),
       );
     },
@@ -387,16 +385,15 @@ class _ActionButton extends StatefulWidget {
 }
 
 class _ActionButtonState extends State<_ActionButton> {
-  bool held = false;
+  bool get held => widget.router.buttonPressed(widget.id, 0);
+
   void release(bool cancel) {
-    if (!held) return;
-    widget.router.releaseButton(widget.id, 0, cancel: cancel);
-    setState(() => held = false);
+    setState(() => widget.router.releaseButton(widget.id, 0, cancel: cancel));
   }
 
   @override
   void dispose() {
-    if (held) widget.router.releaseButton(widget.id, 0, cancel: true);
+    widget.router.releaseButton(widget.id, 0, cancel: true);
     super.dispose();
   }
 
@@ -405,9 +402,7 @@ class _ActionButtonState extends State<_ActionButton> {
     button: true,
     child: GestureDetector(
       onTapDown: (_) {
-        if (widget.router.pressButton(widget.id, 0, widget.keys)) {
-          setState(() => held = true);
-        }
+        setState(() => widget.router.pressButton(widget.id, 0, widget.keys));
       },
       onTapUp: (_) => release(false),
       onTapCancel: () => release(true),

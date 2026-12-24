@@ -9,6 +9,35 @@
 #include <stdio.h>
 using namespace fusion64;
 static WinRuntime *app;
+static volatile sig_atomic_t reported = 0;
+
+// Simulate Unity installing its crash reporter between DllMain and its
+// first IL2CPP call. The real x86 accessors must accept unaligned Windows
+// data, including an access crossing a 16-byte boundary. The reporter must
+// see unrelated signals and be restored when the player is detached.
+static bool checkPlayerAlignment() {
+    struct sigaction reporter{}, saved{}, restored{};
+    reporter.sa_flags = SA_SIGINFO;
+    sigemptyset(&reporter.sa_mask);
+    reporter.sa_sigaction = [](int, siginfo_t *, void *) { reported = 1; };
+    app->beforePlayerLoad();
+    if (sigaction(SIGBUS, &reporter, &saved) || !app->afterPlayerLoad()) return false;
+    if (raise(SIGBUS) || reported != 1) return false;
+    reported = 0;
+    alignas(16) uint8_t storage[64]{};
+    for (unsigned offset : {0u, 13u, 15u, 1u, 0u}) {
+        auto *data = storage + offset;
+        const uint32_t length = 219 + offset;
+        std::memcpy(data + 16, &length, sizeof(length));
+        uintptr_t actual = 0;
+        if (!app->invoke("il2cpp_string_length", {uintptr_t(data)}, actual) ||
+            uint32_t(actual) != length || reported) return false;
+    }
+    app->beforePlayerLoad();
+    if (sigaction(SIGBUS, &saved, &restored) || !(restored.sa_flags & SA_SIGINFO) ||
+        restored.sa_sigaction != reporter.sa_sigaction) return false;
+    return app->afterPlayerLoad();
+}
 
 // Regress Directory.GetFiles, which the game calls to select an existing profile.
 // Only inspect the known metadata fixture. This deliberately creates no saves.
@@ -158,6 +187,8 @@ int main(int argc, char **argv) {
     munmap(bytes,st.st_size);
     if (!ready) return 5;
     if(!app->boot()) return 6;
+    if (!checkPlayerAlignment()) return 24;
+    puts("PASS Windows unaligned reads, player signal dispatch and restoration");
     auto call=[](const char *name, Args a={}) -> uintptr_t {
         uintptr_t ret=0;
         if(!app->invoke(name,a,ret)) {

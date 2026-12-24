@@ -37,7 +37,7 @@ def dependencies(platform="android", *, dest=DEST, codecs=(), jobs=8):
     return work
 
 
-def build(platform="android", work=None, *, target=None, notice=None, builder="native_media.py"):
+def build(platform="android", work=None, *, target=None, notice=None, builder="native_media.py", extra=()):
     work = work or dependencies(platform)
     android = platform == "android"
     stage = work / "stage"
@@ -58,7 +58,7 @@ def build(platform="android", work=None, *, target=None, notice=None, builder="n
         libs += ["-lws2_32", "-lbcrypt", "-lsecur32", "-luser32", "-lole32"]
     env = dict(os.environ, PATH=str(compiler.parent) + os.pathsep + os.environ["PATH"])
     subprocess.run([compiler, *flags, "-I", stage / "include", "-I", BASE / "plugins/shared",
-                    BASE / "tools/media/decoder.cpp", "-L", stage / "lib", *libs, "-o", target],
+                    BASE / "tools/media/decoder.cpp", *extra, "-L", stage / "lib", *libs, "-o", target],
                    env=env, check=True)
     if android or notice is not None:
         notice = notice or DEST / "assets/licenses/ocha-media"

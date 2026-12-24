@@ -96,7 +96,9 @@ class ContainerCover extends StatelessWidget {
           borderRadius: corners,
           child: RepaintBoundary(
             child: path == null
-                ? CustomPaint(painter: _Illustration(item.bootTheme, item.id.hashCode))
+                ? CustomPaint(
+                    painter: _Illustration(item.bootTheme, item.id.hashCode),
+                  )
                 : Image.file(
                     File(path),
                     fit: BoxFit.cover,

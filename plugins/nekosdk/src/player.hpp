@@ -227,7 +227,7 @@ struct Runtime : Reader<Machine, Script> {
             return archive(env);
         if (!ocha_valid_path(entry.c_str()))
             return OCHA_API_ERROR;
-        path = ocha_data_dir(env);
+        const string path = ocha_data_dir(env);
         auto root = entry.substr(0, entry.rfind('/') + 1);
         if (lower(root).ends_with("scr/"))
             root.resize(root.size() - 4);

@@ -23,7 +23,7 @@ static void playSuperNekoX(ocha::Engine &host, const fs::path &root) {
                little(size) + data;
     };
     auto bind = [&](unsigned offset, unsigned handle, bool script) {
-        return b(0x70) + w(offset) + val(0) + val(handle) + val(script ? 1 : 0) +
+        return b(0x70) + w(offset) + val(1) + val(handle) + val(script ? 1 : 0) +
                val(script ? 0 : 6);
     };
     auto result = b(0x0c) + val(0);
@@ -36,7 +36,7 @@ static void playSuperNekoX(ocha::Engine &host, const fs::path &root) {
     string module =
         unit(bind(0, 621, false) + copyRow(0) + b(0x26) + w(9) + result, "text.gpc\0"s + reference);
     string boot = unit(bind(0, 411, true) + b(6) + val(411) + val(1) + val(2) + val(3) + val(4) +
-                           b(9) + w(9) + val(0) + val(1),
+                           b(9) + w(9) + val(1) + val(1),
                        "init.gpc\0route.gpc\0"s);
     auto route = [&](int bad) {
         string pool;

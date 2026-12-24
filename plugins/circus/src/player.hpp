@@ -225,6 +225,7 @@ struct Runtime : Reader<Machine, Program> {
     int onParse(ocha_session env) {
         if (!beginParse(env, entry))
             return OCHA_API_ERROR;
+        const string path = ocha_data_dir(env);
         auto base = entry.substr(0, entry.rfind('/') + 1);
         auto full = path + "/" + entry;
         Entry source{};

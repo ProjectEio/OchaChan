@@ -1,4 +1,5 @@
 #pragma once
+#include "frame_json.hpp"
 #include "native_scenarios.hpp"
 
 namespace native_scenarios {
@@ -723,7 +724,7 @@ static void playMission(ocha::Engine &host, const fs::path &root) {
         game.key("F5");
         game.expect("ArrowRight", "Unlocked");
         for (int k = 0; k < 5; ++k)
-            host.frameResponseJson(1, .15f);
+            ocha::test::frameJson(host, 1, .15f);
         game.expect("ArrowRight", "Across");
         game.expect("F9", "Turn left");
         game.expect("ArrowRight", "Unlocked");
@@ -798,8 +799,8 @@ static void playOrs(ocha::Engine &host, const fs::path &root) {
         game.expect("ArrowLeft", "Dawn");
         game.expect("Enter", "First; line");
         for (int k = 0; k < 8; ++k)
-            host.frameResponseJson(1, .1f);
-        assert(host.frameResponseJson(1, .12f).find("Second") != string::npos);
+            ocha::test::frameJson(host, 1, .1f);
+        assert(ocha::test::frameJson(host, 1, .12f).find("Second") != string::npos);
 #ifdef __ANDROID__
         host.setSurface(nullptr, 0, 0);
 #endif

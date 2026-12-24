@@ -13,11 +13,23 @@
 | [ocha/ui.h](include/ocha/ui.h) | 动态按钮、开关、滑块和选项 |
 | [ocha_util.h](include/ocha_util.h) | 可选字符串工具 |
 
+## 构建插件
+
+特殊构建选项写在插件源码目录的 `build.toml` 中。该文件只在构建时读取，插件包内无需包含它。
+
+| 选项 | 用途 |
+| --- | --- |
+| `android_ldflags` | Android 链接参数 |
+| `android_builder` | `tools/` 下的 Python 模块名。独立构建器通过 `build(offline, jobs, output)` 输出 SO 和 ZIP |
+| `runtime_files` | 将包内路径映射到 `build/<id>/` 下的依赖库或许可证。声明此项时，构建器用 `stage(jobs)` 准备依赖，再由通用流程编译插件 |
+| `windows_builder`、`windows_runtime_files` | Windows 测试使用的构建器和依赖。构建器入口为 `stage(jobs, "windows")` |
+| `builder_files`、`cache` | 独立构建测试所需的工具文件和离线缓存，分别相对于 `tools/` 和 `build/<id>/` |
+
 ## 导入文件类型
 
-源码目录可用 `build.toml` 声明特殊构建需求。Android 链接参数写入 `android_ldflags`。需要独立构建器时，`android_builder` 填写仓库 `tools/` 下的 Python 模块名，其 `build(offline, jobs, output)` 在指定目录生成同名 SO 和 ZIP。`cache` 声明隔离测试使用的离线缓存文件，路径相对于 `build/<id>/`。这些选项只在构建时读取，不放进插件包。
+在 `ocha.ini` 中用 `singleFiles=py` 声明按原样保留的文件，用 `zipFiles=c3p` 声明需要解压的 ZIP 工程。扩展名省略前导点，多个值用英文逗号分隔。
 
-插件 ZIP 的 `ocha.ini` 可以用 `singleFiles=py` 声明按原样保留的独立文件，用 `zipFiles=c3p` 声明需要展开的 ZIP 工程。扩展名不含前导点，多个值用英文逗号分隔。文件选择器读取已安装且 ABI 兼容的清单。内建后缀保持原有处理方式，其他同名声明按插件启用顺序采用第一项。宿主只负责保存文件或解包，工程格式和可运行性由插件判断。
+导入时，宿主按引擎顺序读取本次启用且通过检查的清单。内建后缀优先，其他同名声明采用第一项。宿主负责保存文件或解包，引擎负责检查工程格式和入口。
 
 ## 注册
 

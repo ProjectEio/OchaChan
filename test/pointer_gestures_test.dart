@@ -11,18 +11,26 @@ void main() {
   final events = <InputPacket>[];
   late PointerGestures gestures;
   void send(PointerEvent event) => gestures.handle(event, area);
-  void down(int id) => send(PointerDownEvent(pointer: id, position: const Offset(10, 20)));
-  void move(int id, double x, double y) => send(PointerMoveEvent(pointer: id, position: Offset(x, y)));
+  void down(int id) =>
+      send(PointerDownEvent(pointer: id, position: const Offset(10, 20)));
+  void move(int id, double x, double y) =>
+      send(PointerMoveEvent(pointer: id, position: Offset(x, y)));
   void up(int id) => send(PointerUpEvent(pointer: id));
   List<Object?> phases() => events.map((e) => e['phase']).toList();
 
   setUp(() {
     events.clear();
-    gestures = PointerGestures(InputRouter({}, events.add), SurfaceMode.mouse, 1);
+    gestures = PointerGestures(
+      InputRouter({}, events.add),
+      SurfaceMode.mouse,
+      1,
+    );
   });
   tearDown(() => gestures.dispose());
 
-  testWidgets('Mouse tap and long press emit exactly one click', (tester) async {
+  testWidgets('Mouse tap and long press emit exactly one click', (
+    tester,
+  ) async {
     down(1);
     move(1, 12, 20);
     up(1);
@@ -37,7 +45,9 @@ void main() {
     expect(gestures.cursor.value, isNull);
   });
 
-  testWidgets('Two-finger taps, scrolls and extra fingers stay distinct', (tester) async {
+  testWidgets('Two-finger taps, scrolls and extra fingers stay distinct', (
+    tester,
+  ) async {
     gestures.mode = SurfaceMode.trackpad;
     down(1);
     down(2);
@@ -61,24 +71,29 @@ void main() {
     gestures.reset();
   });
 
-  testWidgets('Trackpad hover accumulates small moves and a drag cancels once', (tester) async {
-    gestures.mode = SurfaceMode.trackpad;
-    down(1);
-    move(1, 12, 20);
-    move(1, 20, 20);
-    up(1);
-    expect(gestures.cursor.value, const Offset(.6, .5));
-    down(2);
-    await tester.pump(const Duration(milliseconds: 450));
-    move(2, 30, 20);
-    send(const PointerCancelEvent(pointer: 2));
-    up(2);
-    gestures.reset();
-    expect(phases(), ['hover', 'down', 'move', 'cancel']);
-    expect(gestures.cursor.value, isNull);
-  });
+  testWidgets(
+    'Trackpad hover accumulates small moves and a drag cancels once',
+    (tester) async {
+      gestures.mode = SurfaceMode.trackpad;
+      down(1);
+      move(1, 12, 20);
+      move(1, 20, 20);
+      up(1);
+      expect(gestures.cursor.value, const Offset(.6, .5));
+      down(2);
+      await tester.pump(const Duration(milliseconds: 450));
+      move(2, 30, 20);
+      send(const PointerCancelEvent(pointer: 2));
+      up(2);
+      gestures.reset();
+      expect(phases(), ['hover', 'down', 'move', 'cancel']);
+      expect(gestures.cursor.value, isNull);
+    },
+  );
 
-  testWidgets('A second finger ends a mouse drag without clicking again', (tester) async {
+  testWidgets('A second finger ends a mouse drag without clicking again', (
+    tester,
+  ) async {
     down(1);
     move(1, 90, 80);
     down(2);

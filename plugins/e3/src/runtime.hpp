@@ -7,18 +7,18 @@ struct Runtime : BaseReader {
     Runtime() : BaseReader("e3") {}
     Canvas canvas;
     array<unsigned, 6> generations{};
-    bool paused = false, complete = false;
+    bool complete = false;
     unsigned page = 0;
     int onParse(ocha_session h) {
         stop();
         canvas = {};
         page = 0;
-        paused = complete = false;
+        complete = false;
         generations = {};
         entry = ocha_get(h, OCHA_FIELD_ENTRY);
         if (!ocha_valid_path(entry.c_str()))
             return OCHA_API_ERROR;
-        path = string(ocha_data_dir(h)) + "/";
+        const string path = string(ocha_data_dir(h)) + "/";
         using namespace ocha::pack;
         MountedPack first;
         if (!mountArchive<mountE3PackDat>((path + entry).c_str(), first))
@@ -123,7 +123,7 @@ struct Runtime : BaseReader {
         return false;
     }
     bool customFrame(float, bool &playing) {
-        if (atTitle || paused || panel != Panel::None)
+        if (inBackground || !reading())
             return false;
         if (player.timer && elapsed >= player.timer)
             next();
@@ -145,7 +145,7 @@ struct Runtime : BaseReader {
     }
 
     bool customScreen() {
-        if (atTitle || panel != Panel::None)
+        if (!reading())
             return false;
         View view(player);
         if (stage.ready) {
@@ -184,18 +184,6 @@ struct Runtime : BaseReader {
             label(player.text.substr(0, shown()), view.x + x * view.scale, view.y + y * view.scale,
                   player.msgMove->size * view.scale, (player.width - x - l.n) * view.scale, color);
         return true;
-    }
-    int onPause(ocha_session h, ocha_event e) {
-        paused = true;
-        return BaseReader::onPause(h, e);
-    }
-    int onResume(ocha_session h, ocha_event e) {
-        paused = false;
-        return BaseReader::onResume(h, e);
-    }
-    int onFrame(ocha_session, ocha_event e) {
-        draw(paused || !isfinite(e->dt) ? 0 : clamp(e->dt, 0.f, .2f));
-        return 0;
     }
     int onStop(ocha_session, ocha_event) {
         canvas = {};

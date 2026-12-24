@@ -329,6 +329,7 @@ struct Runtime : Reader<Machine, Book> {
         string archive;
         if (!beginParse(env, archive))
             return OCHA_API_ERROR;
+        const string path = ocha_data_dir(env);
         if (!arc.openArchives(env, path, archive))
             return ocha_index_only(env, arc.error.c_str());
         if (!arc.decode(entry))

@@ -194,13 +194,12 @@ struct Machine {
 struct Runtime : Reader<Machine, Book> {
     Runtime() : Reader("yuris") {}
     int onParse(ocha_session env) {
-        stop();
-        string dict = ocha_get(env, OCHA_FIELD_ENTRY);
-        if (!ocha_valid_path(dict.c_str()))
+        string dict;
+        if (!beginParse(env, dict))
             return OCHA_API_ERROR;
         if (lower(dict).ends_with(".ypf"))
             return ocha_index_game(env, inspectHeader);
-        path = ocha_data_dir(env);
+        const string path = ocha_data_dir(env);
         auto base = dict.substr(0, dict.rfind('/') + 1);
         auto list = ocha_list_files(env, ".ybn");
         char item[1025];

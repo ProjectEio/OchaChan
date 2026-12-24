@@ -6,6 +6,8 @@ import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 
+import '../input/plugin_panel.dart';
+
 part 'frame.dart';
 
 typedef _Call = Pointer<Utf8> Function(
@@ -79,6 +81,15 @@ enum NativeEvent {
   const NativeEvent(this.id);
   final int id;
   int get bit => 1 << id;
+
+  static int _dispatchMask(int requested) {
+    // Stop is sent explicitly. Back may be bound to input, and lifecycle
+    // changes must pause and resume the host clock.
+    var mask = requested & ~stop.bit;
+    if (mask & input.bit != 0) mask |= back.bit;
+    if (mask & (frame.bit | timer.bit) != 0) mask |= pause.bit | resume.bit;
+    return mask;
+  }
 }
 
 class SessionEvent {
@@ -146,18 +157,18 @@ enum _Request { post, request, drivenRequest }
 class NativeSession {
   late final NativeCallable<_Sink> _sink;
   final _keys = <String, Pointer<Utf8>>{};
-  Completer<Map<String, dynamic>>? _pending;
-  Future<void> Function(Map<String, dynamic>)? _present;
-  void Function(String)? _error;
+  Completer<NativeFrame>? _pending;
+  ({Future<void> Function(NativeFrame) present, void Function(String) error})?
+  _driver;
   int _id = 0;
   int get id => _id;
   late final int _events;
-  List _texts = const [];
-  Map? _panel;
+  List<FrameText> _texts = const [];
+  PluginPanel? _panel;
 
-  Future<Map<String, dynamic>> open(String code, String game, String enabled) {
+  Future<NativeFrame> open(String code, String game, String enabled) {
     _sink = NativeCallable<_Sink>.listener(_receive);
-    final ready = _pending = Completer<Map<String, dynamic>>();
+    final ready = _pending = Completer<NativeFrame>();
     try {
       _id = using(
         (arena) => Native._start(
@@ -176,16 +187,16 @@ class NativeSession {
     return ready.future;
   }
 
-  Map<String, dynamic> _decode(int flags, Pointer<Uint8> data, int n) {
+  NativeFrame _decode(int flags, Pointer<Uint8> data, int n) {
     if (flags < 0) {
       throw StateError(n == 0 ? '原生会话失败' : utf8.decode(data.asTypedList(n)));
     }
-    if (flags == 64) return const {'stale': true};
-    if (n == 0) return _states[flags & 3];
+    if (flags == _stale) return const NativeFrame._(_stale);
+    if (n == 0) return NativeFrame._states[flags];
     final reader = _FrameReader(data.asTypedList(n));
     final result = reader.read(flags, _texts, _panel);
-    if (result['texts'] case final List rows) _texts = rows;
-    if (result['panel'] case final Map panel) _panel = panel;
+    if (result.texts case final rows?) _texts = rows;
+    if (result.panel case final panel?) _panel = panel;
     return result;
   }
 
@@ -198,7 +209,7 @@ class NativeSession {
     int length,
   ) {
     final delivery = _Delivery.values[kind];
-    Completer<Map<String, dynamic>>? pending;
+    Completer<NativeFrame>? pending;
     if (delivery != _Delivery.update) {
       pending = _pending;
       _pending = null;
@@ -207,24 +218,20 @@ class NativeSession {
       final frame = _decode(flags, data, length);
       switch (delivery) {
         case _Delivery.opened:
-          // Back can be bound to input. Pause and resume also drive the native clock.
-          if (events & NativeEvent.input.bit != 0) events |= NativeEvent.back.bit;
-          if (events & (NativeEvent.frame.bit | NativeEvent.timer.bit) != 0) {
-            events |= NativeEvent.pause.bit | NativeEvent.resume.bit;
-          }
-          _events = events & ~NativeEvent.stop.bit;
+          _events = NativeEvent._dispatchMask(events);
           pending!.complete(frame);
         case _Delivery.update:
-          if (_present case final present? when _id != 0) {
+          if (_driver case final driver? when _id != 0) {
             unawaited(
-              present(frame)
-                  .catchError((Object e) => _error?.call(e.toString())),
+              driver
+                  .present(frame)
+                  .catchError((Object e) => _driver?.error(e.toString())),
             );
           }
         case _Delivery.response:
           pending!.complete(frame);
         case _Delivery.closed:
-          pending?.complete(const {});
+          pending?.complete(const NativeFrame._(0));
       }
     } catch (error, stack) {
       if (delivery == _Delivery.opened) {
@@ -233,7 +240,7 @@ class NativeSession {
       if (pending != null) {
         pending.completeError(error, stack);
       } else {
-        _error?.call(error.toString());
+        _driver?.error(error.toString());
       }
     } finally {
       if (data != nullptr) Native._free(data.cast());
@@ -250,16 +257,14 @@ class NativeSession {
     _keys.clear();
     _panel = null;
     _texts = const [];
-    _present = null;
-    _error = null;
+    _driver = null;
   }
 
   void drive(
-    Future<void> Function(Map<String, dynamic>) present,
+    Future<void> Function(NativeFrame) present,
     void Function(String) error,
   ) {
-    _present = present;
-    _error = error;
+    _driver = (present: present, error: error);
     if (handles(NativeEvent.frame) || handles(NativeEvent.timer)) {
       _submit(const SessionEvent(NativeEvent._startClock), _Request.post);
     }
@@ -292,17 +297,16 @@ class NativeSession {
       0;
 
   void post(SessionEvent event) {
-    if (_id == 0 || _present == null || !handles(event.type)) return;
-    if (!_submit(event, _Request.post)) _error?.call('会话已关闭');
+    if (_id == 0 || _driver == null || !handles(event.type)) return;
+    if (!_submit(event, _Request.post)) _driver!.error('会话已关闭');
   }
 
-  Future<Map<String, dynamic>> send(SessionEvent event) {
-    if (_id == 0 || _pending != null)
-      throw StateError('游戏会话已结束或请求尚未完成');
-    final mode = _present == null ? _Request.request : _Request.drivenRequest;
+  Future<NativeFrame> send(SessionEvent event) {
+    if (_id == 0 || _pending != null) throw StateError('游戏会话已结束或请求尚未完成');
+    final mode = _driver == null ? _Request.request : _Request.drivenRequest;
     if (!_submit(event, mode)) throw StateError('会话已关闭');
     if (event.type == NativeEvent.stop) _id = 0;
-    final pending = _pending = Completer<Map<String, dynamic>>();
+    final pending = _pending = Completer<NativeFrame>();
     return pending.future;
   }
 }

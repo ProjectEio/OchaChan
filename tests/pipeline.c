@@ -33,15 +33,19 @@ static int parse(ocha_session s) {
 static int prepare(ocha_session s) {
     return ocha_set(s, OCHA_FIELD_TOOLS, "prepared");
 }
+static int surface(ocha_session s, ocha_event e) {
+    return e->window == ocha_window(s) && e->width == ocha_view_width(s) &&
+           e->height == ocha_view_height(s) && e->width > 0 && e->height > 0 ? 0 : -1;
+}
 static int start(ocha_session s, ocha_event e) {
     State *state = ocha_instance(s);
-    if (e->type != OCHA_START || state->started++) return -1;
+    if (e->type != OCHA_START || surface(s, e) || state->started++) return -1;
     if (ocha_input(s, 105, OCHA_DEV_POINTER, "MouseRight", "Menu")) return -1;
     return panel(s);
 }
 static int frame(ocha_session s, ocha_event e) {
     State *state = ocha_instance(s);
-    if (!state->started) return -1;
+    if (!state->started || surface(s, e)) return -1;
     if (state->volume) {
         float x = state->volume == 8 ? e->dt * 1000 : 32;
         ocha_draw_text(s, 1, x, 18, 24, 500, 0xfe123456u, "Pipeline / 测试");
@@ -70,7 +74,8 @@ static int config(ocha_session s, ocha_event e) {
 }
 static int initialize(ocha_module_env env, ocha_exports exports) {
     if (ocha_on_parse(exports, "Pipeline", parse) || ocha_on_lifecycle(exports, create, free) ||
-        ocha_on_start(exports, start) || ocha_on_frame(exports, frame) ||
+        ocha_on_start(exports, start) || ocha_on_surface(exports, surface) ||
+        ocha_on_frame(exports, frame) ||
         ocha_on_pause(exports, pause_game) || ocha_on_resume(exports, pause_game) ||
         ocha_on_input(exports, input) || ocha_on_config(exports, config) ||
         ocha_on_prepare(exports, prepare)) return -1;

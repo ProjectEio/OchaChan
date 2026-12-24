@@ -1,5 +1,6 @@
 #pragma once
 #include "assets.hpp"
+#include "camera.hpp"
 #include "text.hpp"
 
 namespace gem {
@@ -23,7 +24,9 @@ struct Cue {
 };
 struct Presentation {
     Game *data = nullptr;
-    ocha::playback::Scene scene;
+    Shot scene;
+    static constexpr int backSlot=-3,frontSlot=-2,eventSlot=-1;
+    map<int,int> modes;
     float width = 800, height = 600;
     array<Cue, 6> audio{};
     unsigned serial = 0;
@@ -39,6 +42,7 @@ struct Presentation {
         return false;
     }
     void prepare() {
+        scene.since=now;
         scene.fadeMs = scene.motionMs = scene.shakeMs = delay = 0;
         scene.tracks.clear();
         scene.entrances.clear();
@@ -50,6 +54,84 @@ struct Presentation {
         if (it != ids.end())
             return it->second;
         return ids[name] = ++counter;
+    }
+    static void anchor(ocha::playback::Sprite &sprite,int mode,float x,float y){
+        sprite.anchorX=(mode%3)*.5f;
+        sprite.anchorY=(mode/3)*.5f;
+        sprite.x=x;
+        sprite.y=y;
+    }
+    int depth(const char *name,int initial)const{
+        auto it=data->depths.find(name);
+        return it==data->depths.end()?initial:it->second;
+    }
+    bool createLayer(const Call &c){
+        if(!c.text(0) || c.str(0).empty())return false;
+        auto key=c.str(0);
+        ocha::playback::Sprite sprite;
+        if(c.args.size()==2 && c.text(1)){
+            if(!data->picture(c.str(1),sprite.file))return false;
+        }else{
+            if(c.args.size()!=8 || !c.nil(5) || !c.integer(6) || u32(c.number(6))>8 ||
+               !holds_alternative<bool>(c.args[7]) || get<bool>(c.args[7]))return false;
+            for(unsigned i=1;i<=4;i++)
+                if(!c.nil(i) && !c.integer(i))return false;
+            if(abs(int64_t(c.number(1)))>1000000 || abs(int64_t(c.number(2)))>1000000 ||
+               c.nil(3)!=c.nil(4) || (!c.nil(3) && (c.number(3)<=0 || c.number(4)<=0 ||
+               c.number(3)>16384 || c.number(4)>16384)))return false;
+            sprite.width=float(c.number(3));
+            sprite.height=float(c.number(4));
+            int mode=c.number(6);
+            anchor(sprite,mode,c.number(1)+(mode%3)*.5f*width,c.number(2)+(mode/3)*.5f*height);
+        }
+        sprite.z=depth("event",0);
+        int id=slot(key);
+        scene.remove(id);
+        scene.sprites[id]=std::move(sprite);
+        modes.erase(id);
+        return true;
+    }
+    bool eventImage(const Call &c){
+        if(c.args.empty()){
+            scene.remove(eventSlot);
+            return true;
+        }
+        if(!c.text(0) || c.str(0).empty() || (c.args.size()!=1 && c.args.size()!=4))
+            return false;
+        ocha::playback::Sprite sprite;
+        auto key=c.str(0);
+        auto it=data->events.find(key);
+        if(!data->picture(it==data->events.end()?key:it->second,sprite.file))return false;
+        sprite.z=depth("event",0);
+        if(c.args.size()==4){
+            if(!c.integer(1) || u32(c.number(1))>8 || !c.integer(2) || !c.integer(3) ||
+               abs(int64_t(c.number(2)))>1000000 || abs(int64_t(c.number(3)))>1000000)
+                return false;
+            anchor(sprite,c.number(1),float(c.number(2)),float(c.number(3)));
+        }else anchor(sprite,4,width/2,height/2);
+        scene.sprites[eventSlot]=std::move(sprite);
+        return true;
+    }
+    bool camera(const string &op,const Call &c){
+        if(op=="カメラ待ち"){
+            if(!c.args.empty())return false;
+            delay=max(delay,scene.remaining(now));
+            return true;
+        }
+        if(op=="拡大"){
+            if(c.args.size()>2 || (!c.nil(0) && !c.integer(0)) ||
+               (!c.nil(1) && !c.integer(1)) || u32(c.number(1))>60000 ||
+               c.number(0,100)<1 || c.number(0,100)>5000)return false;
+            scene.zoom.set(c.number(0,100)/100.f,now,c.number(1));
+            return true;
+        }
+        if(c.args.size()!=3 || (!c.nil(2) && !c.integer(2)) || u32(c.number(2))>60000)
+            return false;
+        for(unsigned i=0;i<2;++i)
+            if(!c.nil(i) && (!c.integer(i) || abs(int64_t(c.number(i)))>1000000))return false;
+        if(!c.nil(0))scene.x.set(float(c.number(0)),now,c.number(2));
+        if(!c.nil(1))scene.y.set(float(c.number(1)),now,c.number(2));
+        return true;
     }
     bool showLayer(const string &key) {
         auto it = data->layers.find(key);
@@ -64,6 +146,7 @@ struct Presentation {
             scene.clearColor = color->second;
             location.clear();
             ids.clear();
+            modes.clear();
             return true;
         }
         string file;
@@ -93,10 +176,19 @@ struct Presentation {
         if (!data->picture(loc.back + suffix, file))
             return false;
         location = name;
-        scene.setBackground(file);
+        scene.setBackground({});
         ids.clear();
-        if (!loc.front.empty() && !data->picture(loc.front + suffix, scene.overlay))
-            return false;
+        modes.clear();
+        auto &background=scene.sprites[backSlot];
+        background.file=std::move(file);
+        background.z=depth("back",INT_MIN+1);
+        anchor(background,4,width/2,height/2);
+        if(!loc.front.empty()){
+            auto &foreground=scene.sprites[frontSlot];
+            if(!data->picture(loc.front+suffix,foreground.file))return false;
+            foreground.z=depth("fore",1);
+            anchor(foreground,4,width/2,height/2);
+        }
         return true;
     }
     bool place(string target, const Call &c) {
@@ -159,7 +251,20 @@ struct Presentation {
             return false;
         auto sprite = scene.sprites.at(id);
         int ms = 0;
-        if (method == "表示") {
+        if (method == "レイヤモード") {
+            if(c.args.size()!=1 || !c.integer(0))return false;
+            int mode=c.number(0);
+            if(auto it=data->modes.find(mode);it!=data->modes.end()){
+                auto &def=it->second;
+                sprite.z=def.z;
+                if(def.anchor<0 || def.anchor>8)return false;
+                anchor(sprite,def.anchor,def.x+(def.anchor%3)*.5f*width,
+                       def.y+(def.anchor/3)*.5f*height);
+            }else if(data->version==100 && u32(mode)<=5){
+                sprite.z=mode==1?depth("back",0)-1:depth("event",0)-(mode<=2);
+            }else return false;
+            modes[id]=mode;
+        } else if (method == "表示") {
             if (c.args.size() > 1 || (!c.args.empty() && !c.integer(0)))
                 return false;
             sprite.hidden = c.number(0, 1) == 0;
@@ -167,8 +272,8 @@ struct Presentation {
             if (c.args.size() < 2 || c.args.size() > 3 || !c.integer(0) || !c.integer(1) ||
                 (!c.nil(2) && !c.integer(2)))
                 return false;
-            sprite.x = float(c.number(0));
-            sprite.y = float(c.number(1));
+            sprite.x = float(c.number(0))+max(0.f,sprite.anchorX)*width;
+            sprite.y = float(c.number(1))+max(0.f,sprite.anchorY)*height;
             ms = c.number(2);
         } else if (method == "最前列")
             sprite.z = INT_MAX - 1;
@@ -176,6 +281,7 @@ struct Presentation {
             sprite.z = INT_MIN + 1;
         else if (method == "消去") {
             scene.remove(id);
+            modes.erase(id);
             ids.erase(target);
             return true;
         } else if (method == "処理待ち") {
@@ -313,6 +419,9 @@ struct Presentation {
         }
         if (!target.empty())
             return modify(target, op, c);
+        if(op=="レイヤ")return createLayer(c);
+        if(op=="イベント")return eventImage(c);
+        if(op=="カメラ" || op=="カメラ待ち" || op=="拡大")return camera(op,c);
         if (op == "待ち") {
             if (!n || n > 2 || !c.integer(0) || c.number(0) < 0 || c.number(0) > 600000 ||
                 (n == 2 && c.number(1) != 1))
@@ -331,9 +440,11 @@ struct Presentation {
                 scene.setBackground({});
                 location.clear();
                 ids.clear();
+                modes.clear();
             } else {
                 for (auto i = ids.begin(); i != ids.end();) {
                     if (op == "レイヤ消去" || data->characters.contains(i->first)) {
+                        modes.erase(i->second);
                         scene.remove(i->second);
                         i = ids.erase(i);
                     } else
@@ -345,6 +456,7 @@ struct Presentation {
         if (op == "レイヤ削除") {
             if (n != 1 || !ids.contains(c.str(0)))
                 return false;
+            modes.erase(ids.at(c.str(0)));
             scene.remove(ids.at(c.str(0)));
             ids.erase(c.str(0));
             return true;

@@ -344,11 +344,10 @@ inline string startup(const string &ini) {
 struct Runtime : Reader<Machine> {
     Runtime() : Reader("ai6win") {}
     int onParse(ocha_session env) {
-        stop();
-        string config = ocha_get(env, OCHA_FIELD_ENTRY);
-        if (!ocha_valid_path(config.c_str()) || !lower(config).ends_with(".ini"))
+        string config;
+        if (!beginParse(env, config) || !lower(config).ends_with(".ini"))
             return ocha_index_only(env, "AI6WIN ARC 尚不能运行，需要独立 MES 和 AI6WIN.INI");
-        path = ocha_data_dir(env);
+        const string path = ocha_data_dir(env);
         string root = config.substr(0, config.rfind('/') + 1);
         for (auto ext : {".ini", ".mes", ".lib", ".wav", ".ogg"}) {
             auto list = ocha_list_files(env, ext);
