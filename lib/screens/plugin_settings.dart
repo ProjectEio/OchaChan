@@ -77,7 +77,6 @@ class _PluginSettingsScreenState extends State<PluginSettingsScreen> {
   );
 
   Widget _settings(BuildContext context) {
-    final all = store.appliesToAll(plugin);
     final items = store.allContainers;
     final engines = store.available
         .where((p) => p.kind == PluginKind.engines)
@@ -118,13 +117,6 @@ class _PluginSettingsScreenState extends State<PluginSettingsScreen> {
                         ),
                       ],
                     ),
-                  ),
-                  Switch(
-                    value: store.enabled(plugin),
-                    onChanged: (v) {
-                      store.selectionHaptic();
-                      store.setPlugin(plugin, v);
-                    },
                   ),
                 ],
               ),
@@ -172,23 +164,8 @@ class _PluginSettingsScreenState extends State<PluginSettingsScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text('作用范围', style: sectionStyle),
-              if (plugin.kind == PluginKind.engines)
-                const Padding(
-                  padding: EdgeInsets.only(top: 4, bottom: 8),
-                  child: Text('每个容器仅使用一个引擎，勾选后将切换该容器的引擎', style: noteStyle),
-                )
-              else
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('全部容器', style: titleStyle),
-                  subtitle: Text(
-                    store.includesNew(plugin) ? '包含新添加的容器' : '仅限已选容器',
-                    style: noteStyle,
-                  ),
-                  value: all,
-                  onChanged: (value) => store.applyToAll(plugin, value),
-                ),
+              const Text('容器', style: sectionStyle),
+              const SizedBox(height: 6),
               if (items.isEmpty)
                 const Padding(
                   padding: EdgeInsets.symmetric(vertical: 16),

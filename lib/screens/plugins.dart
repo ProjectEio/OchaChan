@@ -124,7 +124,6 @@ class _PluginsScreenState extends State<PluginsScreen> {
   ) {
     if (plugins.isEmpty) return const [];
     final open = filtering || _expanded.contains(kind);
-    final count = plugins.where(widget.store.enabled).length;
     final accent = widget.store.accent;
     return [
       SliverToBoxAdapter(
@@ -149,10 +148,7 @@ class _PluginsScreenState extends State<PluginsScreen> {
                 ),
               ),
               title: Text(kind.label, style: titleStyle),
-              subtitle: Text(
-                '已启用 $count / ${plugins.length}',
-                style: noteStyle,
-              ),
+              subtitle: Text('${plugins.length} 个', style: noteStyle),
               trailing: filtering
                   ? null
                   : AnimatedRotation(
@@ -184,49 +180,29 @@ class _PluginsScreenState extends State<PluginsScreen> {
   Widget _pluginRow(OchaPlugin plugin) {
     final store = widget.store;
     final count = store.scopeCount(plugin);
-    final scope = store.appliesToAll(plugin)
-        ? '全部容器'
-        : count == 0
-        ? '未选择容器'
-        : '$count 个容器';
+    final subtitle = count == 0
+        ? 'v${plugin.version}'
+        : 'v${plugin.version} · $count 个容器';
     return Padding(
       padding: const EdgeInsets.only(top: 6),
       child: SurfaceCard(
         padding: EdgeInsets.zero,
         radius: 20,
-        child: Row(
-          children: [
-            Expanded(
-              child: ListTile(
-                key: ValueKey(plugin.id),
-                contentPadding: const EdgeInsets.only(left: 16, right: 4),
-                title: Text(plugin.label, style: titleStyle),
-                subtitle: Text('v${plugin.version} · $scope', style: noteStyle),
-                trailing: const Icon(Icons.chevron_right_rounded),
-                onTap: () {
-                  FocusScope.of(context).unfocus();
-                  Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) =>
-                          PluginSettingsScreen(store: store, plugin: plugin),
-                    ),
-                  );
-                },
+        child: ListTile(
+          key: ValueKey(plugin.id),
+          contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+          title: Text(plugin.label, style: titleStyle),
+          subtitle: Text(subtitle, style: noteStyle),
+          trailing: const Icon(Icons.chevron_right_rounded),
+          onTap: () {
+            FocusScope.of(context).unfocus();
+            Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) =>
+                    PluginSettingsScreen(store: store, plugin: plugin),
               ),
-            ),
-            Semantics(
-              label: '${plugin.label}开关',
-              child: Switch(
-                key: ValueKey(plugin),
-                value: store.enabled(plugin),
-                onChanged: (v) {
-                  store.selectionHaptic();
-                  store.setPlugin(plugin, v);
-                },
-              ),
-            ),
-            const SizedBox(width: 10),
-          ],
+            );
+          },
         ),
       ),
     );

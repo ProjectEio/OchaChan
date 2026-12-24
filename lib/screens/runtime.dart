@@ -20,6 +20,7 @@ import '../input/widgets/runtime_keyboard.dart';
 import '../widgets/boot_scene.dart';
 import '../widgets/components.dart';
 import '../widgets/game_canvas.dart';
+import '../widgets/plugin_page.dart';
 import '../widgets/session_controls.dart';
 
 enum StageMode {
@@ -313,8 +314,8 @@ class _RuntimeStageScreenState extends State<RuntimeStageScreen>
       final candidates = store.available
           .where(
             (plugin) => scope == null
-                ? store.enabledFor(plugin, item.id)
-                : store.enabled(plugin) && scope.contains(plugin),
+                ? store.includes(plugin, item.id)
+                : scope.contains(plugin),
           )
           .toList();
       final engines = candidates
@@ -327,15 +328,12 @@ class _RuntimeStageScreenState extends State<RuntimeStageScreen>
         final options = engines.isNotEmpty
             ? engines
             : store.available
-                  .where((p) => p.kind == PluginKind.engines && store.enabled(p))
+                  .where((p) => p.kind == PluginKind.engines)
                   .toList();
         if (options.isEmpty) {
-          throw const FormatException('没有可用的引擎插件，请先在插件页安装并启用');
+          throw const FormatException('没有可用的引擎插件');
         }
-        chosenEngine = await _pickEngine(
-          engines.length > 1 ? '选择要使用的引擎' : '未选定引擎，请选择',
-          options,
-        );
+        chosenEngine = await _pickEngine('选择引擎', options);
         if (!mounted) return;
         if (chosenEngine == null) {
           Navigator.pop(context);
@@ -383,42 +381,13 @@ class _RuntimeStageScreenState extends State<RuntimeStageScreen>
     }
   }
 
-  Future<OchaPlugin?> _pickEngine(String title, List<OchaPlugin> options) =>
-      showDialog<OchaPlugin>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: Text(title),
-          contentPadding: const EdgeInsets.only(top: 12, bottom: 8),
-          content: SizedBox(
-            width: double.maxFinite,
-            child: ListView.builder(
-              shrinkWrap: true,
-              itemCount: options.length,
-              itemBuilder: (_, index) {
-                final plugin = options[index];
-                return ListTile(
-                  title: Text(plugin.label, style: titleStyle),
-                  subtitle: plugin.description.isEmpty
-                      ? null
-                      : Text(
-                          plugin.description,
-                          style: noteStyle,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                  onTap: () => Navigator.pop(ctx, plugin),
-                );
-              },
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('取消'),
-            ),
-          ],
-        ),
-      );
+  Future<OchaPlugin?> _pickEngine(String title, List<OchaPlugin> options) async =>
+      (await pickEngineSheet(
+        context,
+        options,
+        allowNone: false,
+        title: title,
+      ))?.engine;
 
   void _showGame() {
     final scene = _sceneCtrl;

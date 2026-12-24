@@ -230,7 +230,7 @@ class OchaStore extends ChangeNotifier {
   bool includesNew(OchaPlugin p) => _pluginScopes[p.id]?.includeNew ?? false;
   bool includes(OchaPlugin p, String id) =>
       _pluginScopes[p.id]?.includes(id) ?? false;
-  bool enabledFor(OchaPlugin p, String id) => enabled(p) && includes(p, id);
+  bool enabledFor(OchaPlugin p, String id) => includes(p, id);
   int scopeCount(OchaPlugin p) {
     final scope = _pluginScopes[p.id];
     if (scope == null) return 0;

@@ -186,18 +186,8 @@ void main() {
       expect(find.text(tool.label), findsNothing);
       await t.tapAndSettle(find.text(ink.label));
       expect(find.text('插件设置'), findsOneWidget);
-      await t.tapAndSettle(find.byType(Switch).first);
+      expect(find.byType(Switch), findsNothing);
       expect(find.text('全部容器'), findsNothing);
-      expect(find.text('每个容器仅使用一个引擎，勾选后将切换该容器的引擎'), findsOneWidget);
-      final saved = OchaStore(
-        TestEngine(),
-        preferences: prefs,
-        available: installed,
-      );
-      expect(saved.enabled(ink), isFalse);
-      expect(saved.appliesToAll(ink), isFalse);
-      expect(saved.enabled(tool), isTrue);
-      saved.dispose();
       await t.ensureVisible(find.text('卸载插件'));
       await t.pumpAndSettle();
       await t.tapAndSettle(find.text('卸载插件'));

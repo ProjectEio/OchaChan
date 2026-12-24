@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../core/models.dart';
+import '../core/theme.dart';
 import 'components.dart';
 
 /// Shared navigation and search for installed plugins and the workshop.
@@ -91,6 +93,118 @@ class _PluginPageState extends State<PluginPage> {
               16,
               bottom + (search == null ? 100 : 20),
             ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+Future<({OchaPlugin? engine})?> pickEngineSheet(
+  BuildContext context,
+  List<OchaPlugin> engines, {
+  OchaPlugin? selected,
+  bool allowNone = true,
+  String title = '选择引擎',
+}) => showOchaSheet<({OchaPlugin? engine})>(
+  context,
+  _EnginePickerSheet(
+    engines: engines,
+    selected: selected,
+    allowNone: allowNone,
+    title: title,
+  ),
+);
+
+class _EnginePickerSheet extends StatefulWidget {
+  const _EnginePickerSheet({
+    required this.engines,
+    required this.selected,
+    required this.allowNone,
+    required this.title,
+  });
+  final List<OchaPlugin> engines;
+  final OchaPlugin? selected;
+  final bool allowNone;
+  final String title;
+
+  @override
+  State<_EnginePickerSheet> createState() => _EnginePickerSheetState();
+}
+
+class _EnginePickerSheetState extends State<_EnginePickerSheet> {
+  final _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final query = _controller.text.trim().toLowerCase();
+    final results = query.isEmpty
+        ? widget.engines
+        : widget.engines
+              .where(
+                (p) =>
+                    p.label.toLowerCase().contains(query) ||
+                    p.id.toLowerCase().contains(query) ||
+                    p.description.toLowerCase().contains(query),
+              )
+              .toList();
+    final maxHeight = MediaQuery.sizeOf(context).height * .55;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(widget.title, style: Theme.of(context).textTheme.titleLarge),
+        if (widget.engines.length > 6) ...[
+          const SizedBox(height: 12),
+          SearchBox(
+            hint: '搜索引擎',
+            controller: _controller,
+            onChanged: (_) => setState(() {}),
+            onCancel: () {
+              _controller.clear();
+              setState(() {});
+            },
+          ),
+        ],
+        const SizedBox(height: 8),
+        ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: maxHeight),
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              if (widget.allowNone && query.isEmpty)
+                ListTile(
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                  title: const Text('不使用', style: titleStyle),
+                  trailing: widget.selected == null
+                      ? const Icon(Icons.check_rounded)
+                      : null,
+                  onTap: () => Navigator.pop(context, (engine: null)),
+                ),
+              for (final p in results)
+                ListTile(
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                  title: Text(p.label, style: titleStyle),
+                  subtitle: p.description.isEmpty
+                      ? null
+                      : Text(
+                          p.description,
+                          style: noteStyle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                  trailing: widget.selected?.id == p.id
+                      ? const Icon(Icons.check_rounded)
+                      : null,
+                  onTap: () => Navigator.pop(context, (engine: p)),
+                ),
+            ],
           ),
         ),
       ],

@@ -12,6 +12,7 @@ import '../input/widgets/layout_summary.dart';
 import '../widgets/components.dart';
 import '../widgets/cover.dart';
 import '../widgets/groups.dart';
+import '../widgets/plugin_page.dart';
 import '../widgets/session_controls.dart';
 import 'runtime.dart';
 
@@ -981,6 +982,15 @@ class _ContainerSettingsScreenState extends State<ContainerSettingsScreen> {
     ]);
   }
 
+  Future<void> _pickEngine(List<OchaPlugin> engines, OchaPlugin? current) async {
+    final picked = await pickEngineSheet(context, engines, selected: current);
+    if (!mounted || picked == null) return;
+    setState(() {
+      scope.removeWhere((p) => p.kind == PluginKind.engines);
+      if (picked.engine != null) scope.add(picked.engine!);
+    });
+  }
+
   Widget _plugins() {
     final engines = store.available
         .where((p) => p.kind == PluginKind.engines)
@@ -991,66 +1001,26 @@ class _ContainerSettingsScreenState extends State<ContainerSettingsScreen> {
     final selectedEngines = scope
         .where((p) => p.kind == PluginKind.engines)
         .toList();
-    final hasConflict = selectedEngines.length > 1;
     final selectedEngine = selectedEngines.length == 1
         ? selectedEngines.single
         : null;
-    void pickEngine(OchaPlugin? target) {
-      setState(() {
-        scope.removeWhere((p) => p.kind == PluginKind.engines);
-        if (target != null) scope.add(target);
-      });
-    }
-
-    Widget engineRow(String title, String? subtitle, bool selected, VoidCallback onTap) =>
-        ListTile(
-          contentPadding: const EdgeInsets.symmetric(horizontal: 16),
-          leading: Icon(
-            selected
-                ? Icons.radio_button_checked_rounded
-                : Icons.radio_button_unchecked_rounded,
-            color: selected ? store.accent.primary : OchaPalette.muted,
-          ),
-          title: Text(title, style: titleStyle),
-          subtitle: subtitle == null || subtitle.isEmpty
-              ? null
-              : Text(subtitle, style: noteStyle, maxLines: 1, overflow: TextOverflow.ellipsis),
-          onTap: onTap,
-        );
+    final engineLabel = selectedEngines.length > 1
+        ? '${selectedEngines.length} 个'
+        : selectedEngine?.label ?? '未选择';
 
     return _page('plugins', [
       _card([
-        const Padding(
-          padding: EdgeInsets.fromLTRB(16, 12, 16, 4),
-          child: Text('引擎插件（单选）', style: sectionStyle),
+        _option(
+          '引擎',
+          engineLabel,
+          () => _pickEngine(engines, selectedEngine),
         ),
-        if (hasConflict)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
-            child: Text(
-              '当前选中了 ${selectedEngines.length} 个引擎，请重新选择一个',
-              style: noteStyle.copyWith(color: OchaPalette.danger),
-            ),
-          ),
-        engineRow(
-          '不使用引擎',
-          null,
-          !hasConflict && selectedEngine == null,
-          () => pickEngine(null),
-        ),
-        for (final p in engines)
-          engineRow(
-            p.label,
-            store.enabled(p) ? p.description : '全局已关闭',
-            selectedEngine?.id == p.id,
-            () => pickEngine(p),
-          ),
       ]),
       if (features.isNotEmpty)
         _card([
           const Padding(
             padding: EdgeInsets.fromLTRB(16, 12, 16, 4),
-            child: Text('功能插件（多选）', style: sectionStyle),
+            child: Text('功能插件', style: sectionStyle),
           ),
           for (final p in features)
             _toggle(p.label, scope.contains(p), (v) {
@@ -1059,7 +1029,7 @@ class _ContainerSettingsScreenState extends State<ContainerSettingsScreen> {
               } else {
                 scope.remove(p);
               }
-            }, hint: store.enabled(p) ? p.description : '全局已关闭'),
+            }, hint: p.description),
         ]),
     ]);
   }
