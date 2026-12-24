@@ -272,7 +272,8 @@ def run_tests(tmp, fixture, majiro_fixture, mages_fixture=None):
                          "-I", ROOT / "plugins/mages/src", "-I", ROOT / "third_party/vorbis",
                          ROOT / "plugins/mages/src/images.cpp")
     run(mages, tmp / "mages-tests", *([mages_fixture] if mages_fixture else []))
-    majiro = compile_test("majiro_test", "-I", tmp, "-I", ROOT / "plugins/majiro/include",
+    majiro = compile_test("majiro_test", "-I", tmp, "-I", ROOT / "build/generated-headers",
+                          "-I", ROOT / "plugins/majiro/include",
                           "-I", ROOT / "third_party/vorbis", *engine)
     args = [test_plugins / "majiro.dll", tmp]
     if majiro_fixture:
