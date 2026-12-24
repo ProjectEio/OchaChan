@@ -63,8 +63,18 @@ jobs:
           if ($proc.ExitCode) { exit $proc.ExitCode }
           & "$llvm\bin\clang++.exe" --version
           "$llvm\bin" >> $env:GITHUB_PATH
+      - name: Set up MSYS2 native toolchain
+        run: |
+          $pacman = "$env:MSYS2_ROOT\usr\bin\pacman.exe"
+          & $pacman -S --noconfirm --needed make mingw-w64-x86_64-gcc mingw-w64-x86_64-binutils
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Build and test native modules and generate Flutter fixtures
         run: python -B tools/build.py --test
+      - name: Show native configure logs on failure
+        if: failure()
+        run: |
+          Get-ChildItem build -Filter configure.log -Recurse -ErrorAction SilentlyContinue |
+            ForEach-Object { Write-Host "--- $($_.FullName) ---"; Get-Content $_.FullName -Tail 160 }
       - run: flutter test --no-pub --reporter expanded
 
   package:
@@ -97,6 +107,11 @@ jobs:
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
+      - name: Set up MSYS2 native toolchain
+        run: |
+          $pacman = "$env:MSYS2_ROOT\usr\bin\pacman.exe"
+          & $pacman -S --noconfirm --needed make mingw-w64-x86_64-gcc mingw-w64-x86_64-binutils
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Set up Android and native build tools
         run: |
           & "$env:ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager.bat" 'platforms;android-36' 'build-tools;35.0.0' 'build-tools;36.0.0' 'cmake;3.22.1' 'ndk;28.2.13676358'
