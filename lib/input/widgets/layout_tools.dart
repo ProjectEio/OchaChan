@@ -168,11 +168,11 @@ class InputFeedbackBar extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 const Text(
-                  '本地试按',
+                  '触控测试',
                   style: TextStyle(color: Color(0xff94c8ff), fontSize: 11),
                 ),
                 Text(
-                  text.isEmpty ? '按键或触碰画面' : text,
+                  text.isEmpty ? '触碰画面或按键' : text,
                   style: const TextStyle(
                     color: Colors.white,
                     fontSize: 14,

@@ -607,38 +607,7 @@ class _ContainerSettingsScreenState extends State<ContainerSettingsScreen> {
       _toggle('菜单显示标题', profile.showTitle, (v) => profile.showTitle = v),
       _toggle('退出前确认', profile.confirmExit, (v) => profile.confirmExit = v),
     ]),
-    _card([_option('容器信息', '', _info, icon: Icons.info_outline_rounded)]),
   ]);
-
-  void _info() {
-    final r = draft.recognition;
-    showOchaSheet<void>(
-      context,
-      Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text('容器信息', style: Theme.of(context).textTheme.titleLarge),
-          for (final (label, value) in [
-            ('标识', draft.id),
-            ('入口文件', draft.entry),
-            if (r.isNotEmpty) ...[
-              ('导入引擎', r['engine'] ?? '未识别'),
-              if (r['format'] case final String format) ('格式', format),
-              if (r['metadata'] case final String entry) ('入口信息', entry),
-              ('导入检查', draft.entryVerified ? '入口已验证' : r['reason'] ?? '仅索引'),
-            ],
-            ('原始场景', draft.bootTheme.label),
-          ]) ...[
-            const SizedBox(height: 16),
-            Text(label, style: noteStyle),
-            const SizedBox(height: 4),
-            SelectableText(value, style: titleStyle),
-          ],
-        ],
-      ),
-    );
-  }
 
   Widget _display() => _page('display', [
     _card([
@@ -694,15 +663,11 @@ class _ContainerSettingsScreenState extends State<ContainerSettingsScreen> {
       _card([
         const Padding(
           padding: EdgeInsets.only(bottom: 12),
-          child: Text('指针方式', style: titleStyle),
+          child: Text('触控', style: titleStyle),
         ),
         SurfaceSelector(
           mode: profile.pointer,
           onSelect: (v) => setState(() => profile.pointer = v),
-        ),
-        Padding(
-          padding: const EdgeInsets.only(top: 10, bottom: 6),
-          child: Text(profile.pointer.hint, style: noteStyle),
         ),
         if (profile.pointer == SurfaceMode.trackpad)
           _slider(

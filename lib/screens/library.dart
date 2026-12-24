@@ -139,7 +139,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     store.addContainer(result);
     unawaited(store.fillCover(result));
     _toTop();
-    _notice('已导入 ${result.name} · ${result.importStatus}');
+    _notice('已导入 ${result.name}');
   }
 
   void _notice(String message) => showNotice(context, message, aboveDock: true);

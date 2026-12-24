@@ -29,6 +29,43 @@ typedef GamePreview = ({
   EngineHint? engine,
 });
 
+/// A file or directory stored for one imported container.
+///
+/// Paths are always relative to the container root and use `/` as the
+/// separator, so callers can safely display them on every platform.
+class ContainerStorageEntry {
+  const ContainerStorageEntry({
+    required this.path,
+    required this.isDirectory,
+    required this.bytes,
+    required this.modified,
+  });
+
+  final String path;
+  final bool isDirectory;
+  final int bytes;
+  final DateTime modified;
+}
+
+/// A point-in-time view of a container's on-disk contents.
+class ContainerStorageSnapshot {
+  const ContainerStorageSnapshot({
+    required this.id,
+    required this.bytes,
+    required this.files,
+    required this.directories,
+    required this.entries,
+  });
+
+  final String id;
+  final int bytes;
+  final int files;
+  final int directories;
+  final List<ContainerStorageEntry> entries;
+
+  bool get exists => entries.isNotEmpty;
+}
+
 final _gameId = RegExp(r'^g-[0-9a-f-]{1,60}$');
 final _extension = RegExp(r'^[a-z0-9]{1,16}(\.[a-z0-9]{1,12})?$');
 
@@ -152,6 +189,121 @@ class Storage {
   String game(String id) {
     if (!_gameId.hasMatch(id)) throw const FormatException('容器 ID 无效');
     return '$base/library/$id';
+  }
+
+  /// Scans a container without following links. Missing containers are
+  /// represented by an empty snapshot, which keeps the storage screen useful
+  /// when a previous cleanup removed the game directory.
+  Future<ContainerStorageSnapshot> inspectContainer(String id) =>
+      Future.value(_scanContainer(id));
+
+  ContainerStorageSnapshot _scanContainer(String id) {
+    final root = Directory(game(id));
+    if (!_ownedContainerRoot(root, id)) {
+      return ContainerStorageSnapshot(
+        id: id,
+        bytes: 0,
+        files: 0,
+        directories: 0,
+        entries: const [],
+      );
+    }
+    final entries = <ContainerStorageEntry>[];
+    var bytes = 0;
+    var files = 0;
+    var directories = 0;
+    for (final entity in root.listSync(recursive: true, followLinks: false)) {
+      // A link can point outside the private container directory. It is not
+      // useful to the viewer and must never be traversed or deleted through it.
+      if (entity is Link) continue;
+      final relative = entity.path
+          .substring(root.path.length + 1)
+          .replaceAll(Platform.pathSeparator, '/');
+      try {
+        final stat = entity.statSync();
+        final directory = entity is Directory;
+        if (directory) {
+          directories++;
+        } else {
+          files++;
+          bytes += stat.size;
+        }
+        entries.add(
+          ContainerStorageEntry(
+            path: relative,
+            isDirectory: directory,
+            bytes: directory ? 0 : stat.size,
+            modified: stat.modified,
+          ),
+        );
+      } on FileSystemException {
+        // A file can disappear while the game or another cleanup task is
+        // running. Keep the rest of the snapshot available.
+      }
+    }
+    entries.sort((a, b) {
+      final byPath = a.path.compareTo(b.path);
+      if (byPath != 0) return byPath;
+      return a.isDirectory == b.isDirectory ? 0 : (a.isDirectory ? -1 : 1);
+    });
+    return ContainerStorageSnapshot(
+      id: id,
+      bytes: bytes,
+      files: files,
+      directories: directories,
+      entries: List.unmodifiable(entries),
+    );
+  }
+
+  bool _ownedContainerRoot(Directory root, String id) {
+    if (FileSystemEntity.typeSync(root.path, followLinks: false) !=
+        FileSystemEntityType.directory) {
+      return false;
+    }
+    try {
+      final baseRoot = Directory(base).resolveSymbolicLinksSync();
+      final expected = Directory(
+        '$baseRoot${Platform.pathSeparator}library${Platform.pathSeparator}$id',
+      ).absolute.path;
+      final actual = root.resolveSymbolicLinksSync();
+      return Platform.isWindows
+          ? actual.toLowerCase() == expected.toLowerCase()
+          : actual == expected;
+    } on FileSystemException {
+      return false;
+    }
+  }
+
+  /// Removes one file or directory below a container while rejecting links
+  /// and traversal segments. An already missing entry is treated as success.
+  Future<void> deleteContainerEntry(String id, String relativePath) =>
+      Future.sync(() => _deleteContainerEntry(id, relativePath));
+
+  void _deleteContainerEntry(String id, String relativePath) {
+    if (!validArchivePath(relativePath)) {
+      throw const FormatException('存储路径无效');
+    }
+    final root = Directory(game(id));
+    if (!_ownedContainerRoot(root, id)) {
+      if (!root.existsSync()) return;
+      throw const FormatException('容器存储路径无效');
+    }
+    var current = root.path;
+    final parts = relativePath.split('/');
+    for (final part in parts) {
+      current = '$current${Platform.pathSeparator}$part';
+      final type = FileSystemEntity.typeSync(current, followLinks: false);
+      if (type == FileSystemEntityType.notFound) return;
+      if (type == FileSystemEntityType.link) {
+        throw const FormatException('无法操作链接文件');
+      }
+    }
+    final type = FileSystemEntity.typeSync(current, followLinks: false);
+    if (type == FileSystemEntityType.directory) {
+      Directory(current).deleteSync(recursive: true);
+    } else if (type == FileSystemEntityType.file) {
+      File(current).deleteSync();
+    }
   }
 
   Future<File?> gameCover(String id, String path) async {

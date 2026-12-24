@@ -25,9 +25,6 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.util.Locale;
 import java.util.Properties;
 import java.util.regex.Pattern;
 
@@ -70,38 +67,19 @@ public final class PluginHostActivity extends Activity {
         return prefs.getBoolean("flutter.ocha.developer", false);
     }
 
-    private static String sha256(File file) throws IOException {
-        try {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            try (FileInputStream in = new FileInputStream(file)) {
-                byte[] buffer = new byte[65536];
-                int read;
-                while ((read = in.read(buffer)) != -1) {
-                    digest.update(buffer, 0, read);
-                }
-            }
-            StringBuilder hex = new StringBuilder(64);
-            for (byte b : digest.digest()) {
-                hex.append(String.format(Locale.ROOT, "%02x", b & 0xff));
-            }
-            return hex.toString();
-        } catch (NoSuchAlgorithmException e) {
-            throw new AssertionError(e);
-        }
-    }
-
     // Android 14+ (API 34) requires dynamically loaded dex files to be read-only.
     private File stageReadOnlyDex(String engine, File sourceDex) throws Exception {
-        if (!sourceDex.isFile() || sourceDex.length() <= 0 || sourceDex.length() > (32L << 20)) {
+        long sourceSize = sourceDex.length();
+        long sourceMtime = sourceDex.lastModified();
+        if (!sourceDex.isFile() || sourceSize <= 0 || sourceSize > (32L << 20)) {
             throw new IOException("插件 DEX 无效");
         }
-        String digest = sha256(sourceDex);
         File cacheDir = new File(getCodeCacheDir(), "plugin-dex");
         if (!cacheDir.isDirectory() && !cacheDir.mkdirs()) {
             throw new IOException("无法创建插件缓存目录");
         }
-        File target = new File(cacheDir, engine + "-" + digest + ".dex");
-        if (target.isFile() && target.length() == sourceDex.length() && !target.canWrite()) {
+        File target = new File(cacheDir, engine + "-" + sourceSize + "-" + sourceMtime + ".dex");
+        if (target.isFile() && target.length() == sourceSize && !target.canWrite()) {
             return target;
         }
         File temp = File.createTempFile("dex-", ".tmp", cacheDir);
@@ -117,6 +95,15 @@ public final class PluginHostActivity extends Activity {
         }
         target.setWritable(false, false);
         Os.chmod(target.getAbsolutePath(), 0444);
+        File[] existing = cacheDir.listFiles();
+        if (existing != null) {
+            String prefix = engine + "-";
+            for (File f : existing) {
+                if (!f.equals(target) && f.getName().startsWith(prefix)) {
+                    f.delete();
+                }
+            }
+        }
         return target;
     }
 

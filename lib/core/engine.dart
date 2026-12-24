@@ -115,6 +115,16 @@ class Engine {
     if (await dir.exists()) await dir.delete(recursive: true);
   }
 
+  Future<ContainerStorageSnapshot> inspectContainerStorage(String id) {
+    final s = storage;
+    return Isolate.run(() => s.inspectContainer(id));
+  }
+
+  Future<void> deleteContainerStorageEntry(String id, String path) {
+    final s = storage;
+    return Isolate.run(() => s.deleteContainerEntry(id, path));
+  }
+
   Future<List<OchaPlugin>> moveEngine(String id, int delta) {
     final s = storage;
     return Isolate.run(() => s.moveEngine(id, delta));

@@ -5,6 +5,20 @@ set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+
+# Use ccache for every C/C++ target unless explicitly disabled. Keeping this
+# in the project configure step also covers direct CMake builds that do not go
+# through tools/android_env.py.
+if(NOT "$ENV{OCHA_NO_CCACHE}" STREQUAL "1")
+    find_program(OCHA_CCACHE_PROGRAM ccache)
+    if(OCHA_CCACHE_PROGRAM)
+        set(CMAKE_C_COMPILER_LAUNCHER "${OCHA_CCACHE_PROGRAM}" CACHE STRING
+            "Compiler launcher for C sources")
+        set(CMAKE_CXX_COMPILER_LAUNCHER "${OCHA_CCACHE_PROGRAM}" CACHE STRING
+            "Compiler launcher for C++ sources")
+    endif()
+endif()
+
 if(MSVC)
     add_compile_options(/utf-8)
 endif()

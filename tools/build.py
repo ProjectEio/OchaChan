@@ -23,20 +23,26 @@ def run(*args):
 
 
 def build_library(dest, name, source, *, android, exports, link=()):
-    folder = ROOT / "third_party" / name
+    source_folder = ROOT / "third_party" / name
     dest.mkdir(parents=True, exist_ok=True)
     if android:
         out = dest / f"lib{name}.so"
         compiler = LLVM / "clang.exe"
-        flags = [
-            "--target=aarch64-linux-android34", "-fPIC", "-Wl,-z,max-page-size=16384",
-            "-Wl,-z,relro,-z,now", f"-Wl,-soname,{out.name}",
-        ]
+        compile_flags = ["--target=aarch64-linux-android34", "-fPIC"]
+        link_flags = ["--target=aarch64-linux-android34", "-fPIC", "-Wl,-z,max-page-size=16384",
+                      "-Wl,-z,relro,-z,now", f"-Wl,-soname,{out.name}"]
     else:
         out = dest / f"{name}.dll"
         compiler = "clang"
-        flags = ["-D_CRT_SECURE_NO_WARNINGS", *(f"-Wl,/EXPORT:{symbol}" for symbol in exports)]
-    run(compiler, "-O2", "-shared", *flags, "-I", folder, "-o", out, folder / source, *link)
+        compile_flags = ["-D_CRT_SECURE_NO_WARNINGS"]
+        link_flags = [*(f"-Wl,/EXPORT:{symbol}" for symbol in exports)]
+    # Keep intermediate objects in a disposable directory. The compile step is
+    # cacheable while the final link remains outside ccache.
+    with tempfile.TemporaryDirectory(prefix=f".{name}-", dir=dest) as folder:
+        obj = Path(folder) / f"{name}.o"
+        run(*wrap_compiler(compiler), "-O2", *compile_flags, "-I", source_folder,
+            "-c", source_folder / source, "-o", obj)
+        run(compiler, "-shared", *link_flags, obj, *link, "-o", out)
     return out
 
 
@@ -105,10 +111,12 @@ def stage_android(tmp):
         stale_tcc.unlink()
     build_lzma(dest, android=True)
     build_vorbis(dest, android=True)
-    run(LLVM / "clang++.exe", "--target=aarch64-linux-android34", "-std=c++20",
-        "-O3", "-fPIC", "-shared", "-static-libstdc++", "-fvisibility=hidden",
+    extract = tmp / "extract.o"
+    run(*wrap_compiler(LLVM / "clang++.exe"), "--target=aarch64-linux-android34", "-std=c++20",
+        "-O3", "-fPIC", "-fvisibility=hidden", ROOT / "native/extract.cpp", "-c", "-o", extract)
+    run(LLVM / "clang++.exe", "--target=aarch64-linux-android34", "-shared", "-static-libstdc++",
         "-Wl,-z,max-page-size=16384", "-Wl,-z,relro,-z,now", "-Wl,--no-undefined",
-        ROOT / "native/extract.cpp", "-lz", "-o", dest / "libocha_import.so")
+        extract, "-lz", "-o", dest / "libocha_import.so")
     so = build_host(tmp, android=True)
     so.replace(dest / "libocha.so")
     key = OUT / "debug.p12"

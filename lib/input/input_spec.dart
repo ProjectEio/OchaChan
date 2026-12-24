@@ -1,7 +1,7 @@
 part of '../core/models.dart';
 
 enum InputMode {
-  direct('无屏幕按键'),
+  direct('关闭触控'),
   strip('快捷键栏'),
   layout('自定义布局'),
   keyboard('完整键盘'),
@@ -52,14 +52,13 @@ enum TouchPreset {
 }
 
 enum SurfaceMode {
-  touch('原生触摸', Icons.touch_app_outlined, '多点直触'),
-  mouse('点击定位', Icons.ads_click_rounded, '点按左键 · 长按右键 · 拖动'),
-  trackpad('触控板', Icons.mouse_outlined, '单指移动 · 轻点左键 · 双指右键/滚动');
+  touch('原生触摸', Icons.touch_app_outlined),
+  mouse('点击定位', Icons.ads_click_rounded),
+  trackpad('触控板', Icons.mouse_outlined);
 
-  const SurfaceMode(this.label, this.icon, this.hint);
+  const SurfaceMode(this.label, this.icon);
   final String label;
   final IconData icon;
-  final String hint;
 }
 
 abstract final class InputSpec {

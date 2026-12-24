@@ -6,6 +6,7 @@ $root = Split-Path -Parent $PSScriptRoot
 Push-Location -LiteralPath $root
 try {
     $env:FLUTTER_SUPPRESS_ANALYTICS = 'true'
+    $env:PYTHONDONTWRITEBYTECODE = '1'
     if (!$env:JAVA_HOME -or !$env:ANDROID_HOME) { throw 'Set JAVA_HOME and ANDROID_HOME' }
     $flutter = (Get-Command flutter.bat -ErrorAction Stop).Source
     $sdk = Split-Path -Parent (Split-Path -Parent $flutter)

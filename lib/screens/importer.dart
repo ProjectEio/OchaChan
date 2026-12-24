@@ -137,16 +137,6 @@ class _ImporterSheetState extends State<ImporterSheet> {
     _cover = null;
   }, '导入游戏文件');
 
-  String _hint(GamePreview preview) {
-    if (preview.engine?.name case final engine?) {
-      return '匹配 $engine';
-    }
-    if (preview.engineIds.isEmpty) {
-      return '未启用引擎';
-    }
-    return '待识别引擎';
-  }
-
   @override
   Widget build(BuildContext context) {
     final preview = _selection?.preview;
@@ -209,8 +199,6 @@ class _ImporterSheetState extends State<ImporterSheet> {
             '${preview.fileCount} 个文件 · ${_formatBytes(preview.totalBytes)}',
             style: noteStyle,
           ),
-          const SizedBox(height: 4),
-          Text(_hint(preview), style: noteStyle),
           const SizedBox(height: 12),
           ListTile(
             contentPadding: EdgeInsets.zero,

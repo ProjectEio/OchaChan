@@ -6,6 +6,7 @@ import '../core/store.dart';
 import '../core/theme.dart';
 import '../widgets/components.dart';
 import '../widgets/settings_list.dart';
+import 'container_storage.dart';
 import 'cover_settings.dart';
 import 'updates.dart';
 
@@ -41,6 +42,17 @@ class SettingsScreen extends StatelessWidget {
           '全局预设',
           () => _globalPreset(context),
           summary: store.globalPreset.label,
+        ),
+        SettingsLink(
+          Icons.storage_rounded,
+          '容器存储',
+          () => Navigator.push<void>(
+            context,
+            MaterialPageRoute(
+              builder: (_) => ContainerStorageScreen(store: store),
+            ),
+          ),
+          summary: '${store.allContainers.length} 个容器',
         ),
       ]),
       SettingsGroup('操作', [

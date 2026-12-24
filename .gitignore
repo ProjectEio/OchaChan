@@ -92,6 +92,8 @@ global-metadata.dat
 # Developer tools
 __pycache__/
 *.py[cod]
+.ccache/
+ccache/
 .venv/
 .pytest_cache/
 .ruff_cache/
