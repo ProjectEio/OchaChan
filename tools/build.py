@@ -267,7 +267,8 @@ def run_tests(tmp, fixture, majiro_fixture, mages_fixture=None):
     run(compile_test("frame_transport", *engine, tmp / "bridge.obj"), tmp / "pipeline.dll", tmp / "frame-test")
 
     shutil.copy2(vorbis_path, tmp / vorbis_path.name)
-    mages = compile_test("mages", "-I", tmp, "-I", ROOT / "plugins/shared",
+    mages = compile_test("mages", "-I", tmp, "-I", ROOT / "build/generated-headers",
+                         "-I", ROOT / "plugins/shared",
                          "-I", ROOT / "plugins/mages/src", "-I", ROOT / "third_party/vorbis",
                          ROOT / "plugins/mages/src/images.cpp")
     run(mages, tmp / "mages-tests", *([mages_fixture] if mages_fixture else []))
