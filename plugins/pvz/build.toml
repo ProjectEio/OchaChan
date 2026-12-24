@@ -1,3 +1,0 @@
-android_builder = "pvz_fex"
-cache = ["fex/fex*.tgz"]
-licenses = true

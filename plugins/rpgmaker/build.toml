@@ -1,2 +1,0 @@
-# EasyRPG keeps file callbacks until process exit.
-android_ldflags = ["-ldl", "-Wl,-z,nodelete"]
