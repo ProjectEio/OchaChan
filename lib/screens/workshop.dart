@@ -217,8 +217,13 @@ class _ListingCard extends StatelessWidget {
             ],
           ),
           if (item.description.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            Text(item.description, style: noteStyle),
+            const SizedBox(height: 6),
+            Text(
+              item.description,
+              style: noteStyle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
           ],
           if (percent != null)
             LinearProgressIndicator(
