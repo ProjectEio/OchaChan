@@ -31,22 +31,11 @@ public final class PlayerRegistryTest {
     public static void main(String[] args) throws IOException {
         checkGameFiles();
         PlayerRegistry registry = new PlayerRegistry();
-        String unknown;
         try {
             registry.launch(null, null, "unregistered", null, null);
             throw new AssertionError("Unknown engine accepted");
         } catch (IOException expected) {
-            unknown = expected.getMessage();
-        }
-        for (String id : new String[]{"system3", "system4", "reallive", "godot"}) {
-            try {
-                // An invalid container must be rejected by the registered adapter,
-                // before it accesses a Context or creates an Android Intent.
-                registry.launch(null, "../bad", id, "entry", null);
-                throw new AssertionError("Accepted invalid container for " + id);
-            } catch (IOException expected) {
-                if (unknown.equals(expected.getMessage())) throw new AssertionError("Missing " + id);
-            }
+            // Host APKs do not bundle plugin Android adapters.
         }
         boolean[] called = {false};
         PlayerRegistry.Launcher test = (context, game, engine, entry, frame) -> {

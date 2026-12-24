@@ -11,6 +11,8 @@ Android 14+ ARM64 本地游戏导入与运行宿主。
 
 安装 APK 后在「工坊」安装插件，或下载 `.ocha` 手动导入，再导入自行准备的游戏文件。
 
+内置插件源码和插件构建均在 `F:\OchaChan\OchaChan-Builtin-Plugins` 维护，本仓库不再保存 `plugins` 源码目录。
+
 ## 本地检查（Windows）
 
 依赖与工具版本见 [.github/workflows/demo.yml](.github/workflows/demo.yml)。
@@ -19,6 +21,7 @@ Android 14+ ARM64 本地游戏导入与运行宿主。
 flutter pub get --enforce-lockfile
 python -B -m unittest discover -s tests -p 'test_*.py'
 flutter analyze --no-pub
-python -B tools/build.py --test
 flutter test --no-pub --reporter expanded
 ```
+
+插件源码和插件回归检查请在 `F:\OchaChan\OchaChan-Builtin-Plugins` 中执行。

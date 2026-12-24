@@ -17,7 +17,6 @@ final class PlayerRegistry {
     private final Map<String, Launcher> launchers = new HashMap<>();
 
     PlayerRegistry() {
-        BundledPlayers.register(this);
     }
 
     void register(String engine, Launcher launcher) {

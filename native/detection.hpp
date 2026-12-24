@@ -13,7 +13,7 @@
 #include <unordered_set>
 #include <vector>
 #if defined(__ANDROID__) || defined(OCHA_WEB_HOST_TEST)
-#include "../plugins/shared/web_support.hpp"
+#include "web_support.hpp"
 #endif
 
 namespace ocha {
