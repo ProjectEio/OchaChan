@@ -458,12 +458,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
       onTap: _add,
       child: AspectRatio(
         aspectRatio: 3 / 4,
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: OchaPalette.card,
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: OchaPalette.line),
-          ),
+        child: GlassSurface(
+          radius: 14,
+          borderColor: OchaPalette.line,
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [

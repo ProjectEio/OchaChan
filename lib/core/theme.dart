@@ -101,7 +101,7 @@ ThemeData buildOchaTheme(OchaAccentPreset accent) {
     ),
     inputDecorationTheme: InputDecorationThemeData(
       filled: true,
-      fillColor: OchaPalette.inset,
+      fillColor: const Color(0xCFF8F7FC),
       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
       hintStyle: const TextStyle(color: OchaPalette.muted, fontSize: 14),
       border: inputBorder,
@@ -113,7 +113,7 @@ ThemeData buildOchaTheme(OchaAccentPreset accent) {
       ),
     ),
     bottomSheetTheme: const BottomSheetThemeData(
-      backgroundColor: OchaPalette.card,
+      backgroundColor: Color(0xEBFEFDFE),
       showDragHandle: true,
       dragHandleColor: Color(0xFFCBC9CF),
       shape: RoundedRectangleBorder(

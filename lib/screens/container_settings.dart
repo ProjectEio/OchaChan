@@ -350,8 +350,10 @@ class _ContainerSettingsScreenState extends State<ContainerSettingsScreen> {
     child: DefaultTabController(
       length: 5,
       child: Scaffold(
+        backgroundColor: Colors.transparent,
         appBar: AppBar(
-          backgroundColor: OchaPalette.canvas,
+          backgroundColor: Colors.transparent,
+          surfaceTintColor: Colors.transparent,
           scrolledUnderElevation: 0,
           leading: IconButton(
             tooltip: '返回',

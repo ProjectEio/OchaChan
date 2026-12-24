@@ -162,38 +162,46 @@ class _OchaShellState extends State<OchaShell> {
           if (!popped && backToLibrary) _switch(0);
         },
         child: Scaffold(
-          body: SafeArea(
-            bottom: false,
-            child: Align(
-              alignment: Alignment.topCenter,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 680),
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    IndexedStack(
-                      index: _tab,
-                      sizing: StackFit.expand,
+          backgroundColor: Colors.transparent,
+          body: BackdropGroup(
+            child: LiquidBackdrop(
+              backgroundPath: store.backgroundPath,
+              backgroundType: store.backgroundType,
+              backgroundOpacity: store.backgroundOpacity,
+              child: SafeArea(
+                bottom: false,
+                child: Align(
+                  alignment: Alignment.topCenter,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 680),
+                    child: Stack(
+                      fit: StackFit.expand,
                       children: [
-                        for (final (i, page) in pages.indexed)
-                          TickerMode(
-                            enabled: i == _tab,
-                            child: PrimaryScrollController(
-                              controller: _scroll[i],
-                              child: page,
-                            ),
+                        IndexedStack(
+                          index: _tab,
+                          sizing: StackFit.expand,
+                          children: [
+                            for (final (i, page) in pages.indexed)
+                              TickerMode(
+                                enabled: i == _tab,
+                                child: PrimaryScrollController(
+                                  controller: _scroll[i],
+                                  child: page,
+                                ),
+                              ),
+                          ],
+                        ),
+                        if (!localMode &&
+                            MediaQuery.viewInsetsOf(context).bottom == 0)
+                          Positioned(
+                            left: 20,
+                            right: 20,
+                            bottom: MediaQuery.paddingOf(context).bottom + 6,
+                            child: OchaDock(index: _tab, onSelect: _switch),
                           ),
                       ],
                     ),
-                    if (!localMode &&
-                        MediaQuery.viewInsetsOf(context).bottom == 0)
-                      Positioned(
-                        left: 20,
-                        right: 20,
-                        bottom: MediaQuery.paddingOf(context).bottom + 6,
-                        child: OchaDock(index: _tab, onSelect: _switch),
-                      ),
-                  ],
+                  ),
                 ),
               ),
             ),

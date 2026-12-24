@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'background.dart';
 import 'cover_api.dart';
 import 'engine.dart';
 import 'manifest.dart';
@@ -86,6 +87,17 @@ class OchaStore extends ChangeNotifier {
     _restorePlugins(state, ids);
     coverApi = CoverApi.values.named(state['coverApi']) ?? coverApi;
     if (state['customCoverUrl'] case final String url) customCoverUrl = url;
+    if (state['backgroundPath'] case final String path when path.isNotEmpty) {
+      backgroundPath = path;
+      backgroundType = switch (state['backgroundType']) {
+        'video' => OchaBackgroundType.video,
+        _ => OchaBackgroundType.image,
+      };
+    }
+    if (state['backgroundOpacity'] case final num opacity
+        when opacity.isFinite) {
+      backgroundOpacity = opacity.toDouble().clamp(.08, .9);
+    }
     _accent.value = OchaAccentPreset.values.named(state['accent']) ?? accent;
     globalPreset =
         GlobalPreset.values.named(state['globalPreset']) ?? globalPreset;
@@ -204,6 +216,9 @@ class OchaStore extends ChangeNotifier {
   double touchOpacity = .72;
   bool haptics = true;
   GlobalPreset globalPreset = GlobalPreset.touch;
+  String? backgroundPath;
+  OchaBackgroundType? backgroundType;
+  double backgroundOpacity = .34;
 
   Map<int, int> globalPluginConfig(String pluginId) =>
       Map.unmodifiable(_globalPluginConfig[pluginId] ?? const {});
@@ -248,6 +263,19 @@ class OchaStore extends ChangeNotifier {
         item.profile = next;
       }
     }
+    _save();
+  }
+
+  void setBackground(String? path, OchaBackgroundType? type) {
+    backgroundPath = path;
+    backgroundType = path == null ? null : type;
+    _save();
+  }
+
+  void setBackgroundOpacity(double value) {
+    final next = value.clamp(.08, .9).toDouble();
+    if (backgroundOpacity == next) return;
+    backgroundOpacity = next;
     _save();
   }
 
@@ -412,6 +440,12 @@ class OchaStore extends ChangeNotifier {
         'customCoverUrl': customCoverUrl,
         'haptics': haptics,
         'globalPreset': globalPreset.name,
+        if (backgroundPath case final path?) ...{
+          'backgroundPath': path,
+          'backgroundType':
+              backgroundType?.name ?? OchaBackgroundType.image.name,
+        },
+        'backgroundOpacity': backgroundOpacity,
         ...touchLayout.toJson(),
         'opacity': touchOpacity,
       }),

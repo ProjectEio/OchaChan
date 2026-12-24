@@ -1,11 +1,13 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../core/background.dart';
 import '../core/models.dart';
 import '../core/store.dart';
 import '../core/theme.dart';
 import '../widgets/components.dart';
 import '../widgets/settings_list.dart';
+import 'background_settings.dart';
 import 'cover_settings.dart';
 import 'preset_settings.dart';
 import 'updates.dart';
@@ -19,6 +21,21 @@ class SettingsScreen extends StatelessWidget {
     title: '设置',
     children: [
       SettingsGroup('外观与容器', [
+        SettingsLink(
+          Icons.wallpaper_rounded,
+          '界面背景',
+          () => Navigator.push<void>(
+            context,
+            MaterialPageRoute(
+              builder: (_) => BackgroundSettingsScreen(store: store),
+            ),
+          ),
+          summary: store.backgroundPath == null
+              ? '默认渐变'
+              : (store.backgroundType == OchaBackgroundType.video
+                    ? '视频'
+                    : '图片'),
+        ),
         SettingsLink(
           Icons.palette_rounded,
           '主题色',
