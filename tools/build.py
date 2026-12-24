@@ -248,7 +248,15 @@ def run_tests(tmp, fixture, majiro_fixture, mages_fixture=None):
     export_import_samples(tmp / "matrix-tests")
     run(sys.executable, "-B", ROOT / "tests/public_games.py", "--synthetic-only")
 
-    shared = ("-I", ROOT / "plugins/shared", "-I", tmp, tmp / "libocha_shared.a")
+    shared = (
+        "-I",
+        ROOT / "plugins/shared",
+        "-I",
+        ROOT / "build/generated-headers",
+        "-I",
+        tmp,
+        tmp / "libocha_shared.a",
+    )
     run(compile_test("plugin_archives", *shared), tmp / "sample.arc")
     run(compile_test("archive_readers", "-I", ROOT, *shared), tmp / "reader-tests")
     run(compile_test("playable_archives", *engine), test_plugins, tmp / "playable-archive-tests")
