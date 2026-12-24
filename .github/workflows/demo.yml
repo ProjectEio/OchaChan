@@ -130,7 +130,7 @@ jobs:
         run: ./tools/package.ps1 -HostOnly -BundlePlugins
       - name: Collect release artifacts
         run: |
-          python -B - <<'PY'
+          @'
           import shutil
           from pathlib import Path
           from tools.artifacts import checksums, package_sdk
@@ -140,7 +140,7 @@ jobs:
           shutil.copyfile('dist/Ocha.apk', apk)
           package_sdk(Path('.'), sdk, signing=False)
           (out / 'SHA256SUMS.txt').write_bytes(checksums([apk, sdk]))
-          PY
+          '@ | python -B -
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Ocha-arm64
