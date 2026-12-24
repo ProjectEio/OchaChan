@@ -187,7 +187,8 @@ void main() {
       await t.tapAndSettle(find.text(ink.label));
       expect(find.text('插件设置'), findsOneWidget);
       await t.tapAndSettle(find.byType(Switch).first);
-      await t.tapAndSettle(find.text('全部容器'));
+      expect(find.text('全部容器'), findsNothing);
+      expect(find.text('每个容器仅使用一个引擎，勾选后将切换该容器的引擎'), findsOneWidget);
       final saved = OchaStore(
         TestEngine(),
         preferences: prefs,

@@ -234,19 +234,62 @@ void main() {
     store.moveItems({'g-1'}, 'Books');
     store.favoriteItems({'g-1'}, false);
     store.removeItems({'missing'});
-    store.applyToAll(plugin, true);
-    store.include(plugin, 'g-1', true);
+    store.applyToAll(plugin, false);
+    store.include(plugin, 'g-1', false);
     expect(changes, 0);
     store.favoriteItems({'g-1'}, true);
-    store.include(plugin, 'g-1', false);
-    store.include(plugin, 'g-1', false);
+    store.include(plugin, 'g-1', true);
+    store.include(plugin, 'g-1', true);
     expect(changes, 2);
-    expect(store.scopeCount(plugin), 0);
+    expect(store.scopeCount(plugin), 1);
     expect(store.includesNew(plugin), isFalse);
   });
 
+  test('All plugins default off per container and import binds only its recognized engine', () {
+    const ink = OchaPlugin('ink', 'Ink', '', '', PluginKind.engines, path: '');
+    const webgal = OchaPlugin('webgal', 'WebGAL', '', '', PluginKind.engines, path: '');
+    const helper = OchaPlugin('helper', 'Helper', '', '', PluginKind.plugins, path: '');
+    final store = OchaStore(TestEngine(), available: [ink, webgal, helper]);
+    addTearDown(store.dispose);
+
+    // Unrecognized container has ALL plugins off by default.
+    final unknown = item('g-2', 'Unknown');
+    store.addContainer(unknown);
+    expect(store.scopeOf('g-2'), isEmpty);
+
+    // Importing a container with a recognized engine enables ONLY that engine;
+    // feature plugins remain off until explicitly enabled for that container.
+    final game = OchaContainer.fromImport({
+      'id': 'g-1',
+      'title': 'Demo',
+      'entry': 'index.html',
+      'engine_id': 'webgal',
+      'engine': 'WebGAL',
+    }, const Color(0xFF336699));
+    store.addContainer(game);
+    expect(store.scopeOf('g-1'), {webgal});
+    expect(store.includes(helper, 'g-1'), isFalse);
+
+    // Manually switching engine via include() replaces the previous engine.
+    store.include(ink, 'g-1', true);
+    expect(store.includes(ink, 'g-1'), isTrue);
+    expect(store.includes(webgal, 'g-1'), isFalse);
+    expect(store.includes(helper, 'g-1'), isFalse);
+
+    // Feature plugins toggle independently per container.
+    store.include(helper, 'g-1', true);
+    expect(store.scopeOf('g-1'), {ink, helper});
+    expect(store.scopeOf('g-2'), isEmpty);
+
+    // saveContainerSettings strictly rejects multiple engines without silent fallback.
+    expect(
+      () => store.saveContainerSettings(game, {ink, webgal, helper}),
+      throwsArgumentError,
+    );
+  });
+
   test(
-    'Automatic exceptions survive reload and convert to an explicit selection',
+    'Explicit opt-in selections survive reload and keep new containers off',
     () async {
       const plugin = OchaPlugin(
         'ink',
@@ -271,23 +314,21 @@ void main() {
       final first = item('g-1', 'One');
       final store = open()
         ..addContainer(first)
-        ..saveContainerSettings(first, {})
         ..addContainer(item('g-2', 'Two'));
+      expect(store.scopeCount(plugin), 0);
+      store.include(plugin, 'g-2', true);
       expect(store.scopeCount(plugin), 1);
       final saved = jsonDecode(prefs.getString('ocha.ui.v1')!);
       expect(saved['pluginScopes'], {
         'ink': ['g-2'],
       });
-      expect(saved['includeNew'], ['ink']);
+      expect(saved['includeNew'], isEmpty);
       final restored = open()..addContainer(item('g-3', 'Three'));
-      expect(restored.scopeCount(plugin), 2);
+      expect(restored.scopeCount(plugin), 1);
       expect(restored.includes(plugin, 'g-1'), isFalse);
-      restored.include(plugin, 'g-3', false);
-      final explicit = open()..addContainer(item('g-4', 'Four'));
-      expect(explicit.scopeCount(plugin), 1);
-      expect(explicit.includes(plugin, 'g-2'), isTrue);
-      expect(explicit.includesNew(plugin), isFalse);
-      expect(explicit.includes(plugin, 'g-4'), isFalse);
+      expect(restored.includes(plugin, 'g-2'), isTrue);
+      expect(restored.includes(plugin, 'g-3'), isFalse);
+      expect(restored.includesNew(plugin), isFalse);
     },
   );
 
@@ -370,7 +411,7 @@ void main() {
     addTearDown(live.dispose);
     live.addContainer(item('g-1', 'First'));
     live.addContainer(item('g-2', 'Second'));
-    live.include(ink, 'g-1', false);
+    live.include(ink, 'g-2', true);
 
     final offline = OchaStore(TestEngine(), preferences: prefs);
     addTearDown(offline.dispose);
@@ -421,15 +462,12 @@ void main() {
       addTearDown(store.dispose);
       final first = item('g-1', 'First');
       store.addContainer(first);
-      store.saveContainerSettings(first, {});
       expect(store.appliesToAll(plugin), isFalse);
-      expect(store.includesNew(plugin), isTrue);
-      store.addContainer(item('g-2', 'Second'));
-      expect(store.scopeOf('g-2'), {plugin});
+      expect(store.includesNew(plugin), isFalse);
       store.saveContainerSettings(first, {plugin});
-      expect(store.appliesToAll(plugin), isTrue);
-      store.applyToAll(plugin, false);
-      store.include(plugin, 'g-2', false);
+      store.addContainer(item('g-2', 'Second'));
+      expect(store.scopeOf('g-2'), isEmpty);
+      expect(store.includes(plugin, 'g-1'), isTrue);
       final offline = OchaStore(TestEngine(), preferences: prefs);
       addTearDown(offline.dispose);
       expect(offline.available, isEmpty);

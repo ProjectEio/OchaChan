@@ -116,7 +116,7 @@ class OchaStore extends ChangeNotifier {
           .toSet();
       if (!include.contains(name)) {
         _pluginScopes[name] = _PluginScope.only(selected);
-      } else if (selected.length != containers.length) {
+      } else {
         _pluginScopes[name] = _PluginScope.except(
           containers.difference(selected),
         );
@@ -222,14 +222,18 @@ class OchaStore extends ChangeNotifier {
   ShelfSort get sort => _sort;
   bool get listMode => _listMode;
   bool enabled(OchaPlugin p) => _enabled.contains(p.id);
-  bool appliesToAll(OchaPlugin p) => !_pluginScopes.containsKey(p.id);
-  bool includesNew(OchaPlugin p) => _pluginScopes[p.id]?.includeNew ?? true;
+  bool appliesToAll(OchaPlugin p) {
+    final scope = _pluginScopes[p.id];
+    return scope != null && scope.includeNew && scope.exceptions.isEmpty;
+  }
+
+  bool includesNew(OchaPlugin p) => _pluginScopes[p.id]?.includeNew ?? false;
   bool includes(OchaPlugin p, String id) =>
-      _pluginScopes[p.id]?.includes(id) ?? true;
+      _pluginScopes[p.id]?.includes(id) ?? false;
   bool enabledFor(OchaPlugin p, String id) => enabled(p) && includes(p, id);
   int scopeCount(OchaPlugin p) {
     final scope = _pluginScopes[p.id];
-    if (scope == null) return _containers.length;
+    if (scope == null) return 0;
     final count = scope.exceptions.length;
     return scope.includeNew ? _containers.length - count : count;
   }
@@ -239,20 +243,35 @@ class OchaStore extends ChangeNotifier {
   void applyToAll(OchaPlugin plugin, bool all) {
     if (appliesToAll(plugin) == all) return;
     if (all) {
-      _pluginScopes.remove(plugin.id);
+      _pluginScopes[plugin.id] = _PluginScope.except({});
     } else {
       _pluginScopes[plugin.id] = _PluginScope.only(_containerIds);
     }
     _save();
   }
 
-  void include(OchaPlugin plugin, String id, bool selected) {
-    if (!containsId(id) || includes(plugin, id) == selected) return;
-    var scope = _pluginScopes[plugin.id];
-    if (scope == null || scope.includeNew) {
-      final ids = scope?.selected(_containers).toSet() ?? _containerIds;
-      _pluginScopes[plugin.id] = scope = _PluginScope.only(ids);
+  bool _selectSingleEngine(String id, String keepEngineId) {
+    var changed = false;
+    for (final other in available) {
+      if (other.kind != PluginKind.engines || other.id == keepEngineId) continue;
+      if (!includes(other, id)) continue;
+      _pluginScopes[other.id]?.set(id, false);
+      changed = true;
     }
+    return changed;
+  }
+
+  void include(OchaPlugin plugin, String id, bool selected) {
+    if (!containsId(id)) return;
+    final clearedOther =
+        selected &&
+        plugin.kind == PluginKind.engines &&
+        _selectSingleEngine(id, plugin.id);
+    if (includes(plugin, id) == selected) {
+      if (clearedOther) _save();
+      return;
+    }
+    final scope = _pluginScopes[plugin.id] ??= _PluginScope.only({});
     scope.set(id, selected);
     _save();
   }
@@ -279,10 +298,16 @@ class OchaStore extends ChangeNotifier {
       ..favorite = draft.favorite
       ..chosenCover = draft.chosenCover
       ..profile = draft.profile;
+    final selectedEngines = scope
+        .where((p) => p.kind == PluginKind.engines)
+        .toList();
+    if (selectedEngines.length > 1) {
+      throw ArgumentError('一个容器只能启用一个引擎插件');
+    }
     for (final plugin in available) {
       final selected = scope.contains(plugin);
       if (includes(plugin, current.id) == selected) continue;
-      final policy = _pluginScopes[plugin.id] ??= _PluginScope.except({});
+      final policy = _pluginScopes[plugin.id] ??= _PluginScope.only({});
       policy.set(current.id, selected);
     }
     _save();
@@ -301,7 +326,7 @@ class OchaStore extends ChangeNotifier {
 
   void _save() {
     _pluginScopes.removeWhere(
-      (_, scope) => scope.includeNew && scope.exceptions.isEmpty,
+      (_, scope) => !scope.includeNew && scope.exceptions.isEmpty,
     );
     _preferences?.setString(
       _key,
@@ -415,6 +440,17 @@ class OchaStore extends ChangeNotifier {
       item.favorite = _section == favorites;
     }
     _containers.insert(0, item);
+    if (index < 0) {
+      final matched = item.recognition['engine_id'];
+      if (matched != null &&
+          available.any(
+            (p) => p.kind == PluginKind.engines && p.id == matched,
+          )) {
+        _selectSingleEngine(item.id, matched);
+        final policy = _pluginScopes[matched] ??= _PluginScope.only({});
+        policy.set(item.id, true);
+      }
+    }
     if (index >= 0 || scope == folders) _select(all);
     _save();
   }

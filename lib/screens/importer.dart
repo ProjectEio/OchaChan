@@ -102,10 +102,7 @@ class _ImporterSheetState extends State<ImporterSheet> {
       path,
       engines: [
         for (final p in store.available)
-          if (p.kind == PluginKind.engines &&
-              store.enabled(p) &&
-              store.includesNew(p))
-            p.id,
+          if (p.kind == PluginKind.engines && store.enabled(p)) p.id,
       ],
     );
   }, '读取游戏文件');

@@ -173,16 +173,22 @@ class _PluginSettingsScreenState extends State<PluginSettingsScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const Text('作用范围', style: sectionStyle),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('全部容器', style: titleStyle),
-                subtitle: Text(
-                  store.includesNew(plugin) ? '包含新添加的容器' : '仅限已选容器',
-                  style: noteStyle,
+              if (plugin.kind == PluginKind.engines)
+                const Padding(
+                  padding: EdgeInsets.only(top: 4, bottom: 8),
+                  child: Text('每个容器仅使用一个引擎，勾选后将切换该容器的引擎', style: noteStyle),
+                )
+              else
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('全部容器', style: titleStyle),
+                  subtitle: Text(
+                    store.includesNew(plugin) ? '包含新添加的容器' : '仅限已选容器',
+                    style: noteStyle,
+                  ),
+                  value: all,
+                  onChanged: (value) => store.applyToAll(plugin, value),
                 ),
-                value: all,
-                onChanged: (value) => store.applyToAll(plugin, value),
-              ),
               if (items.isEmpty)
                 const Padding(
                   padding: EdgeInsets.symmetric(vertical: 16),

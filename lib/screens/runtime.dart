@@ -310,11 +310,45 @@ class _RuntimeStageScreenState extends State<RuntimeStageScreen>
     try {
       final store = widget.store;
       final scope = widget.scope;
-      final enabled = store.available.where(
-        (plugin) => scope == null
-            ? store.enabledFor(plugin, item.id)
-            : store.enabled(plugin) && scope.contains(plugin),
-      );
+      final candidates = store.available
+          .where(
+            (plugin) => scope == null
+                ? store.enabledFor(plugin, item.id)
+                : store.enabled(plugin) && scope.contains(plugin),
+          )
+          .toList();
+      final engines = candidates
+          .where((p) => p.kind == PluginKind.engines)
+          .toList();
+      OchaPlugin? chosenEngine;
+      if (engines.length == 1) {
+        chosenEngine = engines.single;
+      } else {
+        final options = engines.isNotEmpty
+            ? engines
+            : store.available
+                  .where((p) => p.kind == PluginKind.engines && store.enabled(p))
+                  .toList();
+        if (options.isEmpty) {
+          throw const FormatException('没有可用的引擎插件，请先在插件页安装并启用');
+        }
+        chosenEngine = await _pickEngine(
+          engines.length > 1 ? '选择要使用的引擎' : '未选定引擎，请选择',
+          options,
+        );
+        if (!mounted) return;
+        if (chosenEngine == null) {
+          Navigator.pop(context);
+          return;
+        }
+        if (scope == null) {
+          store.include(chosenEngine, item.id, true);
+        }
+      }
+      final enabled = [
+        chosenEngine,
+        ...candidates.where((p) => p.kind != PluginKind.engines),
+      ];
       final view = await GameCanvas.open(
         widget.store.engine,
         item.id,
@@ -348,6 +382,43 @@ class _RuntimeStageScreenState extends State<RuntimeStageScreen>
       });
     }
   }
+
+  Future<OchaPlugin?> _pickEngine(String title, List<OchaPlugin> options) =>
+      showDialog<OchaPlugin>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(title),
+          contentPadding: const EdgeInsets.only(top: 12, bottom: 8),
+          content: SizedBox(
+            width: double.maxFinite,
+            child: ListView.builder(
+              shrinkWrap: true,
+              itemCount: options.length,
+              itemBuilder: (_, index) {
+                final plugin = options[index];
+                return ListTile(
+                  title: Text(plugin.label, style: titleStyle),
+                  subtitle: plugin.description.isEmpty
+                      ? null
+                      : Text(
+                          plugin.description,
+                          style: noteStyle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                  onTap: () => Navigator.pop(ctx, plugin),
+                );
+              },
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('取消'),
+            ),
+          ],
+        ),
+      );
 
   void _showGame() {
     final scene = _sceneCtrl;
