@@ -203,13 +203,7 @@ class Storage {
         engineIds: ids,
         engine: ids.isEmpty
             ? null
-            : z.preview(
-                Native.call(
-                  'formats',
-                  code: code,
-                  enabled: ids.join(','),
-                )['formats'],
-              ),
+            : z.preview(Native.formats(code: code, enabled: ids.join(','))),
         stamp: source.stamp,
       ),
       game: source,
@@ -234,12 +228,12 @@ class Storage {
         z.extract('${stage.path}/data', onProgress: onProgress);
         File('${stage.path}/index.tsv').writeAsStringSync(z.index);
         File('${stage.path}/title.txt').writeAsStringSync(info.name);
-        final String raw = Native.call(
+        final raw = Native.callText(
           'index_selected',
           enabled: selected.keys.join(','),
           code: code,
           game: stage.path,
-        )['data'];
+        );
         final summary = <String, String>{};
         for (final row in const LineSplitter().convert(raw)) {
           final i = row.indexOf('\t');
@@ -275,11 +269,11 @@ class Storage {
 
   List<OchaPlugin> _catalog(Iterable<String> selected) {
     if (selected.isEmpty) return [];
-    final String data = Native.call(
+    final data = Native.callText(
       'catalog_selected',
       code: code,
       enabled: selected.join(','),
-    )['data'];
+    );
     return const LineSplitter()
         .convert(data)
         .map(OchaPlugin.fromCatalogRow)
@@ -298,7 +292,7 @@ class Storage {
       throw FormatException('插件文件必须是 $_binaryExt 动态库');
     }
     // inspect registers the module and verifies its exports.
-    final String metadata = Native.call('inspect', game: binary)['data'];
+    final metadata = Native.callText('inspect', game: binary);
     final plugin = OchaPlugin.fromCatalogRow(metadata);
     if (direct && plugin.path != binary) {
       throw const FormatException('插件路径包含无效字符');
@@ -396,7 +390,9 @@ class Storage {
         stage.renameSync(dest.path);
         if (!listed) _save([...ids, id]);
         // The native manifest reader checks package paths before loading.
-        if (!binary) Native.call('catalog_selected', code: code, enabled: id);
+        if (!binary) {
+          Native.callText('catalog_selected', code: code, enabled: id);
+        }
       } catch (_) {
         if (!stage.existsSync()) dest.renameSync(stage.path);
         previous?.renameSync(dest.path);
@@ -439,7 +435,9 @@ class Storage {
   /// Removes orphaned staging directories/files left behind by an interrupted
   /// import or plugin install (`.import-*`, `.verify-*`, `.plugin-*`, `active.next`).
   int cleanupTempDirs({Duration maxAge = Duration.zero}) {
-    final cutoff = maxAge == Duration.zero ? null : DateTime.now().subtract(maxAge);
+    final cutoff = maxAge == Duration.zero
+        ? null
+        : DateTime.now().subtract(maxAge);
     var removed = 0;
 
     void sweep(String dirPath, bool Function(String name, bool isDir) match) {
@@ -451,8 +449,7 @@ class Storage {
         if (!match(name, isDir)) continue;
         if (!isDir && entity is! File) continue;
         try {
-          if (cutoff != null &&
-              entity.statSync().modified.isAfter(cutoff)) {
+          if (cutoff != null && entity.statSync().modified.isAfter(cutoff)) {
             continue;
           }
           entity.deleteSync(recursive: true);
@@ -463,7 +460,10 @@ class Storage {
       }
     }
 
-    sweep('$base/library', (name, isDir) => isDir && name.startsWith('.import-'));
+    sweep(
+      '$base/library',
+      (name, isDir) => isDir && name.startsWith('.import-'),
+    );
     sweep(
       plugins,
       (name, isDir) => isDir

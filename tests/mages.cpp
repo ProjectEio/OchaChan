@@ -18,6 +18,21 @@ static void formats(const filesystem::path &tmp) {
     assert(glyphs(text, text + sizeof text, run, true));
     assert(run == string("\1\x80\xff\2\x81\0\x09\x82\2\x0a\x83\4\x0b", 13));
 
+    // Coordinates are big-endian command arguments, including zero
+    // bytes and bytes in the glyph range. They do not appear in the
+    // plain text returned to the log or to the read-progress tracker.
+    const u8 placed[]{17,0,114,15,0x81,0,0,17,0,38,18,2,188,
+                      12,3,232,0x80,0xff,8,255};
+    vector<TextDirective> layout;
+    run.clear();
+    assert(glyphs(placed,placed+sizeof placed,run,true,&layout));
+    assert(run==string("\x81\0\0\x80\xff",5) && layout.size()==6);
+    assert(layout[0].kind==TextDirective::Down && layout[0].value==114);
+    assert(layout[1].kind==TextDirective::Center && layout[1].offset==0);
+    assert(layout[2].offset==3 && layout[2].value==38);
+    assert(layout[3].kind==TextDirective::Left && layout[3].value==700);
+    assert(layout[4].kind==TextDirective::Size && layout[4].value==1000);
+    assert(layout[5].kind==TextDirective::Wait && layout[5].offset==5);
     Sc3 sc;
     assert(!sc.open({'S', 'C', '3', 0}));
     Bytes scene = {'S', 'C', '3', 0, 32, 0, 0, 0,  36, 0, 0, 0, 16, 0, 0, 0, 1,   11,  1,  12,

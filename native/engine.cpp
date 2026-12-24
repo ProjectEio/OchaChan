@@ -2,7 +2,7 @@
 #include "detection.hpp"
 #include "elf_loader.hpp"
 #include "frame_buffer.hpp"
-#include "json.hpp"
+#include "tlv.hpp"
 #include <ocha.h>
 #include <algorithm>
 #include <charconv>
@@ -901,22 +901,26 @@ string Engine::catalog() const {
     return result;
 }
 
-string Engine::formatsJson() const {
-    string out = "[";
-    for (auto &m : modules) {
-        for (const auto &[file, bytes] : m->formats) {
-            if (out.size() > 1)
-                out += ',';
-            out += "[" + quoteJson(m->id) + "," + quoteJson(m->name) + "," + quoteJson(file) + ",[";
-            for (size_t i = 0; i < bytes.size(); ++i) {
-                if (i)
-                    out += ',';
-                out += to_string(static_cast<unsigned char>(bytes[i]));
+void Engine::writeFormatsTlv(FrameBuffer &out) const {
+    uint32_t total = 0;
+    for (const auto &m : modules) total += static_cast<uint32_t>(m->formats.size());
+    FrameBuffer body{};
+    try {
+        body.number(total);
+        for (const auto &m : modules) {
+            for (const auto &[file, bytes] : m->formats) {
+                writeTlvText(body, m->id);
+                writeTlvText(body, m->name);
+                writeTlvText(body, file);
+                writeTlvBytes(body, bytes);
             }
-            out += "]]";
         }
+        writeTlv(out, TlvFormats, body.data, body.length);
+    } catch (...) {
+        free(body.data);
+        throw;
     }
-    return out + "]";
+    free(body.data);
 }
 
 void Engine::moduleError(const Module &module, const char *stage) const {

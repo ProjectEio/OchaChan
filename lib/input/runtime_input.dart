@@ -150,11 +150,7 @@ int _device(String code) {
   return 2;
 }
 
-class _Hold {
-  _Hold(this.device);
-  final int device;
-  int count = 1;
-}
+enum _PointerTarget { surface, binding }
 
 /// A source owns a chord until its release. Shared keys stay pressed until
 /// the last finger or hardware key holding them is released.
@@ -163,9 +159,9 @@ class InputRouter {
   final Map<String, List<String>> bindings;
   final void Function(InputPacket packet) emit;
   final _sources = <Object, List<String>>{};
-  final _held = <String, _Hold>{};
-  final _pointers = <int>{};
-  final _capturedMouse = <int>{};
+  // The initiating device must survive even if that source releases first.
+  final _devices = <String, int>{};
+  final _pointers = <int, _PointerTarget>{};
   ValueListenable<PluginPanel?>? _panels;
   ValueListenable<PluginPanel?>? get panels => _panels;
   PluginPanel? get panel => _panels?.value;
@@ -219,12 +215,8 @@ class InputRouter {
       return false;
     _sources[source] = List<String>.unmodifiable(keys);
     for (final key in keys) {
-      final hold = _held[key];
-      if (hold != null) {
-        hold.count++;
-        continue;
-      }
-      _held[key] = _Hold(key.startsWith('action:') ? device : _device(key));
+      if (_devices.containsKey(key)) continue;
+      _devices[key] = key.startsWith('action:') ? device : _device(key);
       _key(key, 'down');
     }
     return true;
@@ -234,9 +226,9 @@ class InputRouter {
     final keys = _sources.remove(source);
     if (keys == null) return;
     for (final key in keys.reversed) {
-      if (--_held[key]!.count != 0) continue;
+      if (_sources.values.any((chord) => chord.contains(key))) continue;
       _key(key, cancel ? 'cancel' : 'up');
-      _held.remove(key);
+      _devices.remove(key);
     }
   }
 
@@ -246,7 +238,7 @@ class InputRouter {
       'kind': action ? 'action' : 'key',
       'phase': phase,
       'code': action ? key.substring(7) : key,
-      'device': _held[key]!.device,
+      'device': _devices[key]!,
     });
   }
 
@@ -277,14 +269,6 @@ class InputRouter {
       _ => null,
     };
     if (phase == null) return;
-    switch (phase) {
-      case 'down':
-        _pointers.add(id);
-      case 'move':
-        if (!_pointers.contains(id)) return;
-      case 'up' || 'cancel':
-        if (!_pointers.remove(id)) return;
-    }
     routePointer({
       'kind': 'pointer',
       'phase': phase,
@@ -302,17 +286,17 @@ class InputRouter {
   }
 
   void routePointer(InputPacket packet) {
-    if (packet['device'] != 'mouse') return emit(packet);
     final pointer = packet['pointer'] as int;
-    final source = ('mouse', pointer);
     final phase = packet['phase'];
-    if (_capturedMouse.contains(pointer)) {
-      if (phase == 'up' || phase == 'cancel') {
-        _capturedMouse.remove(pointer);
-        release(source, cancel: phase == 'cancel');
-      }
+    final ending = phase == 'up' || phase == 'cancel';
+    final target = ending ? _pointers.remove(pointer) : _pointers[pointer];
+    if (target == null && (ending || phase == 'move')) return;
+    if (target == _PointerTarget.binding) {
+      if (ending) release(('mouse', pointer), cancel: phase == 'cancel');
       return;
     }
+    if (phase == 'down') _pointers[pointer] = _PointerTarget.surface;
+    if (packet['device'] != 'mouse') return emit(packet);
     final code = switch (phase) {
       'scroll' => switch (packet['scrollY'] as num) {
         < 0 => 'WheelUp',
@@ -332,7 +316,8 @@ class InputRouter {
         panel?.pointerCodes.contains(code) != true) {
       return emit(packet);
     }
-    if (phase == 'down') _capturedMouse.add(pointer);
+    if (phase == 'down') _pointers[pointer] = _PointerTarget.binding;
+    final source = ('mouse', pointer);
     press(source, code);
     if (phase == 'scroll') release(source);
   }
@@ -342,7 +327,6 @@ class InputRouter {
       release(source, cancel: true);
     }
     _pointers.clear();
-    _capturedMouse.clear();
     emit({'kind': 'reset'});
   }
 }

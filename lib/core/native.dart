@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:convert';
+import 'dart:convert' show utf8;
 import 'dart:ffi';
 import 'dart:io';
 import 'dart:typed_data';
@@ -10,11 +10,14 @@ import '../input/plugin_panel.dart';
 
 part 'frame.dart';
 
-typedef _Call = Pointer<Utf8> Function(
+typedef FormatRule = ({String id, String name, String file, Uint8List prefix});
+
+typedef _Call = Pointer<Uint8> Function(
   Pointer<Utf8>,
   Pointer<Utf8>,
   Pointer<Utf8>,
   Pointer<Utf8>,
+  Pointer<Size>,
 );
 typedef _Sink = Void Function(
   Int64,
@@ -110,7 +113,55 @@ class SessionEvent {
   final double x, y;
 }
 
-/// Pure control & notification FFI bridge. ZERO pixel buffers cross FFI.
+// Mirrors TlvTag in native/tlv.hpp.
+const _tlvText = 0x01;
+const _tlvFormats = 0x02;
+const _tlvBytes = 0x03;
+const _tlvError = 0x7f;
+
+class _TlvReader {
+  _TlvReader(this.bytes) : data = ByteData.sublistView(bytes);
+  final Uint8List bytes;
+  final ByteData data;
+  int offset = 0;
+
+  void _need(int count) {
+    if (count > bytes.length - offset) {
+      throw const FormatException('TLV 数据截断');
+    }
+  }
+
+  int u32() {
+    _need(4);
+    final value = data.getUint32(offset, Endian.host);
+    offset += 4;
+    return value;
+  }
+
+  (int, Uint8List) next() {
+    _need(5);
+    final tag = bytes[offset++];
+    final length = u32();
+    _need(length);
+    final slice = Uint8List.sublistView(bytes, offset, offset + length);
+    offset += length;
+    return (tag, slice);
+  }
+
+  String expectText() {
+    final (tag, slice) = next();
+    if (tag != _tlvText) throw FormatException('TLV 标签不匹配: $tag');
+    return utf8.decode(slice);
+  }
+
+  Uint8List expectBytes() {
+    final (tag, slice) = next();
+    if (tag != _tlvBytes) throw FormatException('TLV 标签不匹配: $tag');
+    return Uint8List.fromList(slice);
+  }
+}
+
+/// Pure control & notification FFI bridge using binary TLV. ZERO pixel buffers or JSON cross FFI.
 abstract final class Native {
   static final _lib = DynamicLibrary.open(
     Platform.isWindows ? File('build/ocha.dll').absolute.path : 'libocha.so',
@@ -125,27 +176,63 @@ abstract final class Native {
   static final _start = _lib.lookupFunction<_Start, _Open>('ocha_start');
   static final _submit = _lib.lookupFunction<_Submit, _Send>('ocha_submit');
 
-  static Map<String, dynamic> _decode(Pointer<Utf8> p) {
-    if (p == nullptr) throw StateError('引擎无法分配内存');
-    try {
-      final result = jsonDecode(p.toDartString()) as Map<String, dynamic>;
-      if (result['error'] case final String msg) throw StateError(msg);
-      return result;
-    } finally {
-      _free(p.cast());
-    }
-  }
-
-  static Map<String, dynamic> call(
-    String op, {
+  static T _callTlv<T>(
+    String op,
+    T Function(int tag, Uint8List payload) decode, {
     String code = '',
     String game = '',
     String enabled = '',
   }) => using((arena) {
     Pointer<Utf8> utf(String s) =>
         s.isEmpty ? nullptr : s.toNativeUtf8(allocator: arena);
-    return _decode(_call(utf(op), utf(code), utf(game), utf(enabled)));
+    final lengthPtr = arena<Size>();
+    final ptr = _call(utf(op), utf(code), utf(game), utf(enabled), lengthPtr);
+    if (ptr == nullptr) throw StateError('引擎无法分配内存');
+    try {
+      final reader = _TlvReader(ptr.asTypedList(lengthPtr.value));
+      final (tag, payload) = reader.next();
+      if (reader.offset != reader.bytes.length) {
+        throw const FormatException('TLV 响应长度不匹配');
+      }
+      if (tag == _tlvError) throw StateError(utf8.decode(payload));
+      return decode(tag, payload);
+    } finally {
+      _free(ptr.cast());
+    }
   });
+
+  static String callText(
+    String op, {
+    String code = '',
+    String game = '',
+    String enabled = '',
+  }) => _callTlv(op, (tag, payload) {
+    if (tag != _tlvText) throw FormatException('TLV 标签不匹配: $tag');
+    return utf8.decode(payload);
+  }, code: code, game: game, enabled: enabled);
+
+  static List<FormatRule> formats({
+    String code = '',
+    String enabled = '',
+  }) => _callTlv('formats', (tag, payload) {
+    if (tag != _tlvFormats) throw FormatException('TLV 标签不匹配: $tag');
+    final reader = _TlvReader(payload);
+    final count = reader.u32();
+    final rules = List<FormatRule>.generate(
+      count,
+      (_) => (
+        id: reader.expectText(),
+        name: reader.expectText(),
+        file: reader.expectText(),
+        prefix: reader.expectBytes(),
+      ),
+      growable: false,
+    );
+    if (reader.offset != reader.bytes.length) {
+      throw const FormatException('TLV 格式列表长度不匹配');
+    }
+    return rules;
+  }, code: code, enabled: enabled);
 }
 
 enum _Delivery { opened, update, response, closed }

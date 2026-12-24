@@ -1,5 +1,6 @@
 #pragma once
 #include "smk.hpp"
+#include "episode.hpp"
 #include "banks.hpp"
 #include "scenario.hpp"
 #include "runtime/reader.hpp"
@@ -9,6 +10,33 @@ struct Library:Script {
     Banks audio;
     map<string,map<u32,string>> images;
     map<string,Unit> modules;
+    map<u32,Episode> episodes;
+    bool addEpisode(const string&stem,const Bytes&raw,bool cd){
+        unsigned number=0;
+        auto end=stem.data()+stem.size();
+        auto result=from_chars(stem.data(),end,number);
+        if(stem.empty()||result.ec!=errc{}||result.ptr!=end||number>65535||
+            episodes.contains(number)||episodes.size()>=4096||(bytes+=raw.size())>(96u<<20))
+            return fail("CD 场景编号或大小无效");
+        auto &e=episodes[number];
+        if(!e.parse(raw,number,cd))return fail(e.issue);
+        if((rows+=e.code.size())>1500000)return fail("CD 总指令数超限");
+        auto sum=ocha::runtime::fnv1a(raw.data(),u32(raw.size()));
+        fingerprint=(fingerprint*16777619u)^sum;
+        return true;
+    }
+    bool sequence(){
+        if(!episodes.contains(0)||episodes.at(0).code.empty())return fail("CD 缺少起始场景");
+        for(auto &[k,e]:episodes)for(auto &cmd:e.code){
+            if(cmd.op==0x3c||(cmd.op>=0x3d&&cmd.op<=0x42)){
+                if(!episodes.contains(cmd.mode)||episodes.at(cmd.mode).code.empty())
+                    return fail("CD 跨场景目标缺失 "+to_string(cmd.mode));
+            }
+            if(e.extended&&cmd.op==0x55&&!episodes.contains(cmd.value))
+                return fail("CD 调用目标缺失 "+to_string(cmd.value));
+        }
+        return true;
+    }
     string boot,problem;
     u32 start=0;
     size_t rows=0,bytes=0;

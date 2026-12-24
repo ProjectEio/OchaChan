@@ -623,7 +623,10 @@ struct Game : Reader<Player, Book, Game, StorySaves> {
         tickMusic(dt, playing);
         if (storyBoard() && !inBackground) {
             tickForum(dt);
-            playing|=(boardId<23 || postMove.changing() || postMove.target>=0 || pc.force || postMove.key);
+            // The animated waiting gear and opening dissolve run
+            // on the desktop browser as well as the phone. A returning
+            // reader may have no TIPS or other source of frame requests.
+            playing=true;
         }
         if (scrolling && inForum() && !inBackground) {
             tickPost(dt);

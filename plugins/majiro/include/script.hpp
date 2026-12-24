@@ -148,8 +148,13 @@ struct MovieCommand {
     string name;
     int x = 0, y = 0, w = 0, h = 0;
     int volume = 1000;
-    bool playing = false, waiting = false;
-    int options = 0, waitMode = 0;
+    bool waiting = false;
+
+    bool playing() const { return !name.empty(); }
+    void stop() {
+        name.clear();
+        waiting = false;
+    }
 };
 
 struct Player {
@@ -168,7 +173,7 @@ struct Player {
     } checkpoint;
     unordered_map<int, string> saveInfo;
     u32 unsupported = 0;
-    bool usesExternalPictures = false, presentWait = false;
+    bool presentWait = false;
     bool keyWait = false, keyResult = false, releaseWait = false;
     bool sendKey(int mask) {
         if (!keyWait || mask < 1 || mask > 63 || mark.count + 2 > mark.answers.size() ||
@@ -200,7 +205,7 @@ struct Player {
     int waitMs = 0, waitElapsed = 0;
     unsigned clock = 0;
     u32 randomState = 1;
-    int effectSpeed = 1000, consoleMode = 0;
+    int effectSpeed = 1000;
     bool inputWait = false, saveEnabled = true, saveMenu = true;
     // These are script contexts on the VM clock. They share drawing pages,
     // ordinary globals and audio, but keep their own stack and thread variables.
@@ -632,7 +637,7 @@ struct Player {
             return;
         }
         // The movie owns the playback clock until its wait is released.
-        if (movie.playing)
+        if (movie.playing())
             return;
         int t = args[0].i;
         if (t == -2 || t == 0) {
@@ -917,7 +922,7 @@ struct Player {
         case 0xd6c3bbac:
             if (!args.empty())
                 failed = true;
-            ret = int(movie.playing);
+            ret = int(movie.playing());
             break;
         case 0x008acbc0: // mk_wait
             if (!args.empty() || current != 1) {
@@ -967,7 +972,6 @@ struct Player {
         case 0x7a7b6ed4:
             // Only ordinary image formats are decoded. No external protection
             // provider is installed or invoked by this runtime.
-            usesExternalPictures = true;
             break;
         case 0xeb5cc468: {
             if (args.size() != 1 || args.front().s.size() > 1024) {
@@ -983,14 +987,11 @@ struct Player {
             if ((args.size() != 1 && args.size() != 5) ||
                 (args[0].i != Pages::front && args[0].i && !sprites.pages.get(args[0].i)))
                 failed = true;
-            else
-                ++settings.redraw;
             break;
         case 0x4662e95d: // draw_wait
             if (args.size() > 1)
                 failed = true;
             else if (!settings.invalidateDepth) {
-                ++settings.redraw;
                 if (current == 1) {
                     presentWait = true;
                     waitMs = 1;
@@ -1021,8 +1022,6 @@ struct Player {
         case 0x35395c9f: // console_mode
             if (args.size() != 1)
                 failed = true;
-            else
-                consoleMode = args[0].i;
             break;
         case 0x1558c5f5: // console_renewal
             if (args.size() != 1 || !console.load(*arc, args.front().s))
@@ -1101,36 +1100,38 @@ struct Player {
             auto file = arc->find(key);
             if ((args.size() != 6 && args.size() != 2 && args.size() != 1) ||
                 !Archive::movieFormat(key) || !file || file->archiveVersion || file->offset ||
-                movie.playing) {
+                movie.playing()) {
                 failed = true;
                 return;
             }
-            movie.name = key;
-            movie.options = args.size() > 1 ? args[1].i : 0;
-            movie.x = args.size() == 6 ? args[2].i : 0;
-            movie.y = args.size() == 6 ? args[3].i : 0;
-            movie.w = args.size() == 6 ? args[4].i : width;
-            movie.h = args.size() == 6 ? args[5].i : height;
+            if (args.size() == 6) {
+                movie.x = args[2].i;
+                movie.y = args[3].i;
+                movie.w = args[4].i;
+                movie.h = args[5].i;
+            } else {
+                movie.x = movie.y = 0;
+                movie.w = width;
+                movie.h = height;
+            }
             if (movie.w <= 0 || movie.h <= 0 || movie.w > 16384 || movie.h > 16384 ||
                 movie.x < -16384 || movie.x > 16384 || movie.y < -16384 || movie.y > 16384) {
                 failed = true;
                 return;
             }
-            movie.playing = true;
+            movie.name = key;
             ret = 1;
             break;
         }
         case 0xf63cb36c: // $movie_wait
-            if (args.size() > 1 || !movie.playing) {
+            if (args.size() > 1 || !movie.playing()) {
                 failed = true;
                 return;
             }
-            movie.waitMode = args.empty() ? 0 : args[0].i;
             movie.waiting = true;
             break;
         case 0x221c2cc2: // $movie_stop
-            movie.name.clear();
-            movie.playing = movie.waiting = false;
+            movie.stop();
             break;
         case 0xd3c06820: // $pic_is_exist
             ret = int(!key.empty() && arc->hasImage(key));
@@ -1641,9 +1642,7 @@ struct Player {
             animate(waitMs - waitElapsed);
         presentWait = false;
         waitMs = waitElapsed = 0;
-        if (movie.waiting)
-            movie.playing = false;
-        movie.waiting = false;
+        if (movie.waiting) movie.stop();
         inputWait = false;
         restored = false;
         audio.begin(continuing);

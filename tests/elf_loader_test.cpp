@@ -1,6 +1,7 @@
 #include "bridge.hpp"
 #include "elf_loader.hpp"
 #include "engine.hpp"
+#include "tlv.hpp"
 #include <cassert>
 #include <iostream>
 #include <stdexcept>
@@ -49,16 +50,19 @@ int main(int argc, char **argv) {
             if (!paths.empty()) paths += ',';
             paths += argv[i];
         }
-        const char *raw = call("catalog_selected", "", "", paths.c_str());
-        assert(raw);
-        const std::string catalog(raw);
-        release(const_cast<char *>(raw));
-        if (!catalog.starts_with("{\"data\":")) throw std::runtime_error(catalog);
+        size_t len = 0;
+        uint8_t *raw = call("catalog_selected", "", "", paths.c_str(), &len);
+        assert(raw && len >= 5);
+        ocha::TlvReader reader{raw, len};
+        auto [tag, view] = reader.next();
+        const std::string catalog(view);
+        release(raw);
+        if (tag != ocha::TlvText || reader.offset != reader.length)
+            throw std::runtime_error(catalog);
         for (int i = 4; i < argc; ++i) {
             const std::string path = argv[i];
             const std::string name = path.substr(path.find_last_of('/') + 1);
-            // The host JSON encoder escapes control bytes as \u00xx.
-            const auto row = "engines\\u0009" + name.substr(0, name.size() - 3) + "\\u0009";
+            const auto row = "engines\t" + name.substr(0, name.size() - 3) + "\t";
             if (catalog.find(row) == std::string::npos)
                 throw std::runtime_error("missing registration: " + name);
         }

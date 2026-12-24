@@ -10,7 +10,7 @@ struct Console {
     string normal, selected, pressed, face, advance, fast, autoPlay;
     Box message, speaker;
     array<Box, 11> buttons{};
-    int size = 0, nameSize = 0, lineHeight = 0;
+    int size = 0, nameSize = 0;
     int cursorX = 0, cursorY = 0, interval = 0, indicatorX = 0, indicatorY = 0;
     unsigned cells = 0;
     static string_view trim(string_view s) {
@@ -85,7 +85,6 @@ struct Console {
         next.face = image(3);
         next.size = font[0];
         next.nameSize = speakerFont.empty() ? next.size : clamp(speakerFont[0], 6, 160);
-        next.lineHeight = font.size() >= 3 ? clamp(font[2], next.size, 2 * next.size) : next.size;
         next.message = rect(9);
         next.speaker = rect(13);
         if (next.normal.empty() || !next.message.valid())

@@ -253,9 +253,6 @@ inline constexpr unsigned char tracks[] = {
 inline constexpr unsigned char reels[] = {
     32, 34, 35, 1, 3, 4, 5, 2, 25, 26, 0, 33,
 };
-inline constexpr unsigned char reelOrder[] = {
-    0, 1, 4, 3, 5, 2, 6, 7, 8, 9, 10, 11,
-};
 inline constexpr unsigned textColors[][2] = {
     {0xffffff, 0x000000},
     {0x5080ff, 0x000000},

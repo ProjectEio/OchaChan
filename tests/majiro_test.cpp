@@ -1279,7 +1279,7 @@ static void regression(const string &dll, const fs::path &root) {
             assert(!p.scene.tiles.empty() && p.initialized);
             if (p.movie.waiting) {
                 auto page = p.mark.page;
-                assert(p.movie.playing && arc.find(p.movie.name) && p.text.empty());
+                assert(p.movie.playing() && arc.find(p.movie.name) && p.text.empty());
                 if (p.movie.name == "sumire.wmv")
                     assert(page == 467 && p.movie.w == 1024 && p.movie.h == 576);
                 else

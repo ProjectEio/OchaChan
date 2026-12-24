@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:flutter/foundation.dart' show setEquals;
 import 'package:material_ui/material_ui.dart';
@@ -37,17 +36,39 @@ class ContainerSettingsScreen extends StatefulWidget {
 class _ContainerSettingsScreenState extends State<ContainerSettingsScreen> {
   OchaStore get store => widget.store;
   late final draft = OchaContainer.fromJson(widget.item.toJson());
-  late final String _original;
+  late final Map<String, dynamic> _original;
   late Set<OchaPlugin> scope = store.scopeOf(draft.id);
   ContainerProfile get profile => draft.profile;
+  static bool _sameValue(Object? a, Object? b) {
+    if (identical(a, b) || a == b) return true;
+    if (a is List && b is List) {
+      if (a.length != b.length) return false;
+      for (var i = 0; i < a.length; i++) {
+        if (!_sameValue(a[i], b[i])) return false;
+      }
+      return true;
+    }
+    if (a is Map && b is Map) {
+      if (a.length != b.length) return false;
+      for (final entry in a.entries) {
+        if (!b.containsKey(entry.key) ||
+            !_sameValue(entry.value, b[entry.key])) {
+          return false;
+        }
+      }
+      return true;
+    }
+    return false;
+  }
+
   bool get _dirty =>
-      _original != jsonEncode(draft) ||
-      !setEquals(scope, store.scopeOf(draft.id));
+      !setEquals(scope, store.scopeOf(draft.id)) ||
+      !_sameValue(_original, draft.toJson());
 
   @override
   void initState() {
     super.initState();
-    _original = jsonEncode(draft);
+    _original = widget.item.toJson();
     if (widget.initialPlan case final plan?) {
       draft.profile = plan.create()..recordHistory = profile.recordHistory;
       scope = store.available.toSet();

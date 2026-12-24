@@ -135,6 +135,25 @@ void storyStage() {
     }
     float coverTime=windowSwap()?storyTime():pc.cueTime;
     if (enteringPage && t.cover && coverTime<t.cover) {
+        if (t.memoryZoom) {
+            int tick=clamp(int(floorf(coverTime+.001f)),0,32);
+#if defined(__ANDROID__) || defined(OCHA_TEST_PBUFFER)
+            // Work[6313]=64 captures an inset copy every four steps.
+            // Each copy shrinks by four design pixels on all sides per
+            // step. Draw the oldest first, without stretching its borders.
+            if (stage.captureScene(arc,player,previous,u64(previousTime))) {
+                stage.drawQuad(stage.snapshot,0,0,1280,720,white,false,0,true);
+                for (int age=tick;age>0;age-=4) {
+                    float border=age*(8.f/3);
+                    stage.drawQuad(stage.snapshot,border,border,1280-2*border,720-2*border,
+                                   0x40ffffffu,false,0,true);
+                }
+            } else
+#endif
+                stage.compose(arc,player,previous,previous,previous.duration(),u64(previousTime));
+            stage.drawColorRect(0,0,1280,720,(u32(min(tick*8,255))<<24)|0xffffff);
+            return;
+        }
         // The final article is still the active GUI surface while
         // MACROSYS 763 fades to black. The underlying scene contains
         // the earlier homepage, without article text.
@@ -188,8 +207,13 @@ void storyStage() {
     }
     movieLayer(true);
     if (!enteringPage) return;
-    if (t.reveal && tick<t.reveal)
-        shade(t.color,1-tick/t.reveal);
+    if (t.reveal && tick<t.reveal) {
+        if (t.memoryZoom) {
+            int step=clamp(int(floorf(tick+.001f)),0,int(t.reveal));
+            u32 alpha=256-u32(step)*256/t.reveal;
+            stage.drawColorRect(0,0,1280,720,(min(255u,alpha)<<24)|(t.color&0xffffff));
+        } else shade(t.color,1-tick/t.reveal);
+    }
     tick-=t.reveal;
     if (t.flash && tick>=0 && tick<t.flash)
         shade(t.flashColor,1-tick/t.flash);

@@ -70,11 +70,11 @@ abstract class _GameInput {
     return text.toString();
   }
 
-  EngineHint? preview(List<dynamic> rules) {
+  EngineHint? preview(List<FormatRule> rules) {
     if (rules.isEmpty) return null;
     // Index only requested names and suffixes. Keep the rule order independent
     // of archive order, including compound extensions such as .p8.png.
-    final matches = {for (final rule in rules) rule[2] as String: <int>[]};
+    final matches = {for (final rule in rules) rule.file: <int>[]};
     for (var i = 0; i < count; i++) {
       final name = filename(i);
       final leaf = name.substring(name.lastIndexOf('/') + 1).toLowerCase();
@@ -90,9 +90,8 @@ abstract class _GameInput {
 
     final cache = <int, List<int>>{};
     for (final rule in rules) {
-      final String pattern = rule[2];
-      final List<dynamic> prefix = rule[3];
-      for (final i in matches[pattern]!) {
+      final prefix = rule.prefix;
+      for (final i in matches[rule.file]!) {
         if (prefix.isNotEmpty) {
           if (entrySize(i) < prefix.length) continue;
           if (cache.length >= 64 && !cache.containsKey(i)) continue;
@@ -101,7 +100,7 @@ abstract class _GameInput {
               !prefix.indexed.every((p) => p.$2 == bytes[p.$1]))
             continue;
         }
-        return (id: rule[0] as String, name: rule[1] as String);
+        return (id: rule.id, name: rule.name);
       }
     }
     return null;

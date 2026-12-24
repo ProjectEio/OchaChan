@@ -13,7 +13,6 @@ struct Presentation:Machine {
     array<int,3> ramps{};
     array<float,3> gain{1.f,1.f,1.f};
     bool repeatEffect=false;
-    u32 voiceNumber=0;
     bool sound(const string&group,int index,string&stem){
         if(index<0)return false;
         auto name=game->audio.find(group,u32(index));
@@ -39,7 +38,6 @@ struct Presentation:Machine {
         if(line.spoken&&line.voice){
             auto id=line.voice%100000;
             if(!id||!sound("bv",int(id-1),scene.voice))return false;
-            voiceNumber=line.voice;
         }
         text=line.text;
         notes=line.notes;
@@ -174,7 +172,6 @@ struct Presentation:Machine {
     void resetPage(){
         text.clear();notes.clear();timer=0;skippable=false;
         ramps={};
-        voiceNumber=0;
         scene.voice.clear();scene.effect.clear();scene.stopEffect=false;
         scene.fadeMs=scene.motionMs=scene.shakeMs=0;
         scene.tracks.clear();scene.entrances.clear();

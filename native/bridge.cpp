@@ -1,7 +1,7 @@
 #include "bridge.hpp"
 #include "engine.hpp"
 #include "frame_buffer.hpp"
-#include "json.hpp"
+#include "tlv.hpp"
 #include <ocha/abi.h>
 #include <algorithm>
 #include <chrono>
@@ -283,14 +283,14 @@ struct Session : enable_shared_from_this<Session> {
 };
 
 // All catalog and import queries use the explicit selection verified by Dart.
-string query(string_view op, const string &code, const string &root, const string &active) {
-    if (op == "inspect") return "{\"data\":" + quoteJson(Engine::inspectPlugin(root)) + "}";
+void query(string_view op, const string &code, const string &root, const string &active,
+           FrameBuffer &out) {
+    if (op == "inspect") return writeTlvText(out, Engine::inspectPlugin(root));
     if (op != "catalog_selected" && op != "index_selected" && op != "formats")
         throw runtime_error("未知控制指令 " + string(op));
     Engine engine(code, &active);
-    if (op == "formats") return "{\"formats\":" + engine.formatsJson() + "}";
-    auto data = op == "catalog_selected" ? engine.catalog() : engine.analyze(root, false);
-    return "{\"data\":" + quoteJson(data) + "}";
+    if (op == "formats") return engine.writeFormatsTlv(out);
+    writeTlvText(out, op == "catalog_selected" ? engine.catalog() : engine.analyze(root, false));
 }
 } // namespace
 
@@ -343,17 +343,28 @@ int ocha_submit(int64_t id, int type, int phase, int device, int action, int val
     } catch (...) { return -1; }
 }
 
-// Synchronous cold-path queries run outside live sessions.
-char *ocha_call(const char *op, const char *code, const char *root, const char *active) {
-    string data;
+// Synchronous cold-path queries return a single binary TLV record.
+uint8_t *ocha_call(const char *op, const char *code, const char *root, const char *active,
+                   size_t *out_len) {
+    FrameBuffer out{};
     try {
-        data = query(op ? op : "", code ? code : "", root ? root : "", active ? active : "");
+        query(op ? op : "", code ? code : "", root ? root : "", active ? active : "", out);
     } catch (const exception &e) {
-        data = "{\"error\":" + quoteJson(e.what()) + "}";
+        out.length = 0;
+        try {
+            writeTlvError(out, e.what());
+        } catch (...) {
+            free(out.data);
+            if (out_len) *out_len = 0;
+            return nullptr;
+        }
+    } catch (...) {
+        free(out.data);
+        if (out_len) *out_len = 0;
+        return nullptr;
     }
-    auto *out = static_cast<char *>(malloc(data.size() + 1));
-    if (out) memcpy(out, data.c_str(), data.size() + 1);
-    return out;
+    if (out_len) *out_len = out.length;
+    return out.data;
 }
 
 void ocha_release(void *p) { std::free(p); }

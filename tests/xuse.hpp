@@ -1,5 +1,6 @@
 #pragma once
 namespace native_scenarios {
+#include "xuse_fixture.hpp"
 namespace xuse_fixture {
 static string word(unsigned n) { return little(n).substr(0, 2); }
 static string encode(string s) {
@@ -117,6 +118,52 @@ static void playXuse(ocha::Engine &host, const fs::path &root) {
         }
         if (i < 3)
             game.stop();
+    }
+    for(int i=0;i<=17;++i){
+        Game game(host,root/("modules"+to_string(i)));
+        game.add("Ocean.cd3",xfixture::caller(i));
+        game.add("Weather.cd3",xfixture::callee(i));
+        game.add("bg0007.bmp",xfixture::tile(80,60,0x304773));
+        if(i!=16)game.add("bu0003.bmp",xfixture::tile(16,32,0xc83748));
+        if(i==17)game.add("bg7.png","redundant");
+        game.check("xuse",!i);
+        if(!i){
+            game.expect("Enter","Anchor");
+            game.expect("Enter","Clouds");
+            game.key("F5");
+            game.key("Enter");
+            game.expect("F9","Clouds");
+            game.stop();
+        }
+    }
+    for(int i=0;i<=4;++i){
+        Game game(host,root/("cd-old"+to_string(i)));
+        game.add("HD/scenario/0000",xfixture::episode(false,i));
+        game.add("HD/scenario/0001",xfixture::episode(true));
+        game.check("xuse",i==0);
+        if(!i){
+            game.expect("Enter","Paths");
+            game.expect("Enter","Road");
+            game.key("F5");
+            game.expect("Enter","Along road");
+            game.expect("F9","Hill");
+            game.key("ArrowDown");
+            game.expect("Enter","On hill");
+            game.expect("Enter","剧本已结束");
+            game.stop();
+        }
+    }
+    for(int i=0;i<=19;++i){
+        Game game(host,root/("archive"+to_string(i)));
+        game.add(i==1?"Data/Rio.arc":"HD/CDFiles.arc",xfixture::archive(i));
+        game.check("xuse",i<2);
+        if(i<2){
+            game.expect("Enter","Under bridge");
+            game.key("F5");
+            game.expect("Enter","Afternoon");
+            game.expect("F9","Under bridge");
+            game.stop();
+        }
     }
 }
 } // namespace native_scenarios

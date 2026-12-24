@@ -1581,7 +1581,12 @@ for(int page=0;page<650 && p.script==12;++page) {
     assert(p.menu==Player::Menu::Forum && p.target==board && game.boardId==board);
     if (board==23) {
         assert(p.transition.openBoard==64 && game.postMove.opening==80);
-        game.tickForum(5.f/60);phoneFrame(91902,48);
+        game.pc.tipSeconds=0;
+        game.pc.tipQueue.clear();
+        bool animate=false;
+        game.customFrame(5.f/60,animate);
+        assert(animate && game.postMove.opening==75);
+        phoneFrame(91902,48);
         game.tickForum(13.f/60);phoneFrame(91903,48);
         game.tickForum(.25f);game.tickForum(.25f);
         game.tickForum(10.f/60);
@@ -1672,7 +1677,7 @@ for(int page=0;page<650 && p.script==12;++page) {
                p.transition.color==0xffffff);
         assert(p.depthBlur==(line==48?8u:0u));
         int key=line==48?100000:100100;
-        for (int n:{0,8,12,16,20,24,28,30,32,36,40,44,48,52,56,60}) {
+        for (int n:{0,8,11,12,16,18,19,20,23,24,25,28,29,30,32,36,38,40,42,44,48,52,56,60,63}) {
             game.pc.cueTime=Game::windowOut+n;
             game.fade=1;
             phoneFrame(key+n,90);

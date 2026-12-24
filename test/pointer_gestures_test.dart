@@ -91,6 +91,28 @@ void main() {
     },
   );
 
+  testWidgets(
+    'A new contact replaces the idle timeout and cancels stale holds',
+    (tester) async {
+      down(1);
+      up(1);
+      await tester.pump(const Duration(milliseconds: 2800));
+      down(2);
+      move(2, 12, 20);
+      await tester.pump(const Duration(milliseconds: 210));
+      expect(gestures.cursor.value, const Offset(.1, .2));
+      down(3);
+      await tester.pump(const Duration(milliseconds: 450));
+      move(2, 16, 20);
+      up(2);
+      up(3);
+      expect(phases(), ['down', 'up', 'down', 'up']);
+      expect(events[2]['buttons'], kSecondaryMouseButton);
+      await tester.pump(const Duration(seconds: 3));
+      expect(gestures.cursor.value, isNull);
+    },
+  );
+
   testWidgets('A second finger ends a mouse drag without clicking again', (
     tester,
   ) async {

@@ -587,6 +587,32 @@ void main() {
     expect(events.last['phase'], 'up');
   });
 
+  test(
+    'A cancelled mouse binding stays captured until the physical release',
+    () {
+      final current = panel('one', [11]);
+      final events = <InputPacket>[];
+      final router = InputRouter({
+        'MouseLeft': [current.target(11)],
+      }, events.add)..panels = ValueNotifier(current);
+      void pointer(String phase) => router.routePointer({
+        'device': 'mouse',
+        'pointer': 4,
+        'phase': phase,
+        'buttons': 1,
+      });
+      pointer('down');
+      router.panels = null;
+      pointer('move');
+      pointer('up');
+      expect(events.map((e) => e['phase']), ['down', 'cancel']);
+      router.bindings.clear();
+      pointer('down');
+      pointer('up');
+      expect(events.map((e) => e['phase']), ['down', 'cancel', 'down', 'up']);
+    },
+  );
+
   testWidgets(
     'Sidebar edits survive a panel refresh and can be placed on screen',
     (tester) async {

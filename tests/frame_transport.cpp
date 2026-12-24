@@ -1,6 +1,7 @@
 #include "bridge.hpp"
 #include "engine.hpp"
 #include "frame_json.hpp"
+#include "tlv.hpp"
 #include <algorithm>
 #include <array>
 #include <condition_variable>
@@ -21,16 +22,24 @@ namespace fs = std::filesystem;
 namespace {
 void queries(const string &plugin, const string &root) {
     auto call = [&](const char *op, const char *selected) {
-        auto *data = ocha_call(op, root.c_str(), nullptr, selected);
-        assert(data);
-        string value(data);
+        size_t len = 0;
+        auto *data = ocha_call(op, root.c_str(), nullptr, selected, &len);
+        assert(data && len >= 5);
+        TlvReader reader{data, len};
+        auto [tag, payload] = reader.next();
+        assert(reader.offset == reader.length);
+        string copy(payload);
         ocha_release(data);
-        return value;
+        return pair{tag, std::move(copy)};
     };
-    assert(call("catalog_selected", nullptr) == R"({"data":""})");
-    assert(call("formats", "") == R"({"formats":[]})");
-    assert(call("catalog_selected", plugin.c_str()).find("pipeline") != string::npos);
-    assert(call("catalog", nullptr).starts_with(R"({"error":)"));
+    assert(call("catalog_selected", nullptr) == (pair{TlvText, string{}}));
+    auto [fmtTag, fmtBody] = call("formats", "");
+    assert(fmtTag == TlvFormats && fmtBody.size() == 4);
+    TlvReader fmtReader{reinterpret_cast<const uint8_t *>(fmtBody.data()), fmtBody.size()};
+    assert(fmtReader.u32() == 0 && fmtReader.offset == fmtReader.length);
+    auto [catTag, catBody] = call("catalog_selected", plugin.c_str());
+    assert(catTag == TlvText && catBody.find("pipeline") != string::npos);
+    assert(call("catalog", nullptr).first == TlvError);
 }
 
 template <class Run>

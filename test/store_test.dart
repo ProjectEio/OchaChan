@@ -77,6 +77,35 @@ void main() {
   );
 
   test(
+    'Broken and repeated records do not reset the rest of the shelf',
+    () async {
+      SharedPreferences.setMockInitialValues({
+        'ocha.ui.v1': jsonEncode({
+          'items': [
+            item('g-1', 'One'),
+            {'id': 'g-2', 'name': 'Broken', 'entry': 42, 'color': 0},
+            item('g-1', 'Old copy'),
+            {...item('g-3', 'Three').toJson(), 'group': 42, 'favorite': true},
+          ],
+          'sort': ShelfSort.name.name,
+          'haptics': false,
+          'plugins': ['ink'],
+        }),
+      });
+      final store = OchaStore(
+        TestEngine(),
+        preferences: await SharedPreferences.getInstance(),
+      );
+      addTearDown(store.dispose);
+      expect(store.allContainers.map((item) => item.name), ['One', 'Three']);
+      expect(store.allContainers.last.group, isNull);
+      expect(store.allContainers.last.favorite, isTrue);
+      expect(store.sort, ShelfSort.name);
+      expect(store.haptics, isFalse);
+    },
+  );
+
+  test(
     'Unknown preferences leave unrelated settings and valid positions intact',
     () async {
       SharedPreferences.setMockInitialValues({

@@ -48,25 +48,32 @@ class OchaStore extends ChangeNotifier {
       return;
     }
     try {
-      _restore(jsonDecode(saved) as Map<String, dynamic>);
-    } catch (error) {
-      debugPrint('Could not restore UI preferences: $error');
+      if (jsonDecode(saved) case final Map<String, dynamic> state) {
+        _restore(state);
+      }
+    } on FormatException {
+      debugPrint('无法解析本地偏好设置');
     }
   }
 
   void _restore(Map<String, dynamic> state) {
-    if (state['items'] case final List items) {
-      _containers.addAll([
-        for (final item in items.whereType<Map<String, dynamic>>())
-          OchaContainer.fromJson(item),
-      ]);
-    }
     if (state['groups'] case final List groups) {
       _groups.addAll(groups.whereType<String>());
     }
-    final groups = _groups.toSet();
-    for (final container in _containers) {
-      if (!groups.contains(container.group)) container.group = null;
+    final ids = <String>{};
+    if (state['items'] case final List items) {
+      final groups = _groups.toSet();
+      for (final item in items.whereType<Map<String, dynamic>>()) {
+        try {
+          final container = OchaContainer.fromJson(item);
+          if (!ids.add(container.id)) continue;
+          if (!groups.contains(container.group)) container.group = null;
+          _containers.add(container);
+        } on FormatException {
+          // A damaged entry must not hide the other games or reset their settings.
+          continue;
+        }
+      }
     }
     if (state['scope'] case final String saved when tabs.contains(saved)) {
       if (state['fromFolders'] == true) _section = folders;
@@ -75,7 +82,7 @@ class OchaStore extends ChangeNotifier {
     _sort = ShelfSort.values.named(state['sort']) ?? _sort;
     _listMode = state['list'] == true;
     if (state['haptics'] case final bool enabled) haptics = enabled;
-    _restorePlugins(state);
+    _restorePlugins(state, ids);
     coverApi = CoverApi.values.named(state['coverApi']) ?? coverApi;
     if (state['customCoverUrl'] case final String url) customCoverUrl = url;
     _accent.value = OchaAccentPreset.values.named(state['accent']) ?? accent;
@@ -88,7 +95,7 @@ class OchaStore extends ChangeNotifier {
     }
   }
 
-  void _restorePlugins(Map<String, dynamic> state) {
+  void _restorePlugins(Map<String, dynamic> state, Set<String> containers) {
     // Offline and developer-mode filtering can temporarily hide installed plugins.
     // Their preferences never grant permission to load a module.
     if (state['plugins'] case final List enabled) {
@@ -96,7 +103,6 @@ class OchaStore extends ChangeNotifier {
     }
     final scopes = state['pluginScopes'];
     if (scopes is! Map || scopes.isEmpty) return;
-    final containers = _containerIds;
     final automatic = state['includeNew'];
     final include = automatic is List ? automatic.toSet() : const <String>{};
     for (final MapEntry(key: name, value: ids) in scopes.entries) {
@@ -245,13 +251,11 @@ class OchaStore extends ChangeNotifier {
     final current = _containers.firstWhere((c) => c.id == draft.id);
     final name = draft.name.trim();
     if (name.isEmpty) throw ArgumentError('请输入容器名称');
-    var group = draft.group;
+    final group = draft.group;
     if (group != null && !_groups.contains(group)) {
-      if (validateGroup(group) == null) {
-        _groups.add(group);
-      } else {
-        group = null;
-      }
+      final error = validateGroup(group);
+      if (error != null) throw ArgumentError(error);
+      _groups.add(group);
     }
     final previousCover = current.chosenCover;
     current
@@ -376,8 +380,9 @@ class OchaStore extends ChangeNotifier {
   }
 
   void addContainer(OchaContainer item) {
-    final old = _containers.where((c) => c.id == item.id).firstOrNull;
-    if (old != null) {
+    final index = _containers.indexWhere((c) => c.id == item.id);
+    if (index >= 0) {
+      final old = _containers.removeAt(index);
       item.group = old.group;
       item.favorite = old.favorite;
       item.chosenCover ??= old.chosenCover;
@@ -390,13 +395,12 @@ class OchaStore extends ChangeNotifier {
       }
       item.profile = old.profile;
       item.lastOpened = old.lastOpened;
-      _containers.remove(old);
     } else {
       if (_group != null && _group != ungrouped) item.group = _group;
       item.favorite = _section == favorites;
     }
     _containers.insert(0, item);
-    if (old != null || scope == folders) _select(all);
+    if (index >= 0 || scope == folders) _select(all);
     _save();
   }
 

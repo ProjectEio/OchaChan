@@ -177,36 +177,48 @@ class OchaContainer {
   };
 
   factory OchaContainer.fromJson(Map<String, dynamic> map) {
-    return OchaContainer(
-      id: map['id'],
-      name: map['name'],
-      chosenCover: switch (map) {
-        {'coverPath': final String path} when path.isNotEmpty => manualCover(
-          path,
-        ),
-        {'useDefaultCover': true} => defaultCover,
-        _ => null,
-      },
-      automaticCover: switch (map) {
-        {'automaticCover': final String path, 'coverOrigin': 'game'} => (
-          path: path,
-          origin: CoverOrigin.game,
-        ),
-        {'automaticCover': final String path, 'coverOrigin': 'online'} => (
-          path: path,
-          origin: CoverOrigin.online,
-        ),
-        _ => null,
-      },
-      entry: map['entry'],
-      bootTheme:
-          BootSceneTheme.fromId(map['scene']) ?? BootSceneTheme.matchaWave,
-      accentColor: Color(map['color']),
-      group: map['group'],
-      favorite: map['favorite'] ?? false,
-      lastOpened: map['lastOpened'] ?? 0,
-      recognition: _recognition(map['recognition']),
-      profile: ContainerProfile.fromJson(map['profile']),
-    );
+    if (map
+        case {
+          'id': final String id,
+          'name': final String name,
+          'entry': final String entry,
+          'color': final int color,
+        }
+        when id.isNotEmpty) {
+      final group = map['group'];
+      final opened = map['lastOpened'];
+      return OchaContainer(
+        id: id,
+        name: name,
+        entry: entry,
+        bootTheme:
+            BootSceneTheme.fromId(map['scene']) ?? BootSceneTheme.matchaWave,
+        accentColor: Color(color),
+        chosenCover: switch (map) {
+          {'coverPath': final String path} when path.isNotEmpty => manualCover(
+            path,
+          ),
+          {'useDefaultCover': true} => defaultCover,
+          _ => null,
+        },
+        automaticCover: switch (map) {
+          {'automaticCover': final String path, 'coverOrigin': 'game'} => (
+            path: path,
+            origin: CoverOrigin.game,
+          ),
+          {'automaticCover': final String path, 'coverOrigin': 'online'} => (
+            path: path,
+            origin: CoverOrigin.online,
+          ),
+          _ => null,
+        },
+        group: group is String ? group : null,
+        favorite: map['favorite'] == true,
+        lastOpened: opened is int ? opened : 0,
+        recognition: _recognition(map['recognition']),
+        profile: ContainerProfile.fromJson(map['profile']),
+      );
+    }
+    throw const FormatException('容器记录缺少必要信息');
   }
 }

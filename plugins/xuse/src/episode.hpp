@@ -61,6 +61,10 @@ struct Episode {
                 if(v>1000000)return fail(pc,"语音编号无效");
                 voices[pc]=v;
             }
+            if(cd&&op==9){
+                if(v>size||size-v<12)return fail(pc,"转场参数越界");
+                for(int j=0;j<3;++j)effects[pc][j]=int32_t(le(raw+v+4*j));
+            }
             if(cd&&op==0x6c){
                 if(v>size||size-v<20)return fail(pc,"背景操作越界");
                 for(int j=0;j<5;++j)effects[pc][j]=int32_t(le(raw+v+4*j));

@@ -77,7 +77,6 @@ def generate(data):
     for label, signature, fmt, upper in (
         ("tracks", bytes([0, 1, 3, 5, 43, 47, 7, 41, 45]), "<35B", 83),
         ("reels", Struct("<6i").pack(32, 34, 35, 1, 3, 4), "<12i", 38),
-        ("reelOrder", Struct("<6i").pack(0, 1, 4, 3, 5, 2), "<12i", 12),
     ):
         pos = data.find(signature)
         layout = Struct(fmt)

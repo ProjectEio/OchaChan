@@ -210,7 +210,6 @@ struct Pc {
     float panX = 0, panY = 0, panRangeX = 0, panRangeY = 0;
     bool achievements = false;
     int tipGroup = -1, firstTip = 0;
-    bool showNewTips = false;
     vector<u32> recentTips;
     deque<u32> tipQueue;
     void nextNotice() {

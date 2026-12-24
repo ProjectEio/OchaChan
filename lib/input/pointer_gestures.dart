@@ -18,7 +18,7 @@ class PointerGestures {
   final double speed;
   final cursor = ValueNotifier<Offset?>(null);
   final _contacts = <int, Offset>{};
-  Timer? _hold, _idle;
+  Timer? _timer;
   Offset _position = const Offset(.5, .5);
   late Offset _anchor;
   double _scrollMotion = 0;
@@ -59,20 +59,19 @@ class PointerGestures {
       Offset(p.dx / size.width, p.dy / size.height);
 
   void _down(int id, Offset point, Size size) {
+    _timer?.cancel();
     _contacts[id] = point;
     if (_contacts.length > 1) {
-      _hold?.cancel();
       if (_gesture == _Gesture.drag) _send('up');
       _gesture = _gesture == _Gesture.tap ? _Gesture.pair : _Gesture.consumed;
       _scrollMotion = 0;
       return;
     }
 
-    _idle?.cancel();
     _anchor = point;
     _gesture = _Gesture.tap;
     _move(mode == SurfaceMode.mouse ? _fraction(point, size) : _position);
-    _hold = Timer(_delay, () {
+    _timer = Timer(_delay, () {
       if (mode == SurfaceMode.mouse) {
         _gesture = _Gesture.consumed;
         _click(kSecondaryMouseButton);
@@ -83,7 +82,7 @@ class PointerGestures {
   }
 
   void _up(int id) {
-    _hold?.cancel();
+    _timer?.cancel();
     _contacts.remove(id);
     if (_contacts.isNotEmpty) return;
     switch (_gesture) {
@@ -97,7 +96,7 @@ class PointerGestures {
         break;
     }
     _gesture = _Gesture.consumed;
-    _idle = Timer(const Duration(seconds: 3), () => cursor.value = null);
+    _timer = Timer(const Duration(seconds: 3), () => cursor.value = null);
   }
 
   void _motion(int id, Offset point, Size size) {
@@ -114,7 +113,7 @@ class PointerGestures {
     final delta = point - _anchor;
     if (_gesture == _Gesture.tap) {
       if (delta.distance < _slop) return;
-      _hold?.cancel();
+      _timer?.cancel();
       if (mode == SurfaceMode.mouse) {
         _beginDrag();
       } else {
@@ -154,8 +153,7 @@ class PointerGestures {
   }
 
   void reset() {
-    _hold?.cancel();
-    _idle?.cancel();
+    _timer?.cancel();
     if (_gesture == _Gesture.drag) _send('cancel');
     _gesture = _Gesture.consumed;
     _contacts.clear();

@@ -6,14 +6,12 @@ namespace ocha::majiro {
 // only the game's own value table, including on a Windows test host.
 struct Settings {
     string fontName, cacheFace;
-    int cacheHeight = 24, cacheWidth = 12, proportional = 0;
     int textSpeed = 0, autoSpeed = -1;
-    int mode = 0, autoConfig = 0, fastConfig = 0;
+    int mode = 0;
     bool modeChanged = false, ultra = false, fastAllowed = true;
     bool mouse = true, fullscreen = false, joy = true, previousSelection = true;
     bool console = false, clearHistory = false;
     int historyDepth = 0, invalidateDepth = 0;
-    unsigned redraw = 0;
     int pressed = 0, held = 0, debounce = 0, remaining = 0;
     unordered_map<string, Value> values;
 
@@ -47,14 +45,11 @@ struct Settings {
                 a[2].i > 1024)
                 return bad();
             cacheFace = a[0].s;
-            cacheHeight = a[1].i;
-            cacheWidth = a[2].i;
             break;
         case 0x1ec3c6bb:
             if ((n != 1 && n != 2) || a[0].s.size() > 1024)
                 return bad();
             fontName = a[0].s;
-            proportional = n == 2 ? a[1].i : 0;
             break;
         case 0xc5270429:
             if (n)
@@ -90,22 +85,17 @@ struct Settings {
             break;
         case 0x6501cc30: // set_mojispeed
         case 0x6ed38886: // set_autospeed
+            if (n != 1) return bad();
+            (id == 0x6501cc30 ? textSpeed : autoSpeed) = number();
+            break;
         case 0x0ebc053b: // auto_mode_config
         case 0x3eabf498: // fast_mode_config
+            if (n != 1) return bad();
+            break;
         case 0xca30043a: // set_joy
         case 0xf9d94e91: // joy_set_enable
-            if (n != 1)
-                return bad();
-            if (id == 0x6501cc30)
-                textSpeed = number();
-            else if (id == 0x6ed38886)
-                autoSpeed = number();
-            else if (id == 0x0ebc053b)
-                autoConfig = number();
-            else if (id == 0x3eabf498)
-                fastConfig = number();
-            else
-                joy = number() != 0;
+            if (n != 1) return bad();
+            joy = number() != 0;
             break;
         case 0xb7e3e81c:
             if (n > 1)
@@ -199,8 +189,7 @@ struct Settings {
             case 0x6de6cdfc:
                 if (!invalidateDepth)
                     return bad();
-                if (!--invalidateDepth)
-                    ++redraw;
+                --invalidateDepth;
                 break;
             default:
                 return false;

@@ -155,6 +155,22 @@ void main() {
           y: y / 720,
         ),
       );
+      Future<void> press(String label) async {
+        final panel = game.panel.value!;
+        final button = panel.items.singleWhere((item) => item.label == label);
+        for (final phase in [1, 2]) {
+          await game.send(
+            SessionEvent(
+              NativeEvent.input,
+              device: 1,
+              phase: phase,
+              action: button.id,
+              revision: panel.revision,
+            ),
+          );
+        }
+      }
+
       try {
         await frame('title');
         expect(
@@ -181,11 +197,18 @@ void main() {
         await tap(1072, 701);
         await frame('quick-load');
         expect(listEquals(output['dialogue'], output['quick-load']), isTrue);
+        final dialoguePanel = game.panel.value!;
+        await press('自动');
+        await press('快进');
+        expect(game.panel.value, same(dialoguePanel));
         await tap(1238, 701);
         await frame('hidden');
         expect(game.panel.value!.items.single.label, '显示界面');
         expect(listEquals(output['dialogue'], output['hidden']), isFalse);
         await tap(320, 360);
+        await game.send(const SessionEvent(NativeEvent.timer));
+        await frame('manual');
+        expect(listEquals(output['quick-load'], output['manual']), isTrue);
         await tap(890, 701);
         await frame('save');
         await tap(258, 266);

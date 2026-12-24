@@ -84,9 +84,9 @@ struct Banks {
         for(u32 i=0;i<slots;++i){
             // A short final bank can have non-zero reserved bytes after
             // the last occupied descriptor. Its last clip ends at EOF.
-            if(offset==size&&offset!=start)break;
             auto p=header.data()+4+i*16;
             u32 length=le(p),at=le(p+4);
+            if(offset==size&&offset!=start&&(at!=offset||length))break;
             if(le(p+8)||(!length&&le(p+12)))return false;
             if(!at&&!length){tail=true;continue;}
             if(tail||at!=offset||length>size-at||length>(32u<<20))return false;
