@@ -265,15 +265,69 @@ class _PluginSidebarState extends State<PluginSidebar> {
     ];
   }
 
-  List<Widget> _controls(PluginPanel panel) => [
-    for (final item in panel.items)
-      if (item.kind != ControlKind.button || !_edit(item.buttonId).hidden)
+  Widget _controlGroup(
+    PluginPanel panel,
+    String title,
+    String? subtitle,
+    List<PluginControl> items,
+  ) => Padding(
+    padding: const EdgeInsets.only(bottom: 12),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
         Padding(
-          key: ValueKey('row/${item.buttonId}'),
-          padding: const EdgeInsets.symmetric(vertical: 4),
-          child: _control(panel, item),
+          padding: const EdgeInsets.only(bottom: 4),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  title,
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+              ),
+              if (subtitle != null)
+                Text(
+                  subtitle,
+                  style: const TextStyle(fontSize: 12, color: Colors.white54),
+                ),
+            ],
+          ),
         ),
-  ];
+        for (final item in items)
+          if (item.kind != ControlKind.button || !_edit(item.buttonId).hidden)
+            Padding(
+              key: ValueKey('row/${item.buttonId}'),
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: _control(panel, item),
+            ),
+      ],
+    ),
+  );
+
+  List<Widget> _controls(PluginPanel panel) {
+    final global = <PluginControl>[];
+    final container = <PluginControl>[];
+    final other = <PluginControl>[];
+    for (final item in panel.items) {
+      final parts = item.buttonId.split(':');
+      final plugin = parts.length == 3
+          ? widget.store.available.where((p) => p.id == parts[1]).firstOrNull
+          : null;
+      if (plugin != null && plugin.globalConfigIds.contains(item.id)) {
+        global.add(item);
+      } else if (plugin != null &&
+          plugin.containerConfigIds.contains(item.id)) {
+        container.add(item);
+      } else {
+        other.add(item);
+      }
+    }
+    return [
+      if (global.isNotEmpty) _controlGroup(panel, '全局设置', '所有容器共享', global),
+      if (container.isNotEmpty) _controlGroup(panel, '本容器', '单独保存', container),
+      if (other.isNotEmpty) _controlGroup(panel, '游戏控制', '', other),
+    ];
+  }
 
   Widget _content(PluginPanel panel) {
     if (!_open) {

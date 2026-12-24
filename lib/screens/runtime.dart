@@ -42,8 +42,10 @@ Future<void> openContainerStage(
   StageMode mode = StageMode.play,
   Set<OchaPlugin>? scope,
 }) => Navigator.of(context).push<void>(
-  MaterialPageRoute(
-    builder: (_) => RuntimeStageScreen(
+  PageRouteBuilder(
+    transitionDuration: Duration.zero,
+    reverseTransitionDuration: Duration.zero,
+    pageBuilder: (_, _, _) => RuntimeStageScreen(
       container: item,
       store: store,
       mode: mode,
@@ -254,8 +256,18 @@ class _RuntimeStageScreenState extends State<RuntimeStageScreen>
     _enterImmersive();
     HardwareKeyboard.instance.addHandler(_hardware);
     WidgetsBinding.instance.addObserver(this);
-    if (!widget.mode.isolated) unawaited(_start());
-    if (profile.direction != ScreenDirection.auto) {
+    if (!widget.mode.isolated) {
+      final engines = widget.store.available.where(
+        (plugin) =>
+            plugin.kind == PluginKind.engines &&
+            (widget.scope?.contains(plugin) ??
+                widget.store.includes(plugin, widget.container.id)),
+      );
+      _orient(
+        engines.length == 1 ? profile.direction : ScreenDirection.portrait,
+      );
+      unawaited(_start());
+    } else if (profile.direction != ScreenDirection.auto) {
       _orient(profile.direction);
     }
   }
@@ -334,6 +346,7 @@ class _RuntimeStageScreenState extends State<RuntimeStageScreen>
         chosenEngine,
         ...candidates.where((p) => p.kind != PluginKind.engines),
       ];
+      _orient(profile.direction);
       final view = await GameCanvas.open(
         widget.store.engine,
         item.id,
@@ -395,12 +408,20 @@ class _RuntimeStageScreenState extends State<RuntimeStageScreen>
   Future<OchaPlugin?> _pickEngine(
     String title,
     List<OchaPlugin> options,
-  ) async => (await pickEngineSheet(
-    context,
-    options,
-    allowNone: false,
-    title: title,
-  ))?.engine;
+  ) async {
+    _orient(ScreenDirection.portrait);
+    try {
+      final picked = await pickEngineSheet(
+        context,
+        options,
+        allowNone: false,
+        title: title,
+      );
+      return picked?.engine;
+    } finally {
+      if (mounted) _orient(profile.direction);
+    }
+  }
 
   void _showGame() {
     if (!mounted) return;
@@ -467,6 +488,10 @@ class _RuntimeStageScreenState extends State<RuntimeStageScreen>
         ),
       );
       if (yes != true) return;
+    }
+    _game?.setPaused(true);
+    if (_rotated || profile.direction != ScreenDirection.auto) {
+      _orient(ScreenDirection.auto);
     }
     if (mounted) Navigator.pop(context);
   }
@@ -1269,84 +1294,96 @@ class _RuntimeStageScreenState extends State<RuntimeStageScreen>
     );
   }
 
-  Widget _editor() => ConstrainedBox(
-    constraints: BoxConstraints(
-      maxHeight: MediaQuery.sizeOf(context).height * .46,
-    ),
-    child: SingleChildScrollView(
-      padding: EdgeInsets.fromLTRB(14, _collapsed ? 4 : 8, 14, 4),
-      child: SurfaceCard(
-        padding: EdgeInsets.fromLTRB(10, 0, 10, _collapsed ? 0 : 6),
-        radius: 24,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Row(
-              children: [
-                IconButton(
-                  tooltip: _collapsed ? '展开' : '收起',
-                  onPressed: () => setState(() => _collapsed = !_collapsed),
-                  icon: Icon(
-                    _collapsed
-                        ? Icons.expand_more_rounded
-                        : Icons.expand_less_rounded,
-                  ),
-                ),
-                const Expanded(
-                  child: FittedBox(
-                    alignment: Alignment.centerLeft,
-                    fit: BoxFit.scaleDown,
-                    child: Text('控件布局', style: titleStyle),
-                  ),
-                ),
-                IconButton(
-                  tooltip: '重置位置',
-                  onPressed: () => _changePreset(_preset.reset()),
-                  icon: const Icon(Icons.restore_rounded),
-                ),
-                IconButton(
-                  tooltip: '试按',
-                  icon: const Icon(Icons.touch_app_outlined),
-                  onPressed: _toggleTrial,
-                ),
-                _flipBar(),
-                TextButton(onPressed: _finishEditing, child: const Text('完成')),
-              ],
-            ),
-            if (!_collapsed) ...[
-              TouchSelector(
-                preset: _preset.preset,
-                color: widget.store.accent.primary,
-                onChanged: (value) {
-                  if (_haptics) HapticFeedback.selectionClick();
-                  _changePreset(_preset.select(value));
-                },
-              ),
+  Widget _editor() {
+    final size = MediaQuery.sizeOf(context);
+    final landscape =
+        MediaQuery.orientationOf(context) == Orientation.landscape;
+    return ConstrainedBox(
+      constraints: BoxConstraints(
+        maxWidth: landscape ? math.min(size.width * .86, 760) : 680,
+        maxHeight: size.height * (landscape ? .78 : .46),
+      ),
+      child: SingleChildScrollView(
+        padding: EdgeInsets.fromLTRB(14, _collapsed ? 4 : 8, 14, 4),
+        child: SurfaceCard(
+          padding: EdgeInsets.fromLTRB(10, 0, 10, _collapsed ? 0 : 6),
+          radius: 24,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
               Row(
                 children: [
-                  const Text('透明度', style: noteStyle),
-                  Expanded(
-                    child: Slider(
-                      value: _presetOpacity,
-                      min: .25,
-                      max: 1,
-                      onChanged: (value) => setState(() {
-                        if (widget.mode == StageMode.defaults) {
-                          widget.store.setTouchOpacity(value);
-                        } else {
-                          profile.opacity = value;
-                        }
-                      }),
-                      onChangeEnd: (_) => _saveDefaults(),
+                  IconButton(
+                    tooltip: _collapsed ? '展开' : '收起',
+                    onPressed: () => setState(() => _collapsed = !_collapsed),
+                    icon: Icon(
+                      _collapsed
+                          ? Icons.expand_more_rounded
+                          : Icons.expand_less_rounded,
                     ),
                   ),
-                  Text('${(_presetOpacity * 100).round()}%', style: noteStyle),
+                  const Expanded(
+                    child: FittedBox(
+                      alignment: Alignment.centerLeft,
+                      fit: BoxFit.scaleDown,
+                      child: Text('控件布局', style: titleStyle),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: '重置位置',
+                    onPressed: () => _changePreset(_preset.reset()),
+                    icon: const Icon(Icons.restore_rounded),
+                  ),
+                  IconButton(
+                    tooltip: '试按',
+                    icon: const Icon(Icons.touch_app_outlined),
+                    onPressed: _toggleTrial,
+                  ),
+                  _flipBar(),
+                  TextButton(
+                    onPressed: _finishEditing,
+                    child: const Text('完成'),
+                  ),
                 ],
               ),
+              if (!_collapsed) ...[
+                TouchSelector(
+                  preset: _preset.preset,
+                  color: widget.store.accent.primary,
+                  onChanged: (value) {
+                    if (_haptics) HapticFeedback.selectionClick();
+                    _changePreset(_preset.select(value));
+                  },
+                ),
+                Row(
+                  children: [
+                    const Text('透明度', style: noteStyle),
+                    Expanded(
+                      child: Slider(
+                        value: _presetOpacity,
+                        min: .25,
+                        max: 1,
+                        onChanged: (value) => setState(() {
+                          if (widget.mode == StageMode.defaults) {
+                            widget.store.setTouchOpacity(value);
+                          } else {
+                            profile.opacity = value;
+                          }
+                        }),
+                        onChangeEnd: (_) => _saveDefaults(),
+                      ),
+                    ),
+                    Text(
+                      '${(_presetOpacity * 100).round()}%',
+                      style: noteStyle,
+                    ),
+                  ],
+                ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }

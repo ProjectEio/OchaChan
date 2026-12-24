@@ -31,12 +31,22 @@ class _PluginsScreenState extends State<PluginsScreen> {
     );
     if (action == null || !mounted) return;
     final store = widget.store;
+    final installedIds = {for (final plugin in store.available) plugin.id};
     try {
       final path = action.path;
       final id = path == null
           ? await store.engine.install()
           : await store.engine.installPath(path);
-      if (id != null && mounted) await store.reloadPlugins();
+      if (id != null && mounted) {
+        await store.reloadPlugins();
+        if (mounted) {
+          showNotice(
+            context,
+            '${installedIds.contains(id) ? '已覆盖' : '已导入'} $id',
+            aboveDock: true,
+          );
+        }
+      }
     } catch (error) {
       if (mounted)
         showNotice(context, operationError(error, '安装插件'), aboveDock: true);
@@ -63,7 +73,40 @@ class _PluginsScreenState extends State<PluginsScreen> {
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       slivers: [
         SliverPadding(
-          padding: padding,
+          padding: padding.copyWith(bottom: 0),
+          sliver: SliverToBoxAdapter(
+            child: SurfaceCard(
+              radius: 24,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              child: Row(
+                children: [
+                  CircleAvatar(
+                    radius: 22,
+                    backgroundColor: alphaOf(widget.store.accent.primary, .12),
+                    foregroundColor: widget.store.accent.deep,
+                    child: const Icon(Icons.extension_outlined),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('${plugins.length} 个插件', style: titleStyle),
+                        const SizedBox(height: 3),
+                        Text(
+                          '${plugins.where((p) => p.kind == PluginKind.engines).length} 个引擎 · ${plugins.where((p) => p.kind != PluginKind.engines).length} 个功能',
+                          style: noteStyle,
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        SliverPadding(
+          padding: padding.copyWith(top: 12),
           sliver: SliverMainAxisGroup(
             slivers: [
               if (plugins.isEmpty)
@@ -130,49 +173,56 @@ class _PluginsScreenState extends State<PluginsScreen> {
         child: SurfaceCard(
           padding: EdgeInsets.zero,
           radius: 24,
-          child: Semantics(
-            expanded: open,
-            child: ListTile(
-              key: ValueKey(kind),
-              contentPadding: const EdgeInsets.symmetric(
-                horizontal: 18,
-                vertical: 6,
-              ),
-              leading: CircleAvatar(
-                backgroundColor: alphaOf(accent.primary, .1),
-                foregroundColor: accent.deep,
-                child: Icon(
-                  kind == PluginKind.engines
-                      ? Icons.memory_rounded
-                      : Icons.extension_outlined,
+          child: Column(
+            children: [
+              Semantics(
+                expanded: open,
+                child: ListTile(
+                  key: ValueKey(kind),
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 18,
+                    vertical: 6,
+                  ),
+                  leading: CircleAvatar(
+                    backgroundColor: alphaOf(accent.primary, .1),
+                    foregroundColor: accent.deep,
+                    child: Icon(
+                      kind == PluginKind.engines
+                          ? Icons.memory_rounded
+                          : Icons.extension_outlined,
+                    ),
+                  ),
+                  title: Text(kind.label, style: titleStyle),
+                  subtitle: Text('${plugins.length} 个', style: noteStyle),
+                  trailing: filtering
+                      ? null
+                      : AnimatedRotation(
+                          duration: shortMotion,
+                          turns: open ? .5 : 0,
+                          child: const Icon(Icons.expand_more_rounded),
+                        ),
+                  onTap: filtering
+                      ? null
+                      : () {
+                          widget.store.selectionHaptic();
+                          setState(() {
+                            if (!_expanded.add(kind)) _expanded.remove(kind);
+                          });
+                        },
                 ),
               ),
-              title: Text(kind.label, style: titleStyle),
-              subtitle: Text('${plugins.length} 个', style: noteStyle),
-              trailing: filtering
-                  ? null
-                  : AnimatedRotation(
-                      duration: shortMotion,
-                      turns: open ? .5 : 0,
-                      child: const Icon(Icons.expand_more_rounded),
-                    ),
-              onTap: filtering
-                  ? null
-                  : () {
-                      widget.store.selectionHaptic();
-                      setState(() {
-                        if (!_expanded.add(kind)) _expanded.remove(kind);
-                      });
-                    },
-            ),
+              if (open) ...[
+                const Divider(height: 1, indent: 18, endIndent: 18),
+                for (final (index, plugin) in plugins.indexed) ...[
+                  if (index > 0)
+                    const Divider(height: 1, indent: 72, endIndent: 18),
+                  _pluginRow(plugin),
+                ],
+              ],
+            ],
           ),
         ),
       ),
-      if (open)
-        SliverList.builder(
-          itemCount: plugins.length,
-          itemBuilder: (_, index) => _pluginRow(plugins[index]),
-        ),
       const SliverToBoxAdapter(child: SizedBox(height: 10)),
     ];
   }
@@ -183,28 +233,31 @@ class _PluginsScreenState extends State<PluginsScreen> {
     final subtitle = count == 0
         ? 'v${plugin.version}'
         : 'v${plugin.version} · $count 个容器';
-    return Padding(
-      padding: const EdgeInsets.only(top: 6),
-      child: SurfaceCard(
-        padding: EdgeInsets.zero,
+    return ListTile(
+      key: ValueKey(plugin.id),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
+      leading: CircleAvatar(
         radius: 20,
-        child: ListTile(
-          key: ValueKey(plugin.id),
-          contentPadding: const EdgeInsets.symmetric(horizontal: 16),
-          title: Text(plugin.label, style: titleStyle),
-          subtitle: Text(subtitle, style: noteStyle),
-          trailing: const Icon(Icons.chevron_right_rounded),
-          onTap: () {
-            FocusScope.of(context).unfocus();
-            Navigator.of(context).push(
-              MaterialPageRoute<void>(
-                builder: (_) =>
-                    PluginSettingsScreen(store: store, plugin: plugin),
-              ),
-            );
-          },
+        backgroundColor: alphaOf(store.accent.primary, .1),
+        foregroundColor: store.accent.deep,
+        child: Icon(
+          plugin.kind == PluginKind.engines
+              ? Icons.memory_rounded
+              : Icons.extension_outlined,
+          size: 20,
         ),
       ),
+      title: Text(plugin.label, style: titleStyle),
+      subtitle: Text(subtitle, style: noteStyle),
+      trailing: const Icon(Icons.chevron_right_rounded),
+      onTap: () {
+        FocusScope.of(context).unfocus();
+        Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => PluginSettingsScreen(store: store, plugin: plugin),
+          ),
+        );
+      },
     );
   }
 }

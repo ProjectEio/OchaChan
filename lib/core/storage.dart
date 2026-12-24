@@ -478,12 +478,14 @@ class Storage {
     String path, {
     StorePlugin? download,
     bool requireChannel = true,
+    bool replaceExisting = false,
+    bool refreshCatalog = true,
   }) async {
     final source = File(path);
     if (download == null &&
         developerMode &&
         !path.toLowerCase().endsWith('.ocha')) {
-      return install(path);
+      return install(path, replaceExisting: replaceExisting);
     }
     final (proof, payloadOffset) = await verifyPluginFile(
       source,
@@ -494,7 +496,9 @@ class Storage {
     if (download != null) {
       final current = _installed(download.id);
       requireTrust(
-        current == null || download.newerThan(current.version),
+        current == null ||
+            replaceExisting ||
+            download.newerThan(current.version),
         '已安装相同或更新的版本',
       );
     }
@@ -503,22 +507,31 @@ class Storage {
       payloadOffset,
       (archive) => _install(
         (stage) => _stagePackage(archive, stage, proof),
-        replace: download != null,
+        replace: download != null || replaceExisting,
+        refreshCatalog: refreshCatalog,
       ),
     );
   }
 
-  String install(String path, {bool direct = false}) {
+  String install(
+    String path, {
+    bool direct = false,
+    bool replaceExisting = false,
+  }) {
     requireTrust(developerMode, '仅支持已签名的 .ocha 插件');
     if (direct || path.toLowerCase().endsWith(_binaryExt)) {
       return _install(
         (stage) => _stageBinary(path, stage, direct),
         binary: true,
+        replace: replaceExisting,
       );
     }
     return _withInput(
       path,
-      (archive) => _install((stage) => _stagePackage(archive, stage)),
+      (archive) => _install(
+        (stage) => _stagePackage(archive, stage),
+        replace: replaceExisting,
+      ),
     );
   }
 
@@ -526,6 +539,7 @@ class Storage {
     String Function(Directory) prepare, {
     bool binary = false,
     bool replace = false,
+    bool refreshCatalog = true,
   }) {
     final parent = Directory(plugins)..createSync(recursive: true);
     final stage = parent.createTempSync('.plugin-');
@@ -544,7 +558,7 @@ class Storage {
         stage.renameSync(dest.path);
         if (!listed) _save([...ids, id]);
         // The native manifest reader checks package paths before loading.
-        if (!binary) {
+        if (!binary && refreshCatalog) {
           Native.callText('catalog_selected', code: code, enabled: id);
         }
       } catch (_) {
@@ -616,13 +630,26 @@ class Storage {
           output.closeSync();
         }
         try {
-          await installFile(target.path, requireChannel: false);
+          await installFile(
+            target.path,
+            requireChannel: false,
+            refreshCatalog: false,
+          );
           installed++;
         } on Object catch (error) {
           onError?.call(id, error);
         } finally {
           if (target.existsSync()) target.deleteSync();
         }
+      }
+      if (installed > 0) {
+        // Catalog registration is the expensive native step. Register the
+        // complete bundle once instead of once per plugin during first boot.
+        Native.callText(
+          'catalog_selected',
+          code: code,
+          enabled: _ids().join(','),
+        );
       }
       return installed;
     } finally {

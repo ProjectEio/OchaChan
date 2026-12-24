@@ -1,7 +1,7 @@
 part of '../core/models.dart';
 
 enum InputMode {
-  direct('关闭触控'),
+  direct('无屏幕按键'),
   strip('快捷键栏'),
   layout('自定义布局'),
   keyboard('完整键盘'),

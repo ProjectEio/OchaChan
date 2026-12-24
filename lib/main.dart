@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -23,11 +25,6 @@ Future<void> main() async {
     developerMode: preferences.getBool('ocha.developer') ?? false,
   );
   await engine.updates.restore();
-  try {
-    await installBundledPluginsIfNeeded(engine, preferences);
-  } catch (error) {
-    debugPrint('Builtin plugin install failed at startup: $error');
-  }
   List<OchaPlugin> plugins = const [];
   try {
     plugins = await engine.plugins();
@@ -36,6 +33,23 @@ Future<void> main() async {
   }
   final store = OchaStore(engine, preferences: preferences, available: plugins);
   runApp(OchaApp(checkOnLaunch: true, store: store));
+  // Let the first frame appear immediately. The signed bundle is installed
+  // after startup and the catalog refresh makes the plugins available without
+  // forcing users to wait on a blank launch screen.
+  unawaited(_installBuiltinPlugins(engine, preferences, store));
+}
+
+Future<void> _installBuiltinPlugins(
+  Engine engine,
+  SharedPreferences preferences,
+  OchaStore store,
+) async {
+  try {
+    final installed = await installBundledPluginsIfNeeded(engine, preferences);
+    if (installed > 0) await store.reloadPlugins();
+  } catch (error) {
+    debugPrint('Builtin plugin install failed at startup: $error');
+  }
 }
 
 class OchaApp extends StatelessWidget {

@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show setEquals;
 import 'package:material_ui/material_ui.dart';
 
 import '../core/models.dart';
+import '../core/storage.dart';
 import '../core/store.dart';
 import '../core/theme.dart';
 import '../input/button_layout.dart';
@@ -14,6 +15,7 @@ import '../widgets/cover.dart';
 import '../widgets/groups.dart';
 import '../widgets/plugin_page.dart';
 import '../widgets/session_controls.dart';
+import 'container_storage.dart';
 import 'runtime.dart';
 
 enum _CoverAction { choose, automatic, illustration }
@@ -37,6 +39,10 @@ class _ContainerSettingsScreenState extends State<ContainerSettingsScreen> {
   late final draft = OchaContainer.fromJson(widget.item.toJson());
   late final Map<String, dynamic> _original;
   late Set<OchaPlugin> scope = store.scopeOf(draft.id);
+  final _pluginSearch = TextEditingController();
+  String _pluginQuery = '';
+  ContainerStorageSnapshot? _storageSnapshot;
+  bool _storageLoading = false;
   ContainerProfile get profile => draft.profile;
   static bool _sameValue(Object? a, Object? b) {
     if (identical(a, b) || a == b) return true;
@@ -68,14 +74,52 @@ class _ContainerSettingsScreenState extends State<ContainerSettingsScreen> {
   void initState() {
     super.initState();
     _original = widget.item.toJson();
+    unawaited(_loadStorage());
   }
 
   @override
   void dispose() {
+    _pluginSearch.dispose();
     if (draft.chosenCover != widget.item.chosenCover) {
       unawaited(store.engine.covers.discard(draft.chosenCover?.path));
     }
     super.dispose();
+  }
+
+  Future<void> _loadStorage() async {
+    if (_storageLoading) return;
+    if (mounted) setState(() => _storageLoading = true);
+    try {
+      final snapshot = await store.engine.inspectContainerStorage(draft.id);
+      if (mounted) setState(() => _storageSnapshot = snapshot);
+    } catch (error) {
+      if (mounted) showNotice(context, operationError(error, '读取存储'));
+    } finally {
+      if (mounted) setState(() => _storageLoading = false);
+    }
+  }
+
+  Future<void> _openStorage() async {
+    final snapshot =
+        _storageSnapshot ??
+        const ContainerStorageSnapshot(
+          id: '',
+          bytes: 0,
+          files: 0,
+          directories: 0,
+          entries: [],
+        );
+    await Navigator.push<void>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ContainerStorageDetailScreen(
+          store: store,
+          item: draft,
+          initial: snapshot,
+        ),
+      ),
+    );
+    if (mounted) unawaited(_loadStorage());
   }
 
   Future<void> _finish({bool save = false}) async {
@@ -304,7 +348,7 @@ class _ContainerSettingsScreenState extends State<ContainerSettingsScreen> {
       if (!popped) _finish();
     },
     child: DefaultTabController(
-      length: 4,
+      length: 5,
       child: Scaffold(
         appBar: AppBar(
           backgroundColor: OchaPalette.canvas,
@@ -346,7 +390,7 @@ class _ContainerSettingsScreenState extends State<ContainerSettingsScreen> {
                       indicatorWeight: 3,
                       labelStyle: titleStyle.copyWith(fontSize: 15),
                       tabs: [
-                        for (final label in ['通用', '画面', '操控', '插件'])
+                        for (final label in ['通用', '画面', '操控', '插件', '数据'])
                           Tab(
                             child: FittedBox(
                               fit: BoxFit.scaleDown,
@@ -370,6 +414,7 @@ class _ContainerSettingsScreenState extends State<ContainerSettingsScreen> {
                         _display(),
                         _controls(),
                         _plugins(),
+                        _storage(),
                       ],
                     ),
                   ),
@@ -840,25 +885,92 @@ class _ContainerSettingsScreenState extends State<ContainerSettingsScreen> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            '${plugin.label} · 容器配置',
-            style: Theme.of(context).textTheme.titleLarge,
-          ),
+          Text(plugin.label, style: Theme.of(context).textTheme.titleLarge),
           const SizedBox(height: 6),
-          const Text('控件值由运行时侧栏调整，保存后会跟随此容器。', style: noteStyle),
+          Text('${plugin.containerConfigIds.length} 项容器设置', style: noteStyle),
           const SizedBox(height: 12),
           if (values.isEmpty)
-            const Text('尚未保存容器级控件值', style: noteStyle)
+            const Text('尚未保存设置', style: noteStyle)
           else
             for (final entry in values.entries)
               ListTile(
                 contentPadding: EdgeInsets.zero,
-                title: Text('控件 ${entry.key}', style: titleStyle),
+                title: Text('设置 ${entry.key}', style: titleStyle),
                 trailing: Text('${entry.value}', style: noteStyle),
               ),
         ],
       ),
     );
+  }
+
+  Widget _pluginSwitch(OchaPlugin plugin) {
+    final details = <String>[
+      if (plugin.globalConfigIds.isNotEmpty)
+        '全局 ${plugin.globalConfigIds.length}',
+      if (plugin.containerConfigIds.isNotEmpty)
+        '容器 ${plugin.containerConfigIds.length}',
+      'v${plugin.version}',
+    ];
+    return SwitchListTile(
+      contentPadding: EdgeInsets.zero,
+      secondary: Icon(
+        plugin.kind == PluginKind.engines
+            ? Icons.memory_rounded
+            : Icons.extension_outlined,
+      ),
+      title: Text(plugin.label, style: titleStyle),
+      subtitle: Text(details.join(' · '), style: noteStyle),
+      value: scope.contains(plugin),
+      onChanged: (value) => setState(() {
+        if (value) {
+          scope.add(plugin);
+        } else {
+          scope.remove(plugin);
+        }
+      }),
+    );
+  }
+
+  Widget _storage() {
+    final snapshot = _storageSnapshot;
+    final summary = snapshot == null
+        ? '读取中'
+        : snapshot.files == 0
+        ? '暂无文件'
+        : '${snapshot.files} 个文件 · ${formatStorageBytes(snapshot.bytes)}';
+    return _page('storage', [
+      _card([
+        SectionTitle(
+          Icons.storage_rounded,
+          '容器存储',
+          trailing: _storageLoading
+              ? const SizedBox.square(
+                  dimension: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : null,
+        ),
+        const SizedBox(height: 8),
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('游戏文件', style: titleStyle),
+          subtitle: Text(summary, style: noteStyle),
+          trailing: const Icon(Icons.chevron_right_rounded),
+          onTap: _openStorage,
+        ),
+      ]),
+      _card([
+        const Text('数据管理', style: sectionStyle),
+        const SizedBox(height: 4),
+        const Text('这里管理此容器的存档和缓存，不影响容器设置。', style: noteStyle),
+        const SizedBox(height: 8),
+        OutlinedButton.icon(
+          onPressed: _openStorage,
+          icon: const Icon(Icons.folder_open_outlined),
+          label: const Text('查看文件'),
+        ),
+      ]),
+    ]);
   }
 
   Widget _plugins() {
@@ -878,20 +990,33 @@ class _ContainerSettingsScreenState extends State<ContainerSettingsScreen> {
         ? '${selectedEngines.length} 个'
         : selectedEngine?.label ?? '未选择';
 
-    final declared = store.available
-        .where(
-          (p) =>
-              p.globalConfigIds.isNotEmpty || p.containerConfigIds.isNotEmpty,
-        )
+    final query = _pluginQuery.trim().toLowerCase();
+    final matchingFeatures =
+        features.where((p) {
+          if (query.isEmpty) return true;
+          return p.label.toLowerCase().contains(query) ||
+              p.id.toLowerCase().contains(query) ||
+              p.description.toLowerCase().contains(query);
+        }).toList()..sort((a, b) {
+          final enabled = (scope.contains(b) ? 1 : 0).compareTo(
+            scope.contains(a) ? 1 : 0,
+          );
+          return enabled == 0 ? a.label.compareTo(b.label) : enabled;
+        });
+    final enabledFeatures = matchingFeatures.where(scope.contains).toList();
+    final availableFeatures = matchingFeatures.where((p) => !scope.contains(p));
+    final configured = enabledFeatures
+        .where((p) => p.containerConfigIds.isNotEmpty)
         .toList();
     return _page('plugins', [
-      if (declared.isNotEmpty)
+      _card([
+        _option('引擎', engineLabel, () => _pickEngine(engines, selectedEngine)),
+      ]),
+      if (configured.isNotEmpty)
         _card([
-          const Text('容器配置', style: sectionStyle),
+          const SectionTitle(Icons.tune_rounded, '插件设置'),
           const SizedBox(height: 4),
-          const Text('插件通过 ocha_ui 注册控件。容器级数值会随此容器保存。', style: noteStyle),
-          const SizedBox(height: 4),
-          for (final p in declared)
+          for (final p in configured)
             ListTile(
               contentPadding: EdgeInsets.zero,
               leading: Icon(
@@ -901,12 +1026,7 @@ class _ContainerSettingsScreenState extends State<ContainerSettingsScreen> {
               ),
               title: Text(p.label, style: titleStyle),
               subtitle: Text(
-                [
-                  if (p.globalConfigIds.isNotEmpty)
-                    '${p.globalConfigIds.length} 个全局项',
-                  if (p.containerConfigIds.isNotEmpty)
-                    '${p.containerConfigIds.length} 个容器项',
-                ].join(' · '),
+                '${p.containerConfigIds.length} 项 · 已保存 ${store.containerPluginConfig(draft, p.id).length}',
                 style: noteStyle,
               ),
               onTap: () => _showConfig(p),
@@ -922,23 +1042,41 @@ class _ContainerSettingsScreenState extends State<ContainerSettingsScreen> {
                   : null,
             ),
         ]),
-      _card([
-        _option('引擎', engineLabel, () => _pickEngine(engines, selectedEngine)),
-      ]),
       if (features.isNotEmpty)
         _card([
-          const Padding(
-            padding: EdgeInsets.fromLTRB(16, 12, 16, 4),
-            child: Text('功能插件', style: sectionStyle),
+          SectionTitle(
+            Icons.extension_outlined,
+            '功能插件',
+            trailing: Text(
+              '${scope.intersection(features.toSet()).length}',
+              style: noteStyle,
+            ),
           ),
-          for (final p in features)
-            _toggle(p.label, scope.contains(p), (v) {
-              if (v) {
-                scope.add(p);
-              } else {
-                scope.remove(p);
-              }
-            }, hint: p.description),
+          const SizedBox(height: 8),
+          TextField(
+            controller: _pluginSearch,
+            onChanged: (value) => setState(() => _pluginQuery = value),
+            decoration: const InputDecoration(
+              prefixIcon: Icon(Icons.search_rounded),
+              hintText: '搜索插件',
+              isDense: true,
+            ),
+          ),
+          if (enabledFeatures.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            const Text('已启用', style: sectionStyle),
+            for (final p in enabledFeatures) _pluginSwitch(p),
+          ],
+          if (availableFeatures.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            const Text('可添加', style: sectionStyle),
+            for (final p in availableFeatures) _pluginSwitch(p),
+          ],
+          if (matchingFeatures.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 16),
+              child: Text('没有匹配的插件', style: noteStyle),
+            ),
         ]),
     ]);
   }

@@ -73,12 +73,14 @@ class Engine {
 
   Future<List<OchaPlugin>> plugins() => Isolate.run(storage.catalog);
 
-  Future<String?> install() async {
+  Future<String?> install({bool replaceExisting = true}) async {
     final path = await pick(true);
     if (path == null) return null;
     final s = storage;
     try {
-      return await Isolate.run(() => s.installFile(path));
+      return await Isolate.run(
+        () => s.installFile(path, replaceExisting: replaceExisting),
+      );
     } finally {
       await releasePickedFile(path);
     }
@@ -100,9 +102,11 @@ class Engine {
     }
   }
 
-  Future<String> installPath(String path) {
+  Future<String> installPath(String path, {bool replaceExisting = true}) {
     final s = storage;
-    return Isolate.run(() => s.install(path, direct: true));
+    return Isolate.run(
+      () => s.install(path, direct: true, replaceExisting: replaceExisting),
+    );
   }
 
   Future<void> remove(String id) {

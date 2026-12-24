@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../core/models.dart';
@@ -5,245 +7,8 @@ import '../core/storage.dart';
 import '../core/store.dart';
 import '../core/theme.dart';
 import '../widgets/components.dart';
-import '../widgets/cover.dart';
 import '../widgets/groups.dart';
 import '../widgets/settings_list.dart';
-
-class ContainerStorageScreen extends StatefulWidget {
-  const ContainerStorageScreen({super.key, required this.store});
-
-  final OchaStore store;
-
-  @override
-  State<ContainerStorageScreen> createState() => _ContainerStorageScreenState();
-}
-
-class _ContainerStorageScreenState extends State<ContainerStorageScreen> {
-  Map<String, ContainerStorageSnapshot> _snapshots = const {};
-  Object? _error;
-  bool _loading = false;
-
-  OchaStore get store => widget.store;
-
-  @override
-  void initState() {
-    super.initState();
-    _refresh();
-  }
-
-  Future<void> _refresh() async {
-    if (_loading) return;
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-    try {
-      final items = store.allContainers;
-      final snapshots = await Future.wait(
-        items.map((item) => store.engine.inspectContainerStorage(item.id)),
-      );
-      if (!mounted) return;
-      setState(() {
-        _snapshots = {for (final snapshot in snapshots) snapshot.id: snapshot};
-        _loading = false;
-      });
-    } on Object catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _error = error;
-        _loading = false;
-      });
-    }
-  }
-
-  ContainerStorageSnapshot _snapshot(String id) =>
-      _snapshots[id] ??
-      ContainerStorageSnapshot(
-        id: id,
-        bytes: 0,
-        files: 0,
-        directories: 0,
-        entries: const [],
-      );
-
-  Future<void> _open(OchaContainer item) async {
-    await Navigator.push<void>(
-      context,
-      MaterialPageRoute(
-        builder: (_) => ContainerStorageDetailScreen(
-          store: store,
-          item: item,
-          initial: _snapshot(item.id),
-        ),
-      ),
-    );
-    if (mounted) await _refresh();
-  }
-
-  @override
-  Widget build(BuildContext context) => SettingsPage(
-    title: '容器存储',
-    child: ListenableBuilder(
-      listenable: store,
-      builder: (context, _) {
-        final items = [...store.allContainers]
-          ..sort(
-            (a, b) => _snapshot(b.id).bytes.compareTo(_snapshot(a.id).bytes),
-          );
-        final totalBytes = items.fold<int>(
-          0,
-          (sum, item) => sum + _snapshot(item.id).bytes,
-        );
-        final totalFiles = items.fold<int>(
-          0,
-          (sum, item) => sum + _snapshot(item.id).files,
-        );
-        return RefreshIndicator(
-          onRefresh: _refresh,
-          child: ListView(
-            physics: const AlwaysScrollableScrollPhysics(),
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-            children: [
-              SurfaceCard(
-                padding: const EdgeInsets.all(18),
-                radius: 24,
-                child: Row(
-                  children: [
-                    Icon(
-                      Icons.storage_rounded,
-                      size: 32,
-                      color: store.accent.primary,
-                    ),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text('容器数据', style: titleStyle),
-                          const SizedBox(height: 4),
-                          Text(
-                            '${items.length} 个容器 · $totalFiles 个文件',
-                            style: noteStyle,
-                          ),
-                        ],
-                      ),
-                    ),
-                    Text(
-                      formatStorageBytes(totalBytes),
-                      style: Theme.of(context).textTheme.titleLarge,
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 18),
-              Row(
-                children: [
-                  const Expanded(child: Text('按容器管理', style: sectionStyle)),
-                  IconButton(
-                    tooltip: '刷新',
-                    onPressed: _loading ? null : _refresh,
-                    icon: const Icon(Icons.refresh_rounded),
-                  ),
-                ],
-              ),
-              if (_error != null)
-                SurfaceCard(
-                  radius: 20,
-                  padding: const EdgeInsets.all(16),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.error_outline_rounded),
-                      const SizedBox(width: 10),
-                      Expanded(child: Text(operationError(_error!, '读取存储'))),
-                      TextButton(onPressed: _refresh, child: const Text('重试')),
-                    ],
-                  ),
-                )
-              else if (items.isEmpty)
-                const _StorageEmpty()
-              else
-                SurfaceCard(
-                  radius: 24,
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: Column(
-                    children: [
-                      for (final (index, item) in items.indexed) ...[
-                        if (index > 0) const Divider(height: 1, indent: 48),
-                        _ContainerStorageTile(
-                          item: item,
-                          snapshot: _snapshot(item.id),
-                          onTap: () => _open(item),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-              const SizedBox(height: 14),
-              const Text(
-                '容器存储位于应用私有目录。删除文件只会影响对应容器的数据，容器资料和设置会保留。',
-                style: noteStyle,
-              ),
-            ],
-          ),
-        );
-      },
-    ),
-  );
-}
-
-class _StorageEmpty extends StatelessWidget {
-  const _StorageEmpty();
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 42),
-    child: Column(
-      children: [
-        const Icon(
-          Icons.folder_open_outlined,
-          size: 40,
-          color: OchaPalette.muted,
-        ),
-        const SizedBox(height: 12),
-        const Text('还没有容器存储', style: titleStyle),
-        const SizedBox(height: 5),
-        const Text('导入容器后，数据占用会显示在这里', style: noteStyle),
-      ],
-    ),
-  );
-}
-
-class _ContainerStorageTile extends StatelessWidget {
-  const _ContainerStorageTile({
-    required this.item,
-    required this.snapshot,
-    required this.onTap,
-  });
-
-  final OchaContainer item;
-  final ContainerStorageSnapshot snapshot;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) => ListTile(
-    contentPadding: EdgeInsets.zero,
-    leading: ContainerCover(
-      item.bootTheme,
-      id: item.id,
-      coverPath: item.coverPath,
-      radius: 9,
-    ),
-    title: Text(item.name, style: titleStyle),
-    subtitle: Text(
-      snapshot.files == 0
-          ? '暂无存储文件'
-          : '${snapshot.files} 个文件 · ${formatStorageBytes(snapshot.bytes)}',
-      style: noteStyle,
-    ),
-    trailing: const Icon(Icons.chevron_right_rounded),
-    onTap: onTap,
-  );
-}
 
 class ContainerStorageDetailScreen extends StatefulWidget {
   const ContainerStorageDetailScreen({
@@ -266,6 +31,12 @@ class _ContainerStorageDetailScreenState
     extends State<ContainerStorageDetailScreen> {
   late ContainerStorageSnapshot _snapshot = widget.initial;
   bool _loading = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_refresh());
+  }
 
   Future<void> _refresh() async {
     if (_loading) return;
@@ -388,47 +159,145 @@ class _ContainerStorageDetailScreenState
           else
             SurfaceCard(
               radius: 24,
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Column(
-                children: [
-                  for (final (index, entry) in _snapshot.entries.indexed) ...[
-                    if (index > 0) const Divider(height: 1, indent: 44),
-                    ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      leading: Icon(
-                        entry.isDirectory
-                            ? Icons.folder_outlined
-                            : Icons.insert_drive_file_outlined,
-                        color: entry.isDirectory
-                            ? widget.store.accent.deep
-                            : OchaPalette.secondary,
-                      ),
-                      title: Text(
-                        entry.path,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: titleStyle,
-                      ),
-                      subtitle: Text(
-                        entry.isDirectory
-                            ? '文件夹'
-                            : formatStorageBytes(entry.bytes),
-                        style: noteStyle,
-                      ),
-                      trailing: IconButton(
-                        tooltip: entry.isDirectory ? '删除文件夹' : '删除文件',
-                        onPressed: _loading ? null : () => _delete(entry),
-                        icon: const Icon(Icons.delete_outline_rounded),
-                      ),
-                    ),
-                  ],
-                ],
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: _StorageTree(
+                entries: _snapshot.entries,
+                accent: widget.store.accent.deep,
+                enabled: !_loading,
+                onDelete: _delete,
               ),
             ),
         ],
       ),
     ),
   );
+}
+
+class _StorageTreeNode {
+  _StorageTreeNode({required this.name, required this.path});
+
+  final String name;
+  final String path;
+  bool isDirectory = true;
+  int bytes = 0;
+  final children = <String, _StorageTreeNode>{};
+
+  int get totalBytes => isDirectory
+      ? children.values.fold(0, (sum, child) => sum + child.totalBytes)
+      : bytes;
+
+  factory _StorageTreeNode.root(Iterable<ContainerStorageEntry> entries) {
+    final root = _StorageTreeNode(name: '', path: '');
+    for (final entry in entries) {
+      final parts = entry.path.split('/').where((part) => part.isNotEmpty);
+      var current = root;
+      var path = '';
+      final list = parts.toList(growable: false);
+      for (var i = 0; i < list.length; i++) {
+        final part = list[i];
+        path = path.isEmpty ? part : '$path/$part';
+        final child = current.children.putIfAbsent(
+          part,
+          () => _StorageTreeNode(name: part, path: path),
+        );
+        if (i == list.length - 1) {
+          child.isDirectory = entry.isDirectory;
+          child.bytes = entry.bytes;
+        }
+        current = child;
+      }
+    }
+    return root;
+  }
+}
+
+class _StorageTree extends StatelessWidget {
+  const _StorageTree({
+    required this.entries,
+    required this.accent,
+    required this.enabled,
+    required this.onDelete,
+  });
+
+  final List<ContainerStorageEntry> entries;
+  final Color accent;
+  final bool enabled;
+  final Future<void> Function(ContainerStorageEntry) onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    final root = _StorageTreeNode.root(entries);
+    final children = root.children.values.toList()
+      ..sort((a, b) {
+        final directory = (b.isDirectory ? 1 : 0).compareTo(
+          a.isDirectory ? 1 : 0,
+        );
+        return directory == 0 ? a.name.compareTo(b.name) : directory;
+      });
+    return Column(
+      children: [
+        for (final (index, node) in children.indexed) ...[
+          if (index > 0) const Divider(height: 1, indent: 16, endIndent: 16),
+          _node(context, node, 0),
+        ],
+      ],
+    );
+  }
+
+  Widget _node(BuildContext context, _StorageTreeNode node, int depth) {
+    final entry = entries.firstWhere(
+      (item) => item.path == node.path,
+      orElse: () => ContainerStorageEntry(
+        path: node.path,
+        isDirectory: node.isDirectory,
+        bytes: node.bytes,
+        modified: DateTime.fromMillisecondsSinceEpoch(0),
+      ),
+    );
+    final children = node.children.values.toList()
+      ..sort((a, b) {
+        final directory = (b.isDirectory ? 1 : 0).compareTo(
+          a.isDirectory ? 1 : 0,
+        );
+        return directory == 0 ? a.name.compareTo(b.name) : directory;
+      });
+    if (!node.isDirectory) {
+      return ListTile(
+        dense: true,
+        contentPadding: EdgeInsets.only(left: 18 + depth * 18, right: 8),
+        leading: const Icon(Icons.insert_drive_file_outlined),
+        title: Text(node.name, style: titleStyle),
+        subtitle: Text(formatStorageBytes(node.bytes), style: noteStyle),
+        trailing: IconButton(
+          tooltip: '删除文件',
+          onPressed: enabled ? () => onDelete(entry) : null,
+          icon: const Icon(Icons.delete_outline_rounded),
+        ),
+      );
+    }
+    return ExpansionTile(
+      key: ValueKey('storage/${node.path}'),
+      tilePadding: EdgeInsets.only(left: 10 + depth * 18, right: 8),
+      childrenPadding: EdgeInsets.zero,
+      leading: Icon(Icons.folder_outlined, color: accent),
+      title: Text(node.name, style: titleStyle),
+      subtitle: Text(
+        '${children.length} 项 · ${formatStorageBytes(node.totalBytes)}',
+        style: noteStyle,
+      ),
+      trailing: IconButton(
+        tooltip: '删除文件夹',
+        onPressed: enabled ? () => onDelete(entry) : null,
+        icon: const Icon(Icons.delete_outline_rounded),
+      ),
+      children: [
+        for (final (index, child) in children.indexed) ...[
+          if (index > 0) const Divider(height: 1, indent: 46, endIndent: 16),
+          _node(context, child, depth + 1),
+        ],
+      ],
+    );
+  }
 }
 
 String formatStorageBytes(int bytes) {
