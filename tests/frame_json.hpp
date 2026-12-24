@@ -277,16 +277,15 @@ class FrameDecoder {
     }
 };
 
-// Convenience helper for single-Engine tests. Multi-Engine tests or tests that
-// reopen an Engine should use a local FrameDecoder and call reset().
+// Each engine sends deltas. Reopening it starts a new stream, even at the same address.
+inline thread_local std::unordered_map<const Engine *, FrameDecoder> frameDecoders;
+
 inline std::string frameJson(Engine &engine, int64_t sessionId, float dt = 0.0f) {
-    thread_local std::unordered_map<const Engine *, FrameDecoder> decoders;
-    return decoders[&engine].nextJson(engine, sessionId, dt);
+    return frameDecoders[&engine].nextJson(engine, sessionId, dt);
 }
 
 inline void resetFrameJson(const Engine &engine) {
-    thread_local std::unordered_map<const Engine *, FrameDecoder> decoders;
-    decoders.erase(&engine);
+    frameDecoders.erase(&engine);
 }
 
 } // namespace ocha::test

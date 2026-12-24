@@ -44,6 +44,7 @@ struct Game {
             abort();
         }
         if (ready) {
+            ocha::test::resetFrameJson(host);
             host.open(root.string());
             playable.emplace_back(id, root);
             ++results[id].opened;
