@@ -70,6 +70,13 @@ class Engine {
     std::map<void *, std::unique_ptr<ElfModule>> libHandles_;
     Fields fields;
     OchaHost host{};
+    void loadModules(const std::string &code, const std::string *enabled);
+    void bindResources();
+    void bindSession();
+    void bindControls();
+    void notify(OchaNotice notice, const char *value);
+    void setFont(const char *file, std::uint64_t offset, unsigned length);
+    void drawText(bool centered, float x, float y, float size, float maxW, unsigned argb, const char *utf8);
 
     std::vector<InputBindingEntry> bindings_;
     // One-based indices keep pointers valid across vector reallocations.
@@ -96,8 +103,6 @@ class Engine {
 
     OchaEvent surfaceEvent(int type) const noexcept;
     OchaHost *sessionFor(Module *);
-    void loadModules(const std::string &code, const std::string *enabled);
-    void notify(OchaNotice notice, const char *value);
     bool tryEntry(Module *, const detection::Match &, const Fields &);
     Module *selectCandidate(const detection::Scan &, const Fields &);
     void selectRunner(const std::string &path, bool rescan);

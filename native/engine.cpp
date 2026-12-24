@@ -13,6 +13,7 @@
 #include <fstream>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -382,52 +383,74 @@ bool Engine::dispatchInput(const string &code, int phase, float x, float y, int 
     return dispatch(ev);
 }
 
+namespace {
+bool sameDefinition(const PanelControl &stored, const OchaControl &item) {
+    if (item.kind != stored.kind || item.id != stored.id || !item.label || stored.label != item.label ||
+        item.min != stored.min || item.max != stored.max || item.step != stored.step ||
+        item.count != stored.options.size()) return false;
+    if (!item.count) return true;
+    if (!item.options) return false;
+    return equal(stored.options.begin(), stored.options.end(), item.options,
+                 [](const string &saved, const char *label) { return label && saved == label; });
+}
+
+bool validRange(const OchaControl &item) {
+    switch (item.kind) {
+    case OCHA_BUTTON:
+        return !item.count;
+    case OCHA_TOGGLE:
+        return !item.count && item.min == 0 && item.max == 1 && item.step == 1;
+    case OCHA_SLIDER:
+        return !item.count && item.min < item.max;
+    case OCHA_SELECT:
+        return item.options && item.count && item.count <= 128 && item.min == 0 &&
+               item.max == int(item.count) - 1 && item.step == 1;
+    default:
+        return false;
+    }
+}
+
+optional<PanelControl> readControl(const OchaControl &item) {
+    if (item.id <= 0 || !item.label || !*item.label || strlen(item.label) > 1024 || !validRange(item))
+        return nullopt;
+    PanelControl control{item.kind, item.id, item.value, item.min, item.max, item.step, item.label, {}};
+    if (item.kind != OCHA_BUTTON && (!control.accepts(item.value) || !control.accepts(item.max)))
+        return nullopt;
+    control.options.reserve(item.count);
+    for (unsigned i = 0; i < item.count; ++i) {
+        const char *label = item.options[i];
+        if (!label || strlen(label) > 512) return nullopt;
+        control.options.emplace_back(label);
+    }
+    return control;
+}
+} // namespace
+
 int Engine::publishControls(const OchaControl *items, unsigned count) {
     if (count > OCHA_MAX_CONTROLS || (count && !items)) return OCHA_API_ERROR;
-    // A repeated declaration (e.g. from draw) does not allocate or cross the Flutter bridge.
-    bool same = count == controls_.size(), valuesChanged = false;
-    for (unsigned i = 0; same && i < count; ++i) {
-        const auto &a = items[i];
-        const auto &b = controls_[i];
-        same = a.kind == b.kind && a.id == b.id && a.label && a.label == b.label &&
-               a.min == b.min && a.max == b.max && a.step == b.step &&
-               a.count == b.options.size();
-        if (same && a.value != b.value) {
-            if (a.kind != OCHA_BUTTON && !b.accepts(a.value)) return OCHA_API_ERROR;
-            valuesChanged = true;
+    // Declarations repeated on every draw should not allocate or rebuild bindings.
+    if (count == controls_.size() && equal(controls_.begin(), controls_.end(), items, sameDefinition)) {
+        bool changed = false;
+        for (unsigned i = 0; i < count; ++i) {
+            const auto &control = controls_[i];
+            if (control.value == items[i].value) continue;
+            if (control.kind != OCHA_BUTTON && !control.accepts(items[i].value)) return OCHA_API_ERROR;
+            changed = true;
         }
-        for (unsigned j = 0; same && j < a.count; ++j)
-            same = a.options && a.options[j] && a.options[j] == b.options[j];
-    }
-    if (same) {
-        // Keep the existing strings and bindings. Validate all values before committing.
-        if (valuesChanged) {
-            for (unsigned i = 0; i < count; ++i) controls_[i].value = items[i].value;
-            if (!panelChange_) panelChange_ = PanelValues;
-        }
+        if (!changed) return 0;
+        // Only commit after every new value has passed validation.
+        for (unsigned i = 0; i < count; ++i) controls_[i].value = items[i].value;
+        if (!panelChange_) panelChange_ = PanelValues;
         return 0;
     }
+
     vector<PanelControl> next;
     next.reserve(count);
+    unordered_set<int> ids;
     for (unsigned i = 0; i < count; ++i) {
-        const auto &a = items[i];
-        if (a.id <= 0 || !a.label || !*a.label || strlen(a.label) > 1024 ||
-            a.kind < OCHA_BUTTON || a.kind > OCHA_SELECT ||
-            any_of(next.begin(), next.end(), [&](const auto &b) { return b.id == a.id; }))
-            return OCHA_API_ERROR;
-        PanelControl b{a.kind, a.id, a.value, a.min, a.max, a.step, a.label, {}};
-        if (a.kind == OCHA_SELECT) {
-            if (!a.options || !a.count || a.count > 128 || a.min != 0 ||
-                a.max != int(a.count) - 1 || a.step != 1) return OCHA_API_ERROR;
-            for (unsigned j = 0; j < a.count; ++j) {
-                if (!a.options[j] || strlen(a.options[j]) > 512) return OCHA_API_ERROR;
-                b.options.emplace_back(a.options[j]);
-            }
-        } else if (a.count) return OCHA_API_ERROR;
-        if (a.kind == OCHA_TOGGLE && (a.min || a.max != 1 || a.step != 1)) return OCHA_API_ERROR;
-        if (a.kind != OCHA_BUTTON && (!b.accepts(a.value) || !b.accepts(a.max))) return OCHA_API_ERROR;
-        if (a.kind == OCHA_SLIDER && a.min >= a.max) return OCHA_API_ERROR;
-        next.push_back(std::move(b));
+        auto control = readControl(items[i]);
+        if (!control || !ids.insert(control->id).second) return OCHA_API_ERROR;
+        next.push_back(std::move(*control));
     }
     controls_ = std::move(next);
     panelChange_ = PanelChanged;
@@ -678,33 +701,6 @@ void Engine::loadModules(const string &code, const string *enabled) {
     }
 }
 
-void Engine::notify(OchaNotice notice, const char *value) {
-    if (!ocha_notice_name(notice)) return;
-    const char *text = value ? value : "";
-    switch (notice) {
-    case OCHA_NOTICE_ANIMATING:
-        animation_ = string_view(text) == "1";
-        return;
-    case OCHA_NOTICE_MODAL:
-        modal_ = true;
-        return;
-    case OCHA_NOTICE_TIMER: {
-        int ms;
-        const char *end = text + strlen(text);
-        auto [pos, error] = from_chars(text, end, ms);
-        timerMs_ = error == errc{} && pos == end ? clamp(ms, 50, 30000) : 0;
-        return;
-    }
-    case OCHA_NOTICE_OPEN_PLAYER:
-        // Only the selected engine may request its own platform player.
-        if (!startingRunner_ || !ocha_valid_path(text)) return;
-        break;
-    default:
-        break;
-    }
-    notifications_.push_back({notice, text});
-}
-
 Engine::Engine(const string &code, const string *enabled) : libDir_(detectBuiltinLibDir()) {
     loadModules(code, enabled);
     host.abi = OCHA_ABI;
@@ -716,6 +712,12 @@ Engine::Engine(const string &code, const string *enabled) : libDir_(detectBuilti
     host.lib_dir = libDir_.c_str();
     host.view_width = OCHA_LOGICAL_WIDTH;
     host.view_height = OCHA_LOGICAL_HEIGHT;
+    bindResources();
+    bindSession();
+    bindControls();
+}
+
+void Engine::bindResources() {
     host.lib_path = [](void *p, const char *name) -> const char * {
         if (!name) return nullptr;
         auto &e = *static_cast<Engine *>(p);
@@ -748,6 +750,9 @@ Engine::Engine(const string &code, const string *enabled) : libDir_(detectBuilti
     host.list_files = [](void *p, const char *name) -> const char * {
         return detection::listFiles(static_cast<Engine *>(p)->fileIndex_, name);
     };
+}
+
+void Engine::bindSession() {
     host.get_field = [](void *p, OchaField field) -> const char * {
         const char *key = ocha_field_name(field);
         if (!key)
@@ -760,7 +765,7 @@ Engine::Engine(const string &code, const string *enabled) : libDir_(detectBuilti
         if (field == OCHA_FIELD_STAGE)
             return OCHA_API_ERROR;
         const char *key = ocha_field_name(field);
-        if (!key || !value)
+        if (!key || !value || (field == OCHA_FIELD_COVER && *value && !ocha_valid_path(value)))
             return OCHA_API_ERROR;
         static_cast<Engine *>(p)->fields[key] = clean(value);
         return 0;
@@ -768,43 +773,80 @@ Engine::Engine(const string &code, const string *enabled) : libDir_(detectBuilti
     host.notify = [](void *p, OchaNotice notice, const char *value) {
         static_cast<Engine *>(p)->notify(notice, value);
     };
-    host.set_font = [](void *p, const char *absFile, unsigned long long offset, unsigned length) {
-        auto &e = *static_cast<Engine *>(p);
-        if (!absFile || !*absFile || !length) {
-            if (!e.font_.length) return;
-            e.font_ = {};
-        } else {
-            if (e.font_.length == length && e.font_.offset == offset && e.font_.file == absFile)
-                return;
-            e.font_ = {absFile, offset, length};
-        }
-        e.fontChanged_ = true;
+    host.set_font = [](void *p, const char *file, unsigned long long offset, unsigned length) {
+        static_cast<Engine *>(p)->setFont(file, offset, length);
     };
     host.draw_text = [](void *p, int centered, float x, float y, float size, float maxW,
                         unsigned argb, const char *utf8) {
-        auto &e = *static_cast<Engine *>(p);
-        if (!utf8 || !*utf8) return;
-        if (e.textCount_ == e.texts_.size()) {
-            e.texts_.emplace_back();
-            e.textChanged_ = true;
-        }
-        auto &t = e.texts_[e.textCount_++];
-        string filtered;
-        for (auto filter : e.filters_) {
-            if (auto *out = filter(utf8)) {
-                filtered = out;
-                utf8 = filtered.c_str();
-            }
-        }
-        if (t.centered != bool(centered)) { t.changed |= 1; t.centered = centered != 0; }
-        if (t.x != x) { t.changed |= 2; t.x = x; }
-        if (t.y != y) { t.changed |= 4; t.y = y; }
-        if (t.size != size) { t.changed |= 8; t.size = size; }
-        if (t.maxW != maxW) { t.changed |= 16; t.maxW = maxW; }
-        if (t.argb != argb) { t.changed |= 32; t.argb = argb; }
-        if (t.text != utf8) { t.changed |= 64; t.text = utf8; }
-        if (t.changed) e.textChanged_ = true;
+        static_cast<Engine *>(p)->drawText(centered != 0, x, y, size, maxW, argb, utf8);
     };
+}
+
+void Engine::notify(OchaNotice notice, const char *value) {
+    if (!ocha_notice_name(notice)) return;
+    const char *text = value ? value : "";
+    switch (notice) {
+    case OCHA_NOTICE_ANIMATING:
+        animation_ = string_view(text) == "1";
+        return;
+    case OCHA_NOTICE_MODAL:
+        modal_ = true;
+        return;
+    case OCHA_NOTICE_TIMER: {
+        int ms;
+        const char *end = text + strlen(text);
+        auto [pos, error] = from_chars(text, end, ms);
+        timerMs_ = error == errc{} && pos == end ? clamp(ms, 50, 30000) : 0;
+        return;
+    }
+    case OCHA_NOTICE_OPEN_PLAYER:
+        // Only the selected engine may request its own platform player.
+        if (!startingRunner_ || !ocha_valid_path(text)) return;
+        break;
+    default:
+        break;
+    }
+    notifications_.push_back({notice, text});
+}
+
+void Engine::setFont(const char *file, uint64_t offset, unsigned length) {
+    if (!file || !*file || !length) {
+        if (!font_.length) return;
+        font_ = {};
+    } else {
+        if (font_.length == length && font_.offset == offset && font_.file == file) return;
+        font_ = {file, offset, length};
+    }
+    fontChanged_ = true;
+}
+
+void Engine::drawText(bool centered, float x, float y, float size, float maxW, unsigned argb, const char *utf8) {
+    if (!utf8 || !*utf8) return;
+    if (textCount_ == texts_.size()) texts_.emplace_back();
+    auto &row = texts_[textCount_++];
+    string filtered;
+    for (auto filter : filters_) {
+        if (const auto *out = filter(utf8)) {
+            filtered = out;
+            utf8 = filtered.c_str();
+        }
+    }
+    auto update = [&](uint8_t bit, auto &field, const auto &value) {
+        if (field == value) return;
+        row.changed |= bit;
+        field = value;
+    };
+    update(1, row.centered, centered);
+    update(2, row.x, x);
+    update(4, row.y, y);
+    update(8, row.size, size);
+    update(16, row.maxW, maxW);
+    update(32, row.argb, argb);
+    update(64, row.text, utf8);
+    if (row.changed) textChanged_ = true;
+}
+
+void Engine::bindControls() {
     host.bind = [](void *p, const OchaInputBinding *b) -> int {
         if (!b || !b->code)
             return -1;
@@ -925,8 +967,12 @@ bool Engine::tryEntry(Module *m, const detection::Match &match, const Fields &in
         if (m->hasEvents) runner = m;
         return true;
     }
-    // Web verification may populate native fields. Publish only the page.
-    if (rule.page == OCHA_HTML_PARSE) setEntry();
+    // Keep the chosen artwork, but do not publish a native launch entry for a web page.
+    if (rule.page == OCHA_HTML_PARSE) {
+        auto cover = fields.extract("cover");
+        setEntry();
+        if (!cover.empty()) fields.insert(std::move(cover));
+    }
     fields["runtime"] = "Android WebView";
     fields["metadata"] = "local-web/1";
     webRunner_ = true;

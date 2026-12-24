@@ -11,7 +11,9 @@ import 'package:ocha_engine/core/native.dart';
 import 'package:ocha_engine/widgets/game_canvas.dart';
 
 void main() {
-  final root = Directory('local/hoshizora/session');
+  final root = Directory(
+    Platform.environment['OCHA_SCENE_SESSION'] ?? 'local/hoshizora/session',
+  );
   final idFile = File('${root.path}/id');
   testWidgets('Render real scene and navigate its Unity controls', (
     tester,

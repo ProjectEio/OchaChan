@@ -1,7 +1,6 @@
 """Prepare a stable release from verified build outputs. Never uploads or reads GitHub credentials."""
 
 import argparse
-import csv
 import json
 import os
 import re
@@ -10,18 +9,18 @@ import subprocess
 import time
 from pathlib import Path
 
-import signing as sig
-from artifacts import checksums, file_sha256, package_sdk
-from engine_pack import ALL_ENGINES, ROOT, read_manifest
+if __package__:
+    from . import signing as sig
+    from .artifacts import checksums, file_sha256, package_sdk
+else:
+    import signing as sig
+    from artifacts import checksums, file_sha256, package_sdk
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def metadata(path, version):
     return {'size': path.stat().st_size, 'sha256': file_sha256(path), 'version': version}
-
-
-def write_checksums(folder):
-    paths = sorted(p for p in folder.iterdir() if p.name != 'SHA256SUMS.txt')
-    (folder / 'SHA256SUMS.txt').write_bytes(checksums(paths))
 
 
 def sign_channel(channel, root, dest):
@@ -57,49 +56,26 @@ def prepare(keys, root, previous, output):
     models = (ROOT / 'lib/core/models.dart').read_text(encoding='utf8')
     if f"const appVersion = '{version}';" not in models or f'const appBuild = {code};' not in models:
         raise ValueError('Flutter version mismatch')
-    if previous and int(code) <= previous['app']['build']:
+    if int(code) <= previous['app']['build']:
         raise ValueError('Build code must increase')
     check_apk(keys, version, code)
     app = output / 'app'
-    plugins = output / 'plugins'
     app.mkdir(parents=True)
-    plugins.mkdir()
     shutil.copyfile(ROOT / 'dist/Ocha.apk', app / 'Ocha.apk')
     package_sdk(ROOT, app / 'sdk.zip', signing=True)
-    key = sig.private(keys / 'official.key')
-    certificate = json.loads((keys / 'official.cert').read_bytes())
-    revoked = previous['revoked'] if previous else []
-    entries = []
-    with (plugins / 'plugins.csv').open('w', encoding='utf-8-sig', newline='') as f:
-        writer = csv.writer(f)
-        writer.writerow(['插件包', '类型', '显示名称', '版本', '支持范围', 'SHA-256'])
-        for plugin in ALL_ENGINES:
-            _, manifest = read_manifest(plugin)
-            path = plugins / (plugin + '.ocha')
-            raw = (ROOT / 'dist/engines' / (plugin + '.zip')).read_bytes()
-            blob = sig.pack(raw, key, certificate, sig.public(root))
-            info = sig.unpack(blob, sig.public(root), revoked)
-            if info['id'] != plugin or info['version'] != manifest['version']:
-                raise ValueError(f'Stale plugin {plugin}')
-            path.write_bytes(blob)
-            item = dict(metadata(path, info['version']), id=plugin, kind=info['kind'],
-                        abi=info['abi'], serial=info['serial'], name=manifest['name'],
-                        description=manifest.get('description', ''))
-            entries.append(item)
-            writer.writerow([path.name, '引擎插件' if info['kind'] == 'engine' else '功能插件',
-                             item['name'], item['version'], item['description'], item['sha256']])
-    channel = {'tag': 'v' + version, 'revoked': revoked, 'plugins': entries,
-               'app': dict(metadata(app / 'Ocha.apk', version), id='dev.ocha', build=int(code))}
-    sign_channel(channel, root, plugins / 'channel.json')
-    write_checksums(app)
-    write_checksums(plugins)
-    print(f'Prepared {version}+{code} and {len(entries)} signed plugins in {output}')
+    # The first public client still reads the v1.0.0 plugin list from this
+    # channel. New store indexes and binaries have their own release cycle.
+    channel = dict(previous, app=dict(metadata(app / 'Ocha.apk', version),
+                                     id='dev.ocha', build=int(code)))
+    sign_channel(channel, root, output / 'channel.json')
+    (app / 'SHA256SUMS.txt').write_bytes(checksums([app / 'Ocha.apk', app / 'sdk.zip']))
+    print(f'Prepared {version}+{code} in {output}')
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output', type=Path)
-    parser.add_argument('--previous', type=Path, help='Current channel.json from plugin repository')
+    parser.add_argument('--previous', type=Path, required=True, help='Current channel.json from plugin repository')
     parser.add_argument('--refresh', action='store_true', help='Only renew the signed channel')
     parser.add_argument('--revoke', action='append', default=[], help='Permanently revoke this serial')
     args = parser.parse_args()
@@ -108,13 +84,11 @@ if __name__ == '__main__':
     root = sig.private(keys / 'root.key')
     if anchor != sig.public(root) or anchor not in (ROOT / 'lib/core/release_key.dart').read_text():
         raise ValueError('Wrong trust anchor')
-    old = sig.verify('channel', json.loads(args.previous.read_bytes()), anchor) if args.previous else None
+    old = sig.verify('channel', json.loads(args.previous.read_bytes()), anchor)
     if args.refresh or args.revoke:
-        if not old or not all(re.fullmatch('[0-9a-f]{32}', value) for value in args.revoke):
+        if not all(re.fullmatch('[0-9a-f]{32}', value) for value in args.revoke):
             parser.error('Supply --previous and use 32-character lowercase hex serials')
         old['revoked'] = sorted(set(old['revoked']) | set(args.revoke))
         sign_channel(old, root, args.output)
     else:
-        if not old and 'version: 1.0.0+10000' not in (ROOT / 'pubspec.yaml').read_text():
-            parser.error('Supply --previous to preserve existing revocations')
         prepare(keys, root, old, args.output)

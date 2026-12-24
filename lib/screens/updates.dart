@@ -3,9 +3,9 @@ import 'package:material_ui/material_ui.dart';
 import '../core/models.dart';
 import '../core/store.dart';
 import '../core/theme.dart';
-import '../core/trust.dart';
 import '../core/updates.dart';
 import '../widgets/components.dart';
+import '../widgets/settings_list.dart';
 
 Future<void> showAppUpdate(BuildContext context, Updates updates) =>
     showDialog<void>(
@@ -41,7 +41,7 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
         setState(() => error = '请在系统设置中允许 $appName 安装应用，再返回重试。');
       }
     } catch (e) {
-      if (mounted) setState(() => error = errorMessage(e, '更新失败，请稍后重试'));
+      if (mounted) setState(() => error = operationError(e, '更新应用'));
     } finally {
       if (mounted) setState(() => progress = null);
     }
@@ -95,13 +95,13 @@ class UpdateSettings extends StatefulWidget {
 class _UpdateSettingsState extends State<UpdateSettings> {
   bool busy = false;
 
-  Future<void> _run(Future<void> Function() action, String failure) async {
+  Future<void> _run(Future<void> Function() action, String actionName) async {
     if (busy) return;
     setState(() => busy = true);
     try {
       await action();
     } catch (e) {
-      if (mounted) showNotice(context, errorMessage(e, failure));
+      if (mounted) showNotice(context, operationError(e, actionName));
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -112,8 +112,8 @@ class _UpdateSettingsState extends State<UpdateSettings> {
     if (!mounted) return;
     final updates = widget.store.engine.updates;
     if (updates.available) return showAppUpdate(context, updates);
-    showNotice(context, updates.error ?? '已是最新版本，证书吊销列表已更新');
-  }, '检查更新失败');
+    showNotice(context, updates.error ?? (isPreview ? '吊销列表已更新' : '已是最新版本'));
+  }, '检查更新');
 
   Future<void> _toggle(bool enabled) async {
     if (enabled) {
@@ -121,7 +121,7 @@ class _UpdateSettingsState extends State<UpdateSettings> {
         context: context,
         builder: (ctx) => AlertDialog(
           title: const Text('开启开发者模式？'),
-          content: const Text('未签名的本地插件可以读写应用内的全部数据。请只加载可信文件。商店插件仍需验证签名。'),
+          content: const Text('未签名的本地插件可以读写应用内的全部数据。请只加载可信文件。工坊下载始终验签。'),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx, false),
@@ -136,246 +136,44 @@ class _UpdateSettingsState extends State<UpdateSettings> {
       );
       if (!mounted || ok != true) return;
     }
-    await _run(() => widget.store.setDeveloperMode(enabled), '无法切换开发者模式');
+    await _run(() => widget.store.setDeveloperMode(enabled), '切换开发者模式');
   }
 
   @override
   Widget build(BuildContext context) {
     final service = widget.store.engine.updates;
     final channel = service.channel;
-    return SurfaceCard(
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-      child: Column(
-        children: [
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: const Icon(Icons.system_update_rounded),
-            title: const Text('检查更新', style: titleStyle),
-            subtitle: Text(
-              service.error ??
-                  (channel == null
-                      ? '应用版本与插件证书'
-                      : 'v$appVersion · 已验证吊销列表（${channel.revoked.length} 项）'),
-              style: noteStyle,
-            ),
-            trailing: busy
-                ? const SizedBox.square(
-                    dimension: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.chevron_right_rounded),
-            onTap: busy ? null : _check,
-          ),
-          const Divider(height: 1),
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            secondary: const Icon(Icons.code_rounded),
-            title: const Text('开发者模式', style: titleStyle),
-            subtitle: Text(
-              widget.store.engine.developerMode
-                  ? '允许手动加载未签名的本地插件'
-                  : '仅加载证书有效的签名插件',
-              style: noteStyle,
-            ),
-            value: widget.store.engine.developerMode,
-            onChanged: busy ? null : _toggle,
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class PluginMarket extends StatefulWidget {
-  const PluginMarket({super.key, required this.store});
-  final OchaStore store;
-  @override
-  State<PluginMarket> createState() => _PluginMarketState();
-}
-
-class _PluginMarketState extends State<PluginMarket> {
-  final _search = TextEditingController();
-  PluginKind kind = PluginKind.engines;
-  ({String? plugin, double progress})? _operation;
-  bool get busy => _operation != null;
-
-  Future<void> _update({Listing? install}) async {
-    if (busy) return;
-    void report(double value) {
-      if (mounted)
-        setState(() => _operation = (plugin: install?.id, progress: value));
-    }
-
-    report(0);
-    final store = widget.store;
-    try {
-      if (install == null) {
-        await store.checkUpdates();
-        return;
-      }
-      final id = await store.engine.download(install, report);
-      await store.reloadPlugins(installed: id);
-      if (mounted) showNotice(context, '${install.name} 已验证并安装');
-    } catch (e) {
-      final message = install == null ? '无法刷新插件商店' : '插件安装失败';
-      if (mounted) showNotice(context, errorMessage(e, message));
-    } finally {
-      if (mounted) setState(() => _operation = null);
-    }
-  }
-
-  Widget _listing(Listing item, String? installedVersion) {
-    final current = installedVersion == item.version;
-    final progress = _operation?.plugin == item.id
-        ? _operation?.progress
-        : null;
-    final label = switch (installedVersion) {
-      _ when progress != null => '${(progress * 100).floor()}%',
-      null => '安装',
-      _ when current => '已安装',
-      _ => '更新',
-    };
-    return SurfaceCard(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(item.name, style: titleStyle),
-                    const SizedBox(height: 4),
-                    Text(
-                      'v${item.version} · ${(item.size / 1024).ceil()} KB',
-                      style: noteStyle,
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              FilledButton.tonal(
-                onPressed: current || busy
-                    ? null
-                    : () => _update(install: item),
-                child: Text(label),
-              ),
-            ],
-          ),
-          if (item.description.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            Text(item.description, style: noteStyle),
-          ],
-          if (progress != null) LinearProgressIndicator(value: progress),
-        ],
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final service = widget.store.engine.updates;
-    final channel = service.channel;
-    final query = _search.text.trim().toLowerCase();
-    final counts = <String, int>{};
-    final selected = <Listing>[];
-    for (final item in channel?.available ?? const <Listing>[]) {
-      counts.update(item.kind, (count) => count + 1, ifAbsent: () => 1);
-      if (item.kind == kind.id &&
-          matchesPlugin(query, item.id, item.name, item.description)) {
-        selected.add(item);
-      }
-    }
-    final installed = {for (final p in widget.store.available) p.id: p.version};
-    return PopScope(
-      canPop: !busy,
-      child: Scaffold(
-        appBar: AppBar(
-          title: const Text('插件商店'),
-          actions: [
-            IconButton(
-              onPressed: busy ? null : _update,
-              tooltip: '刷新商店与证书',
-              icon: const Icon(Icons.refresh_rounded),
-            ),
-          ],
+    return SettingsGroup('更新与安全', [
+      ListTile(
+        contentPadding: EdgeInsets.zero,
+        leading: const Icon(Icons.system_update_rounded),
+        title: const Text(isPreview ? '更新吊销列表' : '检查更新', style: titleStyle),
+        subtitle: Text(
+          service.error ??
+              (channel == null
+                  ? '联网获取最新吊销列表'
+                  : 'v$displayVersion · 已验证吊销列表（${channel.revoked.length} 项）'),
+          style: noteStyle,
         ),
-        body: SafeArea(
-          child: Align(
-            alignment: Alignment.topCenter,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 680),
-              child: Column(
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        SearchBox(
-                          hint: '搜索名称、引擎或格式',
-                          onChanged: (_) => setState(() {}),
-                          controller: _search,
-                        ),
-                        const SizedBox(height: 12),
-                        Wrap(
-                          spacing: 8,
-                          children: [
-                            for (final option in PluginKind.values)
-                              ChoiceChip(
-                                label: Text(
-                                  '${option.label}  ${counts[option.id] ?? 0}',
-                                ),
-                                selected: kind == option,
-                                onSelected: (_) =>
-                                    setState(() => kind = option),
-                              ),
-                          ],
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          service.error ?? '安装前自动验证签名、证书及吊销状态',
-                          style: noteStyle,
-                        ),
-                        if (_operation case (plugin: null, progress: _))
-                          const LinearProgressIndicator(),
-                      ],
-                    ),
-                  ),
-                  Expanded(
-                    child: selected.isEmpty
-                        ? Center(
-                            child: Text(switch (channel) {
-                              null => '请联网刷新插件商店',
-                              _ when query.isEmpty => '暂无此类插件',
-                              _ => '没有匹配的插件',
-                            }, style: noteStyle),
-                          )
-                        : ListView.separated(
-                            padding: const EdgeInsets.fromLTRB(16, 10, 16, 28),
-                            itemCount: selected.length,
-                            separatorBuilder: (_, _) =>
-                                const SizedBox(height: 10),
-                            itemBuilder: (_, i) {
-                              final item = selected[i];
-                              return _listing(item, installed[item.id]);
-                            },
-                          ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
+        trailing: busy
+            ? const SizedBox.square(
+                dimension: 18,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            : const Icon(Icons.chevron_right_rounded),
+        onTap: busy ? null : _check,
       ),
-    );
-  }
-
-  @override
-  void dispose() {
-    _search.dispose();
-    super.dispose();
+      SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        secondary: const Icon(Icons.code_rounded),
+        title: const Text('开发者模式', style: titleStyle),
+        subtitle: Text(
+          widget.store.engine.developerMode ? '允许手动加载未签名的本地插件' : '仅允许安装已签名的插件',
+          style: noteStyle,
+        ),
+        value: widget.store.engine.developerMode,
+        onChanged: busy ? null : _toggle,
+      ),
+    ]);
   }
 }

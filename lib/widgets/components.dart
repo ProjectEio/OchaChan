@@ -1,35 +1,15 @@
-import 'dart:io';
-
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/models.dart';
 import '../core/theme.dart';
 
-String errorMessage(Object error, String action) => switch (error) {
-  FormatException(:final message) || StateError(:final message) => message,
-  PlatformException(:final message?) => message,
-  SocketException() || HttpException() => '网络连接失败，请稍后重试',
-  FileSystemException() => '无法读写文件，请检查文件权限和剩余空间',
-  _ => action,
-};
-
-void showNotice(BuildContext context, String text, {bool aboveDock = false}) {
-  ScaffoldMessenger.of(context)
-    ..hideCurrentSnackBar()
-    ..showSnackBar(
-      SnackBar(
-        margin: aboveDock ? const EdgeInsets.fromLTRB(20, 0, 20, 94) : null,
-        content: Text(text),
-      ),
-    );
-}
+export 'notice.dart';
 
 class RoundAction extends StatelessWidget {
   const RoundAction(this.icon, this.label, this.onTap, {super.key});
   final IconData icon;
   final String label;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
   @override
   Widget build(BuildContext context) => IconButton.filled(
     tooltip: label,
@@ -244,7 +224,7 @@ class OchaDock extends StatelessWidget {
   static const tabs = [
     ('容器', Icons.dashboard_rounded),
     ('插件', Icons.extension_rounded),
-    ('模块', Icons.memory_rounded),
+    ('工坊', Icons.storefront_rounded),
     ('设置', Icons.settings_rounded),
   ];
 

@@ -8,8 +8,8 @@ import 'cover_files.dart';
 import 'document.dart';
 import 'manifest.dart';
 import 'native.dart';
+import 'plugin_index.dart';
 import 'storage.dart';
-import 'trust.dart';
 import 'updates.dart';
 
 typedef GameSelection = ({
@@ -44,6 +44,7 @@ class Engine {
     updates.base,
     developerMode: developerMode,
     channel: updates.channel,
+    revoked: updates.revoked,
   );
 
   Future<String?> pick(bool plugin) async {
@@ -86,13 +87,13 @@ class Engine {
   }
 
   Future<String> download(
-    Listing listing,
+    StorePlugin listing,
     void Function(double) progress,
   ) async {
     final file = await updates.downloadPlugin(listing, progress);
     try {
       final s = storage;
-      requireTrust(s.channel?.available.contains(listing) == true, '商店已更新，请刷新');
+      updates.requireListed(listing);
       return await Isolate.run(
         () => s.installFile(file.path, download: listing),
       );
@@ -171,9 +172,9 @@ class Engine {
     Iterable<String> enabled,
   ) async {
     final s = storage, ids = enabled.toList();
-    final verified = await Isolate.run(() => s.sessionPlugins(ids));
+    final selected = await Isolate.run(() => s.sessionPlugins(ids));
     final session = NativeSession();
-    final result = await session.open(s.code, s.game(id), verified);
+    final result = await session.open(s.code, s.game(id), selected);
     return (session, result);
   }
 }

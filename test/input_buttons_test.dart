@@ -239,6 +239,51 @@ void main() {
     },
   );
 
+  test(
+    'Overlay validation checks coordinates, names and direction mappings',
+    () {
+      final pad = <String, dynamic>{
+        'id': 'pad',
+        'x': 0,
+        'y': .5,
+        'label': '方向',
+        'pad': 'arrows',
+      };
+      final parsed = OverlayKey.parse({
+        ...pad,
+        'landscape': [.2, .3],
+        'directions': {
+          'up': ['KeyW'],
+        },
+      });
+      expect(parsed.landscape, const Offset(.2, .3));
+      expect(parsed.directions['up'], ['KeyW']);
+      for (final changed in <Map<String, dynamic>>[
+        {
+          'landscape': [1.1, .2],
+        },
+        {
+          'landscape': [double.nan, 0],
+        },
+        {'landscape': null},
+        {
+          'directions': {
+            'bad': ['KeyW'],
+          },
+        },
+        {
+          'directions': ['KeyW'],
+        },
+        {'label': '  '},
+      ]) {
+        expect(
+          () => OverlayKey.parse({...pad, ...changed}),
+          throwsFormatException,
+        );
+      }
+    },
+  );
+
   test('Invalid saved fields do not erase other controls and mappings', () {
     final profile = ContainerProfile.fromJson({
       'bindings': {

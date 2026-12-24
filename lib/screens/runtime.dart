@@ -344,7 +344,7 @@ class _RuntimeStageScreenState extends State<RuntimeStageScreen>
     } catch (error) {
       if (!mounted) return;
       setState(() {
-        _launchMessage = errorMessage(error, '无法启动游戏，请检查引擎和游戏文件');
+        _launchMessage = operationError(error, '启动游戏');
       });
     }
   }

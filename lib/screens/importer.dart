@@ -8,6 +8,7 @@ import '../core/storage.dart';
 import '../core/store.dart';
 import '../core/theme.dart';
 import '../widgets/components.dart';
+import '../widgets/cover.dart';
 
 class ImporterSheet extends StatefulWidget {
   const ImporterSheet({super.key, required this.store});
@@ -21,6 +22,8 @@ class _ImporterSheetState extends State<ImporterSheet> {
   TextEditingController? _path;
   GameSelection? _selection;
   String? _error;
+  String? _cover;
+  late final _covers = widget.store.engine.covers;
   ImportProgress? _progress;
   bool get _loading => _progress != null;
 
@@ -61,11 +64,13 @@ class _ImporterSheetState extends State<ImporterSheet> {
 
   void _clear() {
     unawaited(_selection?.release?.call());
+    unawaited(_covers.discard(_cover));
+    _cover = null;
     _selection = null;
     _error = null;
   }
 
-  Future<void> _run(Future<void> Function() task, String failure) async {
+  Future<void> _run(Future<void> Function() task, String action) async {
     if (_loading) return;
     setState(() {
       _progress = (
@@ -78,7 +83,7 @@ class _ImporterSheetState extends State<ImporterSheet> {
     try {
       await task();
     } catch (error) {
-      _error = errorMessage(error, failure);
+      _error = operationError(error, action);
     } finally {
       if (mounted) {
         setState(() => _progress = null);
@@ -103,20 +108,37 @@ class _ImporterSheetState extends State<ImporterSheet> {
             p.id,
       ],
     );
-  }, '无法读取文件，请检查文件格式');
+  }, '读取游戏文件');
+
+  Future<void> _chooseCover() => _run(() async {
+    final path = await _covers.pick();
+    if (path == null) return;
+    unawaited(_covers.discard(_cover));
+    _cover = path;
+  }, '读取封面');
+
+  String get _coverLabel {
+    if (_cover != null) return '手动选择';
+    return widget.store.coverEndpoint == null ? '使用游戏封面或默认封面' : '无游戏封面时使用随机插画';
+  }
 
   Future<void> _confirm(GamePreview preview) => _run(() async {
     final engine = widget.store.engine;
     final game = await engine.importGame(preview, onProgress: _report);
-    if (!mounted) {
+    if (!mounted || ModalRoute.of(context)?.isCurrent != true) {
       await engine.discard(game['id']!);
       return;
     }
     Navigator.pop(
       context,
-      OchaContainer.fromImport(game, widget.store.accent.primary),
+      OchaContainer.fromImport(
+        game,
+        widget.store.accent.primary,
+        cover: _cover,
+      ),
     );
-  }, '导入失败，请检查游戏文件');
+    _cover = null;
+  }, '导入游戏文件');
 
   String _hint(GamePreview preview) {
     if (preview.engine?.name case final engine?) {
@@ -198,6 +220,36 @@ class _ImporterSheetState extends State<ImporterSheet> {
           ),
           const SizedBox(height: 4),
           Text(_hint(preview), style: noteStyle),
+          const SizedBox(height: 12),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: _cover == null
+                ? const Icon(Icons.add_photo_alternate_outlined)
+                : SizedBox(
+                    width: 42,
+                    child: ContainerCover(
+                      BootSceneTheme.matchaWave,
+                      id: 'import',
+                      radius: 6,
+                      coverPath: _cover,
+                    ),
+                  ),
+            title: Text(_cover == null ? '选择封面' : '更换封面', style: titleStyle),
+            subtitle: Text(_coverLabel, style: noteStyle),
+            trailing: _cover == null
+                ? const Icon(Icons.chevron_right_rounded)
+                : IconButton(
+                    tooltip: '恢复自动封面',
+                    onPressed: _loading
+                        ? null
+                        : () {
+                            unawaited(_covers.discard(_cover));
+                            setState(() => _cover = null);
+                          },
+                    icon: const Icon(Icons.close_rounded),
+                  ),
+            onTap: _loading ? null : _chooseCover,
+          ),
           if (_progress case final progress?) ...[
             const SizedBox(height: 12),
             _indicator(progress),

@@ -16,6 +16,8 @@ import '../widgets/groups.dart';
 import '../widgets/session_controls.dart';
 import 'runtime.dart';
 
+enum _CoverAction { choose, automatic, illustration }
+
 class ContainerSettingsScreen extends StatefulWidget {
   const ContainerSettingsScreen({
     super.key,
@@ -35,15 +37,17 @@ class ContainerSettingsScreen extends StatefulWidget {
 class _ContainerSettingsScreenState extends State<ContainerSettingsScreen> {
   OchaStore get store => widget.store;
   late final draft = OchaContainer.fromJson(widget.item.toJson());
+  late final String _original;
   late Set<OchaPlugin> scope = store.scopeOf(draft.id);
   ContainerProfile get profile => draft.profile;
   bool get _dirty =>
-      !setEquals(scope, store.scopeOf(draft.id)) ||
-      jsonEncode(widget.item) != jsonEncode(draft);
+      _original != jsonEncode(draft) ||
+      !setEquals(scope, store.scopeOf(draft.id));
 
   @override
   void initState() {
     super.initState();
+    _original = jsonEncode(draft);
     if (widget.initialPlan case final plan?) {
       draft.profile = plan.create()..recordHistory = profile.recordHistory;
       scope = store.available.toSet();
@@ -52,8 +56,8 @@ class _ContainerSettingsScreenState extends State<ContainerSettingsScreen> {
 
   @override
   void dispose() {
-    if (draft.coverPath != widget.item.coverPath) {
-      unawaited(store.engine.covers.discard(draft.coverPath));
+    if (draft.chosenCover != widget.item.chosenCover) {
+      unawaited(store.engine.covers.discard(draft.chosenCover?.path));
     }
     super.dispose();
   }
@@ -139,7 +143,7 @@ class _ContainerSettingsScreenState extends State<ContainerSettingsScreen> {
   }
 
   Future<void> _cover() async {
-    final replace = await showOchaSheet<bool>(
+    final action = await showOchaSheet<_CoverAction>(
       context,
       Builder(
         builder: (ctx) => Column(
@@ -148,32 +152,44 @@ class _ContainerSettingsScreenState extends State<ContainerSettingsScreen> {
             ListTile(
               leading: const Icon(Icons.image_outlined),
               title: const Text('更换封面'),
-              onTap: () => Navigator.pop(ctx, true),
+              onTap: () => Navigator.pop(ctx, _CoverAction.choose),
             ),
-            if (draft.coverPath != null)
+            if (draft.chosenCover != null)
               ListTile(
                 leading: const Icon(Icons.restore_rounded),
-                title: const Text('恢复默认封面'),
-                onTap: () => Navigator.pop(ctx, false),
+                title: const Text('恢复自动封面'),
+                onTap: () => Navigator.pop(ctx, _CoverAction.automatic),
+              ),
+            if (draft.chosenCover != defaultCover)
+              ListTile(
+                leading: const Icon(Icons.landscape_outlined),
+                title: const Text('使用默认封面'),
+                onTap: () => Navigator.pop(ctx, _CoverAction.illustration),
               ),
           ],
         ),
       ),
     );
-    if (!mounted || replace == null) return;
+    if (!mounted || action == null) return;
     try {
-      final covers = store.engine.covers;
-      final path = replace ? await covers.pick() : null;
-      if (replace && path == null) return;
-      if (!mounted) {
-        await covers.discard(path);
-        return;
+      CoverArt? choice;
+      if (action == _CoverAction.choose) {
+        final path = await store.engine.covers.pick();
+        if (path == null) return;
+        if (!mounted) {
+          await store.engine.covers.discard(path);
+          return;
+        }
+        choice = manualCover(path);
+      } else if (action == _CoverAction.illustration) {
+        choice = defaultCover;
       }
-      final old = draft.coverPath;
-      setState(() => draft.coverPath = path);
-      if (old != widget.item.coverPath) await covers.discard(old);
+      final old = draft.chosenCover;
+      setState(() => draft.chosenCover = choice);
+      if (old != widget.item.chosenCover)
+        await store.engine.covers.discard(old?.path);
     } catch (e) {
-      if (mounted) showNotice(context, errorMessage(e, '无法读取图片'));
+      if (mounted) showNotice(context, operationError(e, '读取封面'));
     }
   }
 
@@ -299,7 +315,12 @@ class _ContainerSettingsScreenState extends State<ContainerSettingsScreen> {
                     contentPadding: EdgeInsets.zero,
                     leading: SizedBox(
                       width: 32,
-                      child: ContainerCover(item, radius: 6),
+                      child: ContainerCover(
+                        item.bootTheme,
+                        id: item.id,
+                        coverPath: item.coverPath,
+                        radius: 6,
+                      ),
                     ),
                     title: Text(item.name, style: titleStyle),
                     trailing: const Icon(Icons.content_copy_rounded, size: 19),
@@ -397,7 +418,14 @@ class _ContainerSettingsScreenState extends State<ContainerSettingsScreen> {
                   Expanded(
                     child: TabBarView(
                       children: [
-                        _general(),
+                        ListenableBuilder(
+                          listenable: store,
+                          builder: (_, _) => _general(
+                            draft.chosenCover ??
+                                widget.item.automaticCover ??
+                                defaultCover,
+                          ),
+                        ),
                         _display(),
                         _controls(),
                         _plugins(),
@@ -563,7 +591,7 @@ class _ContainerSettingsScreenState extends State<ContainerSettingsScreen> {
     ),
   );
 
-  Widget _general() => _page('general', [
+  Widget _general(CoverArt cover) => _page('general', [
     _card([
       Padding(
         padding: const EdgeInsets.symmetric(vertical: 8),
@@ -576,7 +604,12 @@ class _ContainerSettingsScreenState extends State<ContainerSettingsScreen> {
                 width: 64,
                 child: Stack(
                   children: [
-                    ContainerCover(draft, radius: 11),
+                    ContainerCover(
+                      draft.bootTheme,
+                      id: draft.id,
+                      coverPath: cover.path,
+                      radius: 11,
+                    ),
                     const Positioned(
                       bottom: 4,
                       right: 4,
@@ -632,6 +665,7 @@ class _ContainerSettingsScreenState extends State<ContainerSettingsScreen> {
         ),
       ),
       const Divider(height: 1),
+      _option('封面来源', cover.origin.label, _cover, icon: Icons.image_outlined),
       _option(
         '分组',
         draft.group ?? OchaStore.ungrouped,

@@ -40,7 +40,12 @@ class FolderCover extends StatelessWidget {
                           if (i.isOdd) SizedBox(width: gap),
                           Expanded(
                             child: i < items.length
-                                ? ContainerCover(items[i], radius: gap * .65)
+                                ? ContainerCover(
+                                    items[i].bootTheme,
+                                    id: items[i].id,
+                                    coverPath: items[i].coverPath,
+                                    radius: gap * .65,
+                                  )
                                 : DecoratedBox(
                                     decoration: BoxDecoration(
                                       color: OchaPalette.inset,
@@ -64,15 +69,26 @@ class FolderCover extends StatelessWidget {
   );
 }
 
+/// Show the saved image or a stable illustration for this container.
 class ContainerCover extends StatelessWidget {
-  const ContainerCover(this.item, {super.key, this.radius = 12});
-  final OchaContainer item;
+  const ContainerCover(
+    this.scene, {
+    super.key,
+    required this.id,
+    this.radius = 12,
+    this.coverPath,
+  });
+  final BootSceneTheme scene;
+  final String id;
   final double radius;
+  final String? coverPath;
 
   @override
   Widget build(BuildContext context) {
     final corners = BorderRadius.circular(radius);
-    final path = item.coverPath;
+    final illustration = CustomPaint(
+      painter: _Illustration(scene, id.hashCode),
+    );
 
     return AspectRatio(
       aspectRatio: 3 / 4,
@@ -95,19 +111,12 @@ class ContainerCover extends StatelessWidget {
         child: ClipRRect(
           borderRadius: corners,
           child: RepaintBoundary(
-            child: path == null
-                ? CustomPaint(
-                    painter: _Illustration(item.bootTheme, item.id.hashCode),
-                  )
+            child: coverPath == null
+                ? illustration
                 : Image.file(
-                    File(path),
+                    File(coverPath!),
                     fit: BoxFit.cover,
-                    errorBuilder: (_, _, _) => const Center(
-                      child: Icon(
-                        Icons.broken_image_outlined,
-                        semanticLabel: '封面加载失败',
-                      ),
-                    ),
+                    errorBuilder: (_, _, _) => illustration,
                   ),
           ),
         ),

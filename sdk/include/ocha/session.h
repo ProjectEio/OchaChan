@@ -13,6 +13,7 @@ static inline const char *ocha_field_name(OchaField field) {
     static const char *const kNames[OCHA_FIELD_COUNT] = {
         "entry",   "binary", "metadata", "runtime", "format",
         "version", "title",  "tools",    "reason",  "stage",
+        "cover",
     };
     return (unsigned)field < (unsigned)OCHA_FIELD_COUNT ? kNames[field] : NULL;
 }

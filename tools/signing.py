@@ -75,6 +75,25 @@ def issue(root, developer, name, ids, kinds, days):
     }, root)
 
 
+def manifest(data):
+    if len(data) > 16384:
+        raise ValueError('Plugin manifest too large')
+    return parse_manifest(data.decode('utf-8-sig'))
+
+
+def validate_entry(entry, seen):
+    name = entry.filename
+    if len(name.encode()) > 1024 or any(part in ('', '.', '..') for part in name.split('/')):
+        raise ValueError(f'Invalid plugin path: {name}')
+    if name.lower() in seen or re.search(r'[:\\\x00-\x1f]', name):
+        raise ValueError(f'Invalid or duplicate file name: {name}')
+    if entry.compress_type not in (0, 8) or entry.flag_bits & 1 or (entry.external_attr >> 16) & 0xf000 == 0xa000:
+        raise ValueError(f'Invalid plugin entry: {name}')
+    if name != 'ocha.ini' and not name.startswith('assets/') and not name.endswith('.so'):
+        raise ValueError(f'Unsupported plugin file: {name}')
+    seen.add(name.lower())
+
+
 def describe(payload):
     if len(payload) > 40 << 20:
         raise ValueError('Plugin ZIP is too large')
@@ -84,24 +103,17 @@ def describe(payload):
             raise ValueError('Expanded plugin is too large')
         files = {}
         seen = set()
-        for e in entries:
-            if e.is_dir():
+        for entry in entries:
+            if entry.is_dir():
                 continue
-            name = e.filename
-            if (name.lower() in seen or any(x in ('', '.', '..') for x in name.split('/'))
-                    or re.search(r'[:\\\x00-\x1f]', name) or e.compress_type not in (0, 8)
-                    or (e.external_attr >> 16) & 0xf000 == 0xa000
-                    or not (name == 'ocha.ini' or name.startswith('assets/') or name.endswith('.so'))):
-                raise ValueError(f'Invalid plugin entry: {name}')
-            seen.add(name.lower())
-            files[name] = digest(archive.read(e))
-        fields = parse_manifest(archive.read('ocha.ini').decode('utf-8-sig'))
-        key = fields['id']
+            validate_entry(entry, seen)
+            files[entry.filename] = digest(archive.read(entry))
+        fields = manifest(archive.read('ocha.ini'))
         with archive.open(fields['entry']) as binary:
             if not is_arm64_module(binary.read(20)):
                 raise ValueError('Expected Android ARM64 shared object')
     return {
-        'id': key, 'kind': fields['kind'], 'version': fields['version'], 'abi': ABI,
+        'id': fields['id'], 'kind': fields['kind'], 'version': fields['version'], 'abi': ABI,
         'size': len(payload), 'sha256': digest(payload), 'files': files,
     }
 
@@ -113,17 +125,24 @@ def authorize(cert, info, revoked):
         raise ValueError('Plugin is outside certificate scope')
 
 
-def pack(payload, key, certificate, anchor):
+def sign_zip(payload, key, certificate, anchor):
     cert = verify('certificate', certificate, anchor)
     if public(key) != cert['key']:
         raise ValueError('Certificate does not match private key')
     info = describe(payload)
     authorize(cert, info, set())
     info['serial'] = cert['serial']
-    header = encode({'certificate': certificate, 'package': seal('package', info, key)})
+    return encode({'certificate': certificate, 'package': seal('package', info, key)})
+
+
+def container(header, payload):
     if len(header) > 256 << 10:
         raise ValueError('Header is too large')
     return MAGIC + struct.pack('<I', len(header)) + header + payload
+
+
+def pack(payload, key, certificate, anchor):
+    return container(sign_zip(payload, key, certificate, anchor), payload)
 
 
 def unpack(blob, anchor, revoked=()):
@@ -159,7 +178,8 @@ def main():
     sign.add_argument('--cert', type=Path, required=True)
     sign.add_argument('--anchor', type=Path, required=True)
     sign.add_argument('input', type=Path)
-    sign.add_argument('output', type=Path)
+    sign.add_argument('--detached', action='store_true', help='Write <input>.zip.sig for the store')
+    sign.add_argument('output', type=Path, nargs='?')
     check = commands.add_parser('verify')
     check.add_argument('--anchor', type=Path, required=True)
     check.add_argument('--channel', type=Path, required=True)
@@ -176,16 +196,27 @@ def main():
         with args.output.open('xb') as out:
             out.write(encode(cert))
     elif args.command == 'sign':
-        blob = pack(args.input.read_bytes(), private(args.key),
-                    json.loads(args.cert.read_bytes()), args.anchor.read_text().strip())
-        with args.output.open('xb') as out:
-            out.write(blob)
+        if args.input.suffix != '.zip':
+            cli.error('Sign a .zip file')
+        if args.detached and args.output:
+            cli.error('Detached signatures use the <input>.zip.sig path')
+        if not args.detached and (not args.output or args.output.suffix != '.ocha'):
+            cli.error('Provide an .ocha output or use --detached')
+        payload = args.input.read_bytes()
+        header = sign_zip(payload, private(args.key), json.loads(args.cert.read_bytes()),
+                          args.anchor.read_text().strip())
+        output = args.output or args.input.with_suffix('.zip.sig')
+        with output.open('xb') as out:
+            out.write(header if args.detached else container(header, payload))
     else:
         anchor = args.anchor.read_text().strip()
         policy = verify('channel', json.loads(args.channel.read_bytes()), anchor)
         if not policy['issued'] <= time.time() < policy['expires']:
             raise ValueError('Stale revocation list')
-        print(unpack(args.input.read_bytes(), anchor, policy['revoked'])['id'])
+        blob = args.input.read_bytes()
+        if args.input.suffix == '.zip':
+            blob = container(args.input.with_suffix('.zip.sig').read_bytes(), blob)
+        print(unpack(blob, anchor, policy['revoked'])['id'])
 
 
 if __name__ == '__main__':

@@ -174,5 +174,7 @@ int main(void) {
     assert(ocha_open_player(&host, NULL) == OCHA_API_ERROR);
     assert(ocha_open_player(&host, "../outside") == OCHA_API_ERROR);
     assert(ocha_open_player(&host, "folder/entry") == 0 && hits == 10);
+    assert(!strcmp(ocha_field_name(OCHA_FIELD_COVER), "cover"));
+    assert(ocha_set(&host, OCHA_FIELD_COVER, "images/art.png") == 0 && hits == 11);
     puts("SDK C11 registration, metadata, input and ABI validation passed");
 }

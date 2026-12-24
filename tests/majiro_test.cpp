@@ -605,6 +605,7 @@ static void pipeline(const string &dll, const fs::path &root) {
     const string before = pipeline + "," + dll, after = dll + "," + pipeline;
     auto report = run("first", before);
     assert(report.find("engine_id\tpipeline\n") != string::npos &&
+           report.find("cover\timages/pipeline.png\n") != string::npos &&
            report.find("tools\tprepared\n") != string::npos);
     assert(run("first", before, true).find("tools\tprepared\n") == string::npos);
     assert(run("first", after).find("engine_id\tmajiro\n") != string::npos);
@@ -616,6 +617,7 @@ static void pipeline(const string &dll, const fs::path &root) {
     report = run("pass", before);
     assert(report.find("engine_id\tmajiro\n") != string::npos &&
            report.find("pipeline.exe") == string::npos &&
+           report.find("images/pipeline.png") == string::npos &&
            report.find("tools\tprepared\n") == string::npos);
     for (auto title : {"bad-parse", "negative-parse"}) {
         try {

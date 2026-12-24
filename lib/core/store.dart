@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'cover_api.dart';
 import 'engine.dart';
 import 'manifest.dart';
 import 'models.dart';
@@ -38,7 +39,9 @@ class OchaStore extends ChangeNotifier {
     this.engine, {
     SharedPreferences? preferences,
     this.available = const [],
-  }) : _preferences = preferences {
+    Future<CoverArt?> Function(OchaContainer, Uri?)? loadCover,
+  }) : _preferences = preferences,
+       _loadCover = loadCover ?? engine.covers.automatic {
     final saved = _preferences?.getString(_key);
     if (saved == null) {
       _enabled = available.map((plugin) => plugin.id).toSet();
@@ -73,6 +76,8 @@ class OchaStore extends ChangeNotifier {
     _listMode = state['list'] == true;
     if (state['haptics'] case final bool enabled) haptics = enabled;
     _restorePlugins(state);
+    coverApi = CoverApi.values.named(state['coverApi']) ?? coverApi;
+    if (state['customCoverUrl'] case final String url) customCoverUrl = url;
     _accent.value = OchaAccentPreset.values.named(state['accent']) ?? accent;
     touchLayout = PresetLayout.fromJson(
       TouchPreset.values.named(state['preset']) ?? touchLayout.preset,
@@ -120,8 +125,11 @@ class OchaStore extends ChangeNotifier {
   }
 
   Future<void> checkUpdates() async {
-    await engine.updates.refresh();
-    await reloadPlugins();
+    final updates = engine.updates;
+    final previous = updates.revoked;
+    await updates.refresh();
+    if (!setEquals(previous, updates.revoked)) return reloadPlugins();
+    notifyListeners();
   }
 
   Future<void> reloadPlugins({String? installed}) async {
@@ -167,6 +175,22 @@ class OchaStore extends ChangeNotifier {
   PresetLayout touchLayout = const PresetLayout();
   double touchOpacity = .72;
   bool haptics = true;
+
+  CoverApi coverApi = CoverApi.portrait;
+  String customCoverUrl = '';
+  Uri? get coverEndpoint => coverApi.endpoint(customCoverUrl);
+  final Future<CoverArt?> Function(OchaContainer, Uri?) _loadCover;
+  final _pendingCovers = <OchaContainer>{};
+
+  void setCoverApi(CoverApi api, {String? url}) {
+    if (api == CoverApi.custom) {
+      final endpoint = parseCoverUrl((url ?? customCoverUrl).trim());
+      if (endpoint == null) throw const FormatException('请填写有效的 HTTPS 图片地址');
+      customCoverUrl = endpoint.toString();
+    }
+    coverApi = api;
+    _save();
+  }
 
   List<OchaContainer> get allContainers => UnmodifiableListView(_containers);
   List<String> get groups => UnmodifiableListView(_groups);
@@ -229,12 +253,12 @@ class OchaStore extends ChangeNotifier {
         group = null;
       }
     }
-    final previousCover = current.coverPath;
+    final previousCover = current.chosenCover;
     current
       ..name = name
       ..group = group
       ..favorite = draft.favorite
-      ..coverPath = draft.coverPath
+      ..chosenCover = draft.chosenCover
       ..profile = draft.profile;
     for (final plugin in available) {
       final selected = scope.contains(plugin);
@@ -243,8 +267,9 @@ class OchaStore extends ChangeNotifier {
       policy.set(current.id, selected);
     }
     _save();
-    if (previousCover != current.coverPath) {
-      unawaited(engine.covers.discard(previousCover));
+    if (previousCover != current.chosenCover) {
+      unawaited(engine.covers.discard(previousCover?.path));
+      if (current.needsCover) unawaited(fillCover(current));
     }
   }
 
@@ -279,6 +304,8 @@ class OchaStore extends ChangeNotifier {
         'sort': _sort.name,
         'list': _listMode,
         'accent': accent.name,
+        'coverApi': coverApi.name,
+        'customCoverUrl': customCoverUrl,
         'haptics': haptics,
         ...touchLayout.toJson(),
         'opacity': touchOpacity,
@@ -353,7 +380,14 @@ class OchaStore extends ChangeNotifier {
     if (old != null) {
       item.group = old.group;
       item.favorite = old.favorite;
-      item.coverPath = old.coverPath;
+      item.chosenCover ??= old.chosenCover;
+      item.automaticCover ??= old.automaticCover;
+      if (item.chosenCover != old.chosenCover) {
+        unawaited(engine.covers.discard(old.chosenCover?.path));
+      }
+      if (item.automaticCover?.path != old.automaticCover?.path) {
+        unawaited(engine.covers.discard(old.automaticCover?.path));
+      }
       item.profile = old.profile;
       item.lastOpened = old.lastOpened;
       _containers.remove(old);
@@ -433,7 +467,8 @@ class OchaStore extends ChangeNotifier {
     _containers.removeWhere((item) {
       if (!ids.contains(item.id)) return false;
       unawaited(engine.discard(item.id));
-      unawaited(engine.covers.discard(item.coverPath));
+      unawaited(engine.covers.discard(item.chosenCover?.path));
+      unawaited(engine.covers.discard(item.automaticCover?.path));
       return true;
     });
     if (count == _containers.length) return;
@@ -443,10 +478,35 @@ class OchaStore extends ChangeNotifier {
     _save();
   }
 
-  void changeCover(OchaContainer item, String? path) {
-    final previous = item.coverPath;
+  Future<void> fillCover(OchaContainer item) async {
+    if (!item.needsCover ||
+        !_containers.contains(item) ||
+        !_pendingCovers.add(item))
+      return;
+    final endpoint = coverEndpoint;
+    try {
+      final cover = await _loadCover(item, endpoint);
+      if (cover == null) return;
+      final stale =
+          cover.origin == CoverOrigin.online && endpoint != coverEndpoint;
+      if (stale ||
+          !_pendingCovers.contains(item) ||
+          !item.needsCover ||
+          !_containers.contains(item)) {
+        await engine.covers.discard(cover.path);
+        return;
+      }
+      item.automaticCover = cover;
+      _save();
+    } finally {
+      _pendingCovers.remove(item);
+    }
+  }
+
+  void changeCover(OchaContainer item, String path) {
+    final previous = item.chosenCover?.path;
     if (previous == path) return;
-    item.coverPath = path;
+    item.chosenCover = manualCover(path);
     _save();
     unawaited(engine.covers.discard(previous));
   }
@@ -460,6 +520,7 @@ class OchaStore extends ChangeNotifier {
 
   @override
   void dispose() {
+    _pendingCovers.clear();
     _accent.dispose();
     super.dispose();
   }

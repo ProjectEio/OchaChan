@@ -133,6 +133,9 @@ void main() {
 
     await t.tap(tab('插件'));
     await t.pumpAndSettle();
+    expect(find.text(loadedPlugins.first.label), findsNothing);
+    await t.tap(find.text('引擎插件'));
+    await t.pumpAndSettle();
     expect(find.text(loadedPlugins.first.label), findsOneWidget);
 
     await t.tap(find.byTooltip('搜索插件'));
@@ -159,7 +162,9 @@ void main() {
     await t.ensureVisible(uninstall);
     await t.pumpAndSettle();
     await t.tap(uninstall);
-    await waitFor(find.text('暂无插件，可前往插件商店安装'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('卸载'));
+    await waitFor(find.text('还没有安装插件'));
     await t.pumpAndSettle();
     expect(pluginBin.existsSync(), isTrue);
     final afterRemove = await t.runAsync(engine.plugins);

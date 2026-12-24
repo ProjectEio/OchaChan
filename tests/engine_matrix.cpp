@@ -590,15 +590,19 @@ static void play(ocha::Engine &host, const string &dir, const string &id) {
     unsigned intermediate = out.pixel();
     assert((intermediate & 255) > 0 && (intermediate >> 16) > 0);
 #endif
+    // The decoder reports the transition to idle once, on the frame it occurs.
+    int animationStops = 0;
     for (int i = 0; i < 5; i++) {
         frame = key(nullptr);
+        if (frame.find("[\"animating\",\"0\"]") != string::npos) ++animationStops;
 #ifdef __ANDROID__
         auto rgb = out.pixel();
         if (i == 4)
             assert(rgb == 0xff0000);
 #endif
     }
-    check(frame, "[\"animating\",\"0\"]");
+    assert(animationStops == 1);
+    assert(frame.find("[\"animating\",\"1\"]") == string::npos);
 #ifdef __ANDROID__
     host.setSurface(nullptr, 0, 0);
 #endif

@@ -26,6 +26,9 @@ static int parse(ocha_session s) {
     if (!strcmp(title, "stop") || !strcmp(title, "negative-parse"))
         return -1; /* must never be reached after a runnable engine */
     ocha_set(s, OCHA_FIELD_BINARY, "pipeline.exe");
+    if (ocha_set(s, OCHA_FIELD_COVER, "../outside.png") != OCHA_API_ERROR ||
+        ocha_set(s, OCHA_FIELD_COVER, "images/pipeline.png"))
+        return OCHA_API_ERROR;
     if (!strcmp(title, "pass")) return OCHA_DECLINED;
     if (!strcmp(title, "bad-parse")) return 99;
     return !strcmp(title, "index") ? OCHA_INDEX_ONLY : OCHA_READY;

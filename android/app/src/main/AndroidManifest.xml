@@ -1,7 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
   <uses-permission android:name="android.permission.INTERNET"/>
   <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
-  <application android:label="Ocha Chan" android:allowBackup="false" android:icon="@mipmap/ic_launcher" android:theme="@style/NormalTheme">
+  <application android:label="${ochaLabel}" android:allowBackup="false" android:icon="@mipmap/ic_launcher" android:theme="@style/NormalTheme">
     <provider android:name="dev.ocha.UpdateProvider" android:authorities="${applicationId}.updates"
         android:exported="false" android:grantUriPermissions="true">
       <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/update_paths"/>

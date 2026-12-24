@@ -193,7 +193,7 @@ class Scan {
 
     void matchFile(RuleRef ref, const string &entry, const string &name, string_view start, string_view end) {
         const auto &rule = *ref.rule;
-        if (!matches[ref.module].prefers(ref.rank, position)) return;
+        if (!matches[ref.module].prefers(ref.rank, position) || rule.tail > end.size()) return;
         if (!test(rule, rule.tail ? end.substr(end.size() - rule.tail) : start)) return;
         if (!rule.companion.empty()) {
             auto expected = name.substr(0, name.size() - rule.path.size()) + rule.companion;

@@ -87,10 +87,11 @@ final class LocalGameView implements PlatformView {
 
     private void pointer(Map<?, ?> packet, String phase) {
         if ("scroll".equals(phase)) {
-            view.scrollBy(((Number) packet.get("scrollX")).intValue(),
-                ((Number) packet.get("scrollY")).intValue());
+            if (packet.get("scrollX") instanceof Number x && packet.get("scrollY") instanceof Number y)
+                view.scrollBy(x.intValue(), y.intValue());
             return;
         }
+        if (!(packet.get("x") instanceof Number x) || !(packet.get("y") instanceof Number y)) return;
         int action = switch (phase) {
             case "down" -> MotionEvent.ACTION_DOWN;
             case "move" -> MotionEvent.ACTION_MOVE;
@@ -103,8 +104,8 @@ final class LocalGameView implements PlatformView {
         if (action == MotionEvent.ACTION_DOWN) downAt = now;
         if (downAt == 0) return;
         MotionEvent event = MotionEvent.obtain(downAt, now, action,
-            ((Number) packet.get("x")).floatValue() * view.getWidth(),
-            ((Number) packet.get("y")).floatValue() * view.getHeight(), 0);
+            x.floatValue() * view.getWidth(),
+            y.floatValue() * view.getHeight(), 0);
         try { view.dispatchTouchEvent(event); }
         finally { event.recycle(); }
         if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) downAt = 0;

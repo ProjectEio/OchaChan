@@ -6,12 +6,12 @@ import 'core/engine.dart';
 import 'core/models.dart';
 import 'core/store.dart';
 import 'core/theme.dart';
-import 'screens/catalog.dart';
 import 'screens/library.dart';
 import 'screens/plugins.dart';
 import 'screens/runtime.dart';
 import 'screens/settings.dart';
 import 'screens/updates.dart';
+import 'screens/workshop.dart';
 import 'widgets/components.dart';
 
 Future<void> main() async {
@@ -21,24 +21,7 @@ Future<void> main() async {
   final engine = await Engine.open(
     developerMode: preferences.getBool('ocha.developer') ?? false,
   );
-  runApp(
-    const MaterialApp(
-      debugShowCheckedModeBanner: false,
-      home: Scaffold(
-        body: Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              CircularProgressIndicator(),
-              SizedBox(height: 20),
-              Text('正在检查更新与插件证书…'),
-            ],
-          ),
-        ),
-      ),
-    ),
-  );
-  await engine.updates.refresh();
+  await engine.updates.restore();
   List<OchaPlugin> plugins = const [];
   try {
     plugins = await engine.plugins();
@@ -46,11 +29,12 @@ Future<void> main() async {
     debugPrint('Plugin catalog load failed at startup: $error');
   }
   final store = OchaStore(engine, preferences: preferences, available: plugins);
-  runApp(OchaApp(store: store));
+  runApp(OchaApp(checkOnLaunch: true, store: store));
 }
 
 class OchaApp extends StatelessWidget {
-  const OchaApp({super.key, required this.store});
+  final bool checkOnLaunch;
+  const OchaApp({super.key, this.checkOnLaunch = false, required this.store});
   final OchaStore store;
 
   @override
@@ -66,13 +50,14 @@ class OchaApp extends StatelessWidget {
     ),
     child: ListenableBuilder(
       listenable: store,
-      builder: (_, _) => OchaShell(store: store),
+      builder: (_, _) => OchaShell(checkOnLaunch: checkOnLaunch, store: store),
     ),
   );
 }
 
 class OchaShell extends StatefulWidget {
-  const OchaShell({super.key, required this.store});
+  final bool checkOnLaunch;
+  const OchaShell({super.key, this.checkOnLaunch = false, required this.store});
   final OchaStore store;
 
   @override
@@ -83,14 +68,18 @@ class _OchaShellState extends State<OchaShell> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (!widget.checkOnLaunch) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      try {
+        await widget.store.checkUpdates();
+      } on Exception catch (error) {
+        debugPrint('Could not refresh the installed plugin list: $error');
+        return;
+      }
       if (!mounted) return;
       final updates = widget.store.engine.updates;
-      if (updates.available) {
-        showAppUpdate(context, updates);
-      } else if (updates.error case final String message) {
-        showNotice(context, message, aboveDock: true);
-      }
+      if (updates.available) await showAppUpdate(context, updates);
     });
   }
 
@@ -137,8 +126,8 @@ class _OchaShellState extends State<OchaShell> {
     final backToLibrary = _tab != 0 && !localMode;
     final pages = [
       LibraryScreen(store: store, onOpen: _open, active: _tab == 0),
-      PluginsScreen(store: store),
-      CatalogScreen(store: store),
+      PluginsScreen(store: store, onWorkshop: () => _switch(2)),
+      WorkshopScreen(store: store, active: _tab == 2),
       SettingsScreen(store: store),
     ];
     return AnnotatedRegion<SystemUiOverlayStyle>(

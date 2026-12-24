@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../core/models.dart';
@@ -123,12 +125,19 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   Future<void> _add() async {
+    final engine = store.engine;
     final result = await showOchaSheet<OchaContainer>(
       context,
       ImporterSheet(store: store),
     );
-    if (result == null || !mounted) return;
+    if (result == null) return;
+    if (!mounted) {
+      await engine.covers.discard(result.chosenCover?.path);
+      await engine.discard(result.id);
+      return;
+    }
     store.addContainer(result);
+    unawaited(store.fillCover(result));
     _toTop();
     _notice('已导入 ${result.name} · ${result.importStatus}');
   }
@@ -166,7 +175,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 contentPadding: EdgeInsets.zero,
                 secondary: SizedBox(
                   width: 32,
-                  child: ContainerCover(item, radius: 6),
+                  child: ContainerCover(
+                    item.bootTheme,
+                    id: item.id,
+                    coverPath: item.coverPath,
+                    radius: 6,
+                  ),
                 ),
                 title: Text(item.name, style: titleStyle),
                 subtitle: Text(
@@ -580,7 +594,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       store.changeCover(item, path);
       _closeMode();
     } catch (error) {
-      if (mounted) _notice(errorMessage(error, '无法读取图片'));
+      if (mounted) _notice(operationError(error, '读取封面'));
     }
   }
 
@@ -717,7 +731,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
     };
     final cover = Stack(
       children: [
-        ContainerCover(item, radius: list ? 9 : 13),
+        ContainerCover(
+          item.bootTheme,
+          id: item.id,
+          coverPath: item.coverPath,
+          radius: list ? 9 : 13,
+        ),
         if (selected == true)
           Positioned.fill(
             child: DecoratedBox(

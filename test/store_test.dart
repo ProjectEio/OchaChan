@@ -286,6 +286,78 @@ void main() {
     },
   );
 
+  test(
+    'Unknown display settings cannot reset other preferences or mappings',
+    () async {
+      final container = item('g-1', 'Demo');
+      final saved = container.toJson()
+        ..['profile'] = {
+          'pointer': 'trackpad',
+          'pointerSpeed': 8,
+          'inputMode': 'unknown',
+          'preset': 'desktop',
+          'opacity': 'broken',
+          'positions': {
+            'desktop': {
+              'key_Tab': [.3, .4],
+              'key_Space': [null, 1],
+            },
+          },
+        };
+      SharedPreferences.setMockInitialValues({
+        'ocha.ui.v1': jsonEncode({
+          'items': [saved],
+          'sort': 'missing',
+          'list': true,
+          'haptics': false,
+          'accent': 'invalid',
+          'preset': 'novel',
+        }),
+      });
+      final store = OchaStore(
+        TestEngine(),
+        preferences: await SharedPreferences.getInstance(),
+      );
+      addTearDown(store.dispose);
+      expect(store.haptics, isFalse);
+      expect(store.touchLayout.preset, TouchPreset.novel);
+      final profile = store.allContainers.single.profile;
+      expect(profile.pointer, SurfaceMode.trackpad);
+      expect(profile.pointerSpeed, 2.5);
+      expect(profile.inputMode, InputMode.direct);
+      expect(profile.layout!.toJson()['positions'], {
+        'desktop': {
+          'key_Tab': [.3, .4],
+        },
+      });
+    },
+  );
+
+  test('A missing catalog does not reset plugin permissions', () async {
+    const ink = OchaPlugin('ink', 'Ink', '', '1', PluginKind.engines, path: '');
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final live = OchaStore(TestEngine(), preferences: prefs, available: [ink]);
+    addTearDown(live.dispose);
+    live.addContainer(item('g-1', 'First'));
+    live.addContainer(item('g-2', 'Second'));
+    live.include(ink, 'g-1', false);
+
+    final offline = OchaStore(TestEngine(), preferences: prefs);
+    addTearDown(offline.dispose);
+    expect(offline.available, isEmpty);
+    offline.toggleView();
+
+    final online = OchaStore(
+      TestEngine(),
+      preferences: prefs,
+      available: [ink],
+    );
+    addTearDown(online.dispose);
+    expect(online.enabledFor(ink, 'g-1'), isFalse);
+    expect(online.enabledFor(ink, 'g-2'), isTrue);
+  });
+
   test('Shelf ties keep insertion order across sorts and search', () {
     final store = OchaStore(TestEngine());
     addTearDown(store.dispose);

@@ -36,6 +36,7 @@ public final class WebFileTest {
             Files.write(data, bytes);
             File file = data.toFile();
             check(file, null, "0123456789", null);
+            check(file, "bytes=0-0", "0", "bytes 0-0/10");
             check(file, "bytes=2-6", "23456", "bytes 2-6/10");
             check(file, "bytes=9-", "9", "bytes 9-9/10");
             check(file, "bytes=-2", "89", "bytes 8-9/10");
@@ -44,7 +45,7 @@ public final class WebFileTest {
             try (var body = WebFile.open(file, false, "bytes=2-5").body()) {
                 assert body.read() == '2' && body.skip(8) == 3 && body.read() == -1;
             }
-            for (String bad : new String[]{"", "bytes=-", "bytes=-0", "bytes=10-", "bytes=5-2",
+            for (String bad : new String[]{"", "bytes=", "bytes=-", "bytes=-0", "bytes=10-", "bytes=5-2",
                     "bytes=1-3,5-6", "bytes=+2-3", "bytes=99999999999999999999-", "other=1-2"})
                 assert WebFile.open(file, false, bad) == null : bad;
             Files.write(data, new byte[0]);
@@ -62,6 +63,7 @@ public final class WebFileTest {
                     assert Arrays.equals(body.readAllBytes(), head ? new byte[0] : bytes);
                 }
             }
+            System.out.println("PASS WebView file ranges, HEAD, empty files and gzip");
         } finally {
             Files.deleteIfExists(data);
             Files.deleteIfExists(gzip);

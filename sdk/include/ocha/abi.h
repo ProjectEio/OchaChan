@@ -64,6 +64,7 @@ typedef enum OchaField {
     OCHA_FIELD_TOOLS = 7,
     OCHA_FIELD_REASON = 8,
     OCHA_FIELD_STAGE = 9, /* read-only */
+    OCHA_FIELD_COVER = 10, /* optional image path relative to the game data directory */
     OCHA_FIELD_COUNT
 } OchaField;
 
