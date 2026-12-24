@@ -576,15 +576,18 @@ Future<T?> showOchaSheet<T>(BuildContext context, Widget child) =>
       builder: (context) => GlassSurface(
         radius: 32,
         tint: const Color(0xEBFEFDFE),
-        child: SafeArea(
-          top: false,
-          child: Padding(
-            padding: EdgeInsets.only(
-              bottom: MediaQuery.viewInsetsOf(context).bottom,
-            ),
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(22, 0, 22, 24),
-              child: child,
+        child: Material(
+          type: MaterialType.transparency,
+          child: SafeArea(
+            top: false,
+            child: Padding(
+              padding: EdgeInsets.only(
+                bottom: MediaQuery.viewInsetsOf(context).bottom,
+              ),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(22, 0, 22, 24),
+                child: child,
+              ),
             ),
           ),
         ),
