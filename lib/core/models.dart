@@ -36,8 +36,8 @@ enum ShelfSort {
 
 const isPreview = bool.fromEnvironment('OCHA_PREVIEW');
 const appName = isPreview ? 'Ocha 预览' : 'Ocha Chan';
-const appVersion = '1.0.6';
-const appBuild = 10006;
+const appVersion = '1.0.7';
+const appBuild = 10007;
 const displayVersion = isPreview ? '$appVersion-preview' : appVersion;
 
 List<T> searchPlugins<T>(
