@@ -48,6 +48,12 @@ jobs:
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
+      - name: Set up Android and native build tools
+        run: |
+          & "$env:ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager.bat" 'platforms;android-36' 'build-tools;35.0.0' 'build-tools;36.0.0' 'cmake;3.22.1' 'ndk;28.2.13676358'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "$env:ANDROID_HOME\cmake\3.22.1\bin" >> $env:GITHUB_PATH
+          "ANDROID_NDK_HOME=$env:ANDROID_HOME\ndk\28.2.13676358" >> $env:GITHUB_ENV
       - run: flutter pub get --enforce-lockfile
       - run: flutter analyze --no-pub
       - name: Set up Clang 22 for the Visual Studio 18 STL
