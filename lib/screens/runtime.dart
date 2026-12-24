@@ -320,15 +320,19 @@ class _RuntimeStageScreenState extends State<RuntimeStageScreen>
       final engines = candidates
           .where((p) => p.kind == PluginKind.engines)
           .toList();
+      final installedEngines = store.available
+          .where((p) => p.kind == PluginKind.engines)
+          .toList();
       OchaPlugin? chosenEngine;
       if (engines.length == 1) {
         chosenEngine = engines.single;
+      } else if (engines.isEmpty && installedEngines.length == 1) {
+        // A container with one installed engine should start directly. The
+        // picker is only useful when the user actually has a choice.
+        chosenEngine = installedEngines.single;
+        if (scope == null) store.include(chosenEngine, item.id, true);
       } else {
-        final options = engines.isNotEmpty
-            ? engines
-            : store.available
-                  .where((p) => p.kind == PluginKind.engines)
-                  .toList();
+        final options = engines.isNotEmpty ? engines : installedEngines;
         if (options.isEmpty) {
           throw const FormatException('没有可用的引擎插件');
         }
