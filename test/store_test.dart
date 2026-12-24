@@ -424,8 +424,8 @@ void main() {
       available: [ink],
     );
     addTearDown(online.dispose);
-    expect(online.enabledFor(ink, 'g-1'), isFalse);
-    expect(online.enabledFor(ink, 'g-2'), isTrue);
+    expect(online.includes(ink, 'g-1'), isFalse);
+    expect(online.includes(ink, 'g-2'), isTrue);
   });
 
   test('Shelf ties keep insertion order across sorts and search', () {
@@ -488,7 +488,7 @@ void main() {
       );
       addTearDown(restored.dispose);
       expect(restored.includesNew(updated), isFalse);
-      expect(restored.enabledFor(updated, 'g-1'), isTrue);
+      expect(restored.includes(updated, 'g-1'), isTrue);
       expect(restored.scopeCount(updated), 1);
       expect(restored.scopeOf('g-3'), isEmpty);
       restored.applyToAll(updated, true);
@@ -511,7 +511,6 @@ void main() {
       SharedPreferences.setMockInitialValues({
         'ocha.ui.v1': jsonEncode({
           'items': [item('g-1', 'First'), item('g-2', 'Second')],
-          'plugins': ['ink'],
           'pluginScopes': {
             'ink': ['g-1', 'g-9'],
           },
@@ -531,10 +530,10 @@ void main() {
       );
       addTearDown(store.dispose);
       expect(store.scopeCount(plugin), 1);
-      expect(store.enabledFor(plugin, 'g-1'), isTrue);
-      expect(store.enabledFor(plugin, 'g-2'), isFalse);
+      expect(store.includes(plugin, 'g-1'), isTrue);
+      expect(store.includes(plugin, 'g-2'), isFalse);
       store.addContainer(item('g-3', 'Third'));
-      expect(store.enabledFor(plugin, 'g-3'), isTrue);
+      expect(store.includes(plugin, 'g-3'), isTrue);
       var preview = store.touchLayout;
       expect(preview.buttons.first.x, .3);
       final id = preview.buttons.first.id;

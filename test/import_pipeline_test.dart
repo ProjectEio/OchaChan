@@ -77,14 +77,18 @@ void main() {
         ..addFile(zip.ArchiveFile('dir/xyz', 2, [4, 5]));
       File('${temp.path}/sample.zip')
           .writeAsBytesSync(zip.ZipEncoder().encode(archive));
+      engine.storage.install('build/plugins/godot-win.zip');
       const size = (2 << 20) + 17;
       File('${temp.path}/game.pck').writeAsBytesSync(List.filled(size, 7));
 
-      for (final (name, total, last) in [
-        ('sample.zip', 5, 'dir/xyz'),
-        ('game.pck', size, 'game.pck'),
+      for (final (name, total, last, engines) in [
+        ('sample.zip', 5, 'dir/xyz', const <String>[]),
+        ('game.pck', size, 'game.pck', const ['godot']),
       ]) {
-        final info = await engine.inspect('${temp.path}/$name', engines: []);
+        final info = await engine.inspect(
+          '${temp.path}/$name',
+          engines: engines,
+        );
         final messages = <ImportProgress>[];
         await engine.importGame(info, onProgress: messages.add);
         expect(messages.last, (bytes: total, total: total, file: last));
@@ -136,7 +140,6 @@ void main() {
       }
       final plugins = await tester.runAsync(engine.plugins);
       final store = OchaStore(engine, available: plugins!);
-      store.setPlugin(plugins.first, false);
       addTearDown(store.dispose);
       await tester.pumpWidget(
         MaterialApp(
@@ -168,8 +171,6 @@ void main() {
         'majiro',
       );
       expect(store.available.map((plugin) => plugin.id), ['majiro', 'unity']);
-      expect(store.enabled(store.available.first), isTrue);
-      expect(store.enabled(store.available.last), isFalse);
     },
   );
 

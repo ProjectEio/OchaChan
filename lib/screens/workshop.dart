@@ -66,13 +66,13 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
     FocusScope.of(context).unfocus();
     setState(() => _operation = (plugin: listing.id, percent: 0));
     try {
-      final id = await widget.store.engine.download(listing, (value) {
+      await widget.store.engine.download(listing, (value) {
         final percent = (value * 100).floor();
         if (!mounted || percent == _operation?.percent) return;
         setState(() => _operation = (plugin: listing.id, percent: percent));
       });
       if (!mounted) return;
-      await widget.store.reloadPlugins(installed: update ? null : id);
+      await widget.store.reloadPlugins();
       if (mounted) {
         showNotice(context, '${listing.name} 已${update ? '更新' : '安装'}');
       }

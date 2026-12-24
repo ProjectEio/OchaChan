@@ -73,7 +73,7 @@ abstract class _GameInput {
   EngineHint? preview(List<FormatRule> rules) {
     if (rules.isEmpty) return null;
     // Index only requested names and suffixes. Keep the rule order independent
-    // of archive order, including compound extensions such as .p8.png.
+    // of archive order, including compound extensions such as .tar.gz.
     final matches = {for (final rule in rules) rule.file: <int>[]};
     for (var i = 0; i < count; i++) {
       final name = filename(i);
@@ -107,8 +107,7 @@ abstract class _GameInput {
   }
 }
 
-// Copy a standalone original directly, preserving the contents and extension.
-// A .love file must reach Lutro as a single file.
+// Copy a standalone original directly, preserving its contents and extension.
 class _SingleFile extends _GameInput {
   _SingleFile(this.input, this.name) : size = input.length {
     if (name.length > 255 ||
@@ -191,7 +190,7 @@ class _Archive extends _GameInput {
         throw FormatException('不支持的插件文件  $name');
       }
       size += e.uncompressedSize;
-      if (e.uncompressedSize < 0 || size > (plugin ? 32 << 20 : 32 << 30))
+      if (e.uncompressedSize < 0 || size > (plugin ? 96 << 20 : 32 << 30))
         throw const FormatException('ZIP 展开过大');
       e.filename = name;
       files.add(e);
@@ -202,6 +201,7 @@ class _Archive extends _GameInput {
   static bool _pluginFile(String name) =>
       name == 'ocha.ini' ||
       name.startsWith('assets/') ||
+      name.startsWith('android/') ||
       name.endsWith('.so') ||
       name.endsWith('.dll');
 

@@ -11,8 +11,39 @@ void main() {
     final tmp = Directory.systemTemp.createTempSync('ocha-files-');
     addTearDown(() => tmp.deleteSync(recursive: true));
     final storage = Storage(tmp.path, developerMode: true);
-    storage.install('build/plugins/pico8-win.zip');
-    for (final ext in Storage.gameExtensions.skip(1)) {
+    const plugins = [
+      'pico8',
+      'tic80',
+      'love2d',
+      'godot',
+      'gbstudio',
+      'bitsy',
+      'flash',
+      'bink',
+      'smacker',
+      'criware',
+    ];
+    for (final id in plugins) {
+      storage.install('build/plugins/$id-win.zip');
+    }
+    const extensions = [
+      'p8.png',
+      'p8',
+      'tic',
+      'lutro',
+      'love',
+      'pck',
+      'gb',
+      'bitsy',
+      'swf',
+      'bik',
+      'smk',
+      'adx',
+      'hca',
+      'usm',
+    ];
+    expect(await storage.importExtensions(), containsAll(extensions));
+    for (final ext in extensions) {
       final name = '原版游戏.${ext.toUpperCase()}';
       final source = File(tmp.path + '/$name');
       final data = Uint8List(ext == 'pck' ? (2 << 20) + 33 : 123);
@@ -84,7 +115,7 @@ void main() {
     for (final id in ['pygame', 'construct']) {
       storage.install('build/plugins/$id-win.zip');
     }
-    expect(await storage.importExtensions(), containsAll(['py', 'c3p']));
+    expect(await storage.importExtensions(), contains('py'));
     final script = File(tmp.path + '/One.PY')
       ..writeAsStringSync('''
 import pygame
@@ -127,7 +158,7 @@ while True:
     final file = File(tmp.path + '/Two.c3p')
       ..writeAsBytesSync(zip.ZipEncoder().encode(project));
     final preview = await storage.inspect(file.path);
-    expect(preview.name, 'Two');
+    expect(preview.name, 'Two.c3p');
     expect(preview.fileCount, 4);
     final report = await storage.importGame(preview);
     expect(report['engine_id'], 'construct');

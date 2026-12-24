@@ -2,7 +2,6 @@ import 'dart:io';
 
 import 'package:archive/archive.dart' as zip;
 import 'package:flutter_test/flutter_test.dart';
-import 'package:ocha_engine/core/engine.dart';
 import 'package:ocha_engine/core/manifest.dart';
 import 'package:ocha_engine/core/storage.dart';
 import 'package:ocha_engine/core/store.dart';
@@ -23,7 +22,7 @@ void main() {
       addTearDown(store.dispose);
       expect(await second.install(), isNull);
       expect(await first.install(), 'ink');
-      await store.reloadPlugins(installed: 'ink');
+      await store.reloadPlugins();
       expect(store.available.single.id, 'ink');
       expect(await second.plugins(), isEmpty);
       await store.setDeveloperMode(false);
@@ -40,26 +39,6 @@ void main() {
       expect(cover.existsSync(), isFalse);
     },
   );
-
-  test('Only first installation enables a plugin automatically', () async {
-    final root = Directory.systemTemp.createTempSync('ocha-enabled-');
-    addTearDown(() => root.deleteSync(recursive: true));
-    final engine = Engine(root, developerMode: true);
-    final store = OchaStore(engine);
-    addTearDown(store.dispose);
-    final id = engine.storage.install('build/plugins/ink-win.zip');
-    await store.reloadPlugins(installed: id);
-    final plugin = store.available.single;
-    expect(store.enabled(plugin), isTrue);
-    store.setPlugin(plugin, false);
-    await store.reloadPlugins(installed: id);
-    expect(store.enabled(store.available.single), isFalse);
-    await store.uninstallPlugin(id);
-    expect(store.available, isEmpty);
-    engine.storage.install('build/plugins/ink-win.zip');
-    await store.reloadPlugins(installed: id);
-    expect(store.enabled(store.available.single), isTrue);
-  });
 
   test('Reject ambiguous manifests before changing the active catalog', () async {
     final root = Directory.systemTemp.createTempSync('ocha-manifests-');
@@ -92,7 +71,7 @@ void main() {
     }
     final broken = File('${store.plugins}/demo/ocha.ini')
       ..createSync(recursive: true)
-      ..writeAsStringSync('id=demo\nabi=5\nabi=$pluginAbi\nsingleFiles=demo\n');
+      ..writeAsStringSync('id=demo\nabi=5\nabi=$pluginAbi\narchives=demo\n');
     store.active.writeAsStringSync('demo\n../demo\nink\nink');
     expect((await store.catalog()).single.id, 'ink');
     expect(await store.importExtensions(), isNot(contains('demo')));

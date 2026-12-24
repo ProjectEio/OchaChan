@@ -36,7 +36,7 @@ class _PluginsScreenState extends State<PluginsScreen> {
       final id = path == null
           ? await store.engine.install()
           : await store.engine.installPath(path);
-      if (id != null && mounted) await store.reloadPlugins(installed: id);
+      if (id != null && mounted) await store.reloadPlugins();
     } catch (error) {
       if (mounted)
         showNotice(context, operationError(error, '安装插件'), aboveDock: true);
@@ -234,7 +234,7 @@ class _InstallPluginDialogState extends State<_InstallPluginDialog> {
             onChanged: (value) => setState(() => _path = value.trim()),
             decoration: const InputDecoration(
               labelText: '动态库路径（可选）',
-              hintText: '/data/local/tmp/unity.so',
+              hintText: '/data/local/tmp/plugin.so',
               border: OutlineInputBorder(),
               isDense: true,
             ),

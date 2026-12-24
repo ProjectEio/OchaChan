@@ -264,7 +264,6 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('42%'), findsNothing);
     expect(find.text('已安装'), findsOneWidget);
-    expect(store.enabled(ink), isTrue);
   });
 
   testWidgets(

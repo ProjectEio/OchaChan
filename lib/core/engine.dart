@@ -63,9 +63,7 @@ class Engine {
           XTypeGroup(
             label: '游戏',
             // Android uses */* and the ZIP marker to request a seekable document.
-            extensions: Platform.isAndroid
-                ? Storage.gameExtensions
-                : await Isolate.run(storage.importExtensions),
+            extensions: await Isolate.run(storage.importExtensions),
             mimeTypes: const ['*/*'],
           ),
       ],

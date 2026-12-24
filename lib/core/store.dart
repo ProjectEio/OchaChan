@@ -46,10 +46,7 @@ class OchaStore extends ChangeNotifier {
     engine.updates.preferredMirror =
         (savedMirror == null || savedMirror.isEmpty) ? null : savedMirror;
     final saved = _preferences?.getString(_key);
-    if (saved == null) {
-      _enabled = available.map((plugin) => plugin.id).toSet();
-      return;
-    }
+    if (saved == null) return;
     try {
       if (jsonDecode(saved) case final Map<String, dynamic> state) {
         _restore(state);
@@ -101,9 +98,6 @@ class OchaStore extends ChangeNotifier {
   void _restorePlugins(Map<String, dynamic> state, Set<String> containers) {
     // Offline and developer-mode filtering can temporarily hide installed plugins.
     // Their preferences never grant permission to load a module.
-    if (state['plugins'] case final List enabled) {
-      _enabled = enabled.whereType<String>().where(validPluginId).toSet();
-    }
     final scopes = state['pluginScopes'];
     if (scopes is! Map || scopes.isEmpty) return;
     final automatic = state['includeNew'];
@@ -153,21 +147,14 @@ class OchaStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> reloadPlugins({String? installed}) async {
-    final plugins = await engine.plugins();
-    final added =
-        installed != null &&
-        !available.any((p) => p.id == installed) &&
-        plugins.any((p) => p.id == installed);
-    available = plugins;
-    if (added && _enabled.add(installed)) return _save();
+  Future<void> reloadPlugins() async {
+    available = await engine.plugins();
     notifyListeners();
   }
 
   Future<void> uninstallPlugin(String id) async {
     await engine.remove(id);
     available = available.where((plugin) => plugin.id != id).toList();
-    _enabled.remove(id);
     _pluginScopes.remove(id);
     _save();
   }
@@ -189,7 +176,6 @@ class OchaStore extends ChangeNotifier {
   String? _group;
   ShelfSort _sort = ShelfSort.recent;
   bool _listMode = false;
-  Set<String> _enabled = {};
   final _accent = ValueNotifier(OchaAccentPreset.blue);
   ValueListenable<OchaAccentPreset> get accentChanges => _accent;
   OchaAccentPreset get accent => _accent.value;
@@ -221,7 +207,6 @@ class OchaStore extends ChangeNotifier {
   String get scope => _group ?? _section;
   ShelfSort get sort => _sort;
   bool get listMode => _listMode;
-  bool enabled(OchaPlugin p) => _enabled.contains(p.id);
   bool appliesToAll(OchaPlugin p) {
     final scope = _pluginScopes[p.id];
     return scope != null && scope.includeNew && scope.exceptions.isEmpty;
@@ -230,7 +215,6 @@ class OchaStore extends ChangeNotifier {
   bool includesNew(OchaPlugin p) => _pluginScopes[p.id]?.includeNew ?? false;
   bool includes(OchaPlugin p, String id) =>
       _pluginScopes[p.id]?.includes(id) ?? false;
-  bool enabledFor(OchaPlugin p, String id) => includes(p, id);
   int scopeCount(OchaPlugin p) {
     final scope = _pluginScopes[p.id];
     if (scope == null) return 0;
@@ -353,7 +337,6 @@ class OchaStore extends ChangeNotifier {
         'haptics': haptics,
         ...touchLayout.toJson(),
         'opacity': touchOpacity,
-        'plugins': _enabled.toList(),
       }),
     );
     notifyListeners();
@@ -564,13 +547,6 @@ class OchaStore extends ChangeNotifier {
     item.chosenCover = manualCover(path);
     _save();
     unawaited(engine.covers.discard(previous));
-  }
-
-  void setPlugin(OchaPlugin plugin, bool value) {
-    final changed = value
-        ? _enabled.add(plugin.id)
-        : _enabled.remove(plugin.id);
-    if (changed) _save();
   }
 
   @override

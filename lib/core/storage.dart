@@ -32,28 +32,6 @@ final _gameId = RegExp(r'^g-[0-9a-f-]{1,60}$');
 final _extension = RegExp(r'^[a-z0-9]{1,16}(\.[a-z0-9]{1,12})?$');
 
 class Storage {
-  static const gameExtensions = [
-    'zip',
-    'p8.png',
-    'p8',
-    'tic',
-    'lutro',
-    'love',
-    'pck',
-    'gb',
-    'bitsy',
-    'swf',
-    'bik',
-    'smk',
-    'adx',
-    'hca',
-    'usm',
-  ];
-
-  static final _builtInFormats = {
-    for (final ext in gameExtensions) ext: ext != 'zip',
-  };
-
   PluginManifest? _manifest(String id) {
     try {
       final manifest = PluginManifest.read(
@@ -90,42 +68,47 @@ class Storage {
       if (_installed(id) case final manifest?) id: manifest.fields,
   };
 
-  // true keeps the original file, false reads a ZIP container. The first
-  // declaration of each suffix wins, in the same order as engine selection.
-  static Map<String, bool> _formats(Iterable<Map<String, String>> manifests) {
-    final formats = {..._builtInFormats};
+  // Extensions listed in a plugin's `archives=` are imported as raw single
+  // files without unzipping. Everything else defaults to ZIP extraction.
+  static Set<String> _rawExtensions(Iterable<Map<String, String>> manifests) {
+    final extensions = <String>{};
     for (final fields in manifests) {
-      for (final MapEntry(:key, :value) in fields.entries) {
-        if (key != 'singleFiles' && key != 'zipFiles') continue;
-        for (final raw in value.split(',')) {
-          final ext = raw.trim().toLowerCase();
-          if (_extension.hasMatch(ext)) {
-            formats.putIfAbsent(ext, () => key == 'singleFiles');
-          }
-        }
+      final value = fields['archives'];
+      if (value == null) continue;
+      for (final raw in value.split(',')) {
+        final ext = raw.trim().toLowerCase();
+        if (_extension.hasMatch(ext)) extensions.add(ext);
       }
     }
-    return formats;
+    return extensions;
   }
 
-  Future<List<String>> importExtensions() async =>
-      _formats(_selected(_ids()).values).keys.toList();
+  Future<List<String>> importExtensions() async => [
+    'zip',
+    ..._rawExtensions(_selected(_ids()).values),
+  ];
 
   _GameSource _source(String path, Iterable<Map<String, String>> manifests) {
     final doc = PickedArchive.parse(path);
     final file = File(path);
     final name = doc?.name ?? file.uri.pathSegments.last;
-    final formats = _formats(manifests);
+    final raw = _rawExtensions(manifests);
     final lower = name.toLowerCase();
-    final ext = formats.keys
-        .where((ext) => lower.endsWith('.$ext'))
-        .firstOrNull;
+    String? ext;
+    for (final candidate in raw) {
+      if (lower.endsWith('.$candidate') &&
+          (ext == null || candidate.length > ext.length)) {
+        ext = candidate;
+      }
+    }
+    final isZip = ext == null && lower.endsWith('.zip');
+    final suffix = ext ?? (isZip ? 'zip' : null);
     return (
       document: doc,
-      title: ext != null && name.length > ext.length + 1
-          ? name.substring(0, name.length - ext.length - 1)
+      title: suffix != null && name.length > suffix.length + 1
+          ? name.substring(0, name.length - suffix.length - 1)
           : name,
-      singleFile: formats[ext] == true ? name : null,
+      singleFile: ext != null ? name : null,
       stamp: doc?.length ?? file.lastModifiedSync().microsecondsSinceEpoch,
     );
   }
@@ -239,7 +222,7 @@ class Storage {
           final i = row.indexOf('\t');
           if (i > 0) summary[row.substring(0, i)] = row.substring(i + 1);
         }
-        final cover = _GameCover('${stage.path}/data', z).find(summary);
+        final cover = _GameCover(z).find(summary);
         if (cover == null) {
           summary.remove('cover');
         } else {
