@@ -12,7 +12,11 @@ import io.flutter.embedding.engine.FlutterEngine;
 import io.flutter.plugin.common.MethodCall;
 import io.flutter.plugin.common.MethodChannel;
 import io.flutter.view.TextureRegistry;
+import java.io.File;
+import java.io.FileNotFoundException;
+import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -47,6 +51,32 @@ public final class MainActivity extends FlutterActivity {
             .setMethodCallHandler(new AppUpdate(this));
         new MethodChannel(messenger, "dev.ocha/surface")
             .setMethodCallHandler(this::handleSurface);
+        new MethodChannel(messenger, "dev.ocha/builtin")
+            .setMethodCallHandler(this::handleBuiltin);
+    }
+
+    private void handleBuiltin(MethodCall call, MethodChannel.Result result) {
+        if (!"extract".equals(call.method)) {
+            result.notImplemented();
+            return;
+        }
+        final Handler main = new Handler(Looper.getMainLooper());
+        new Thread(() -> {
+            File target = new File(getCacheDir(), "builtin_plugins.zip");
+            try (InputStream in = getAssets().open("builtin_plugins.zip");
+                 FileOutputStream out = new FileOutputStream(target)) {
+                byte[] buffer = new byte[64 * 1024];
+                int read;
+                while ((read = in.read(buffer)) != -1) out.write(buffer, 0, read);
+                String path = target.getAbsolutePath();
+                main.post(() -> result.success(path));
+            } catch (FileNotFoundException missing) {
+                main.post(() -> result.success(null));
+            } catch (IOException error) {
+                if (target.exists()) target.delete();
+                main.post(() -> result.error("builtin", error.getMessage(), null));
+            }
+        }, "ocha-builtin-extract").start();
     }
 
     private void startPlayer(MethodChannel player, MethodCall call, MethodChannel.Result result) {

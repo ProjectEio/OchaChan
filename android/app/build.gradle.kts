@@ -22,6 +22,10 @@ android {
     }
     sourceSets["main"].apply {
         jniLibs.srcDir("../../build/host_libs")
+        val builtinBundle = file("../../build/builtin_plugins")
+        if (builtinBundle.resolve("builtin_plugins.zip").isFile) {
+            assets.srcDir(builtinBundle)
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -42,6 +46,9 @@ android {
         jniLibs {
             useLegacyPackaging = true
         }
+    }
+    androidResources {
+        noCompress += "zip"
     }
 }
 dependencies {

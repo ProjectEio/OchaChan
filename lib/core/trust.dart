@@ -195,9 +195,11 @@ class PackageProof {
     Uint8List header,
     Channel? channel, {
     String anchor = releasePublicKey,
+    bool requireChannel = true,
   }) async {
-    if (channel == null || !channel.current)
+    if (requireChannel && (channel == null || !channel.current)) {
       throw const FormatException('需联网更新校验信息');
+    }
     requireTrust(header.length <= maxHeader, '插件头过大');
     final envelope = _object(header);
     final cert = _object(
@@ -205,7 +207,7 @@ class PackageProof {
     );
     final String serial = cert['serial'];
     requireTrust(_serial.hasMatch(serial) && cert['key'] != anchor, '开发者证书无效');
-    if (channel.revoked.contains(serial) ||
+    if ((channel != null && channel.revoked.contains(serial)) ||
         epoch < cert['notBefore'] ||
         epoch >= cert['expires']) {
       throw const InactiveCertificate();

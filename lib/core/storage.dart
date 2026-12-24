@@ -321,7 +321,11 @@ class Storage {
     return ini.id;
   }
 
-  Future<String> installFile(String path, {StorePlugin? download}) async {
+  Future<String> installFile(
+    String path, {
+    StorePlugin? download,
+    bool requireChannel = true,
+  }) async {
     final source = File(path);
     requireTrust(source.lengthSync() <= 41 << 20, '插件包过大');
     if (download == null &&
@@ -334,6 +338,7 @@ class Storage {
       bytes,
       channel,
       listing: download,
+      requireChannel: requireChannel && download != null,
     );
     if (download != null) {
       final current = _installed(download.id);
@@ -430,6 +435,48 @@ class Storage {
     if (!ids.remove(pluginId(id))) throw const FormatException('插件未安装');
     _save(ids);
     Directory('$plugins/$id').deleteSync(recursive: true);
+  }
+
+  Future<int> installBuiltinBundle(
+    String zipPath, {
+    void Function(String id, Object error)? onError,
+  }) async {
+    final bundleFile = File(zipPath);
+    if (!bundleFile.existsSync()) return 0;
+    final entryPattern = RegExp(r'^[a-z][a-z0-9_-]{0,59}\.ocha$');
+    final stage = Directory(base).createTempSync('.builtin-');
+    final input = zip.InputFileStream(zipPath);
+    var installed = 0;
+    try {
+      final archive = zip.ZipDecoder().decodeStream(input);
+      final entries = archive.files
+          .where((entry) => entry.isFile && entryPattern.hasMatch(entry.name))
+          .toList()
+        ..sort((a, b) => a.name.compareTo(b.name));
+      for (final entry in entries) {
+        final id = entry.name.substring(0, entry.name.length - 5);
+        if (_manifest(id) != null) continue;
+        final target = File('${stage.path}/${entry.name}');
+        final output = zip.OutputFileStream(target.path);
+        try {
+          entry.writeContent(output);
+        } finally {
+          output.closeSync();
+        }
+        try {
+          await installFile(target.path, requireChannel: false);
+          installed++;
+        } on Object catch (error) {
+          onError?.call(id, error);
+        } finally {
+          if (target.existsSync()) target.deleteSync();
+        }
+      }
+      return installed;
+    } finally {
+      input.closeSync();
+      if (stage.existsSync()) stage.deleteSync(recursive: true);
+    }
   }
 
   /// Removes orphaned staging directories/files left behind by an interrupted

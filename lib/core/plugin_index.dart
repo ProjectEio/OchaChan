@@ -14,12 +14,18 @@ Future<(PackageProof, Uint8List)> verifyPlugin(
   Channel? channel, {
   StorePlugin? listing,
   String anchor = releasePublicKey,
+  bool requireChannel = true,
 }) async {
   listing?.check(bytes);
   final (header, payload) = listing != null && listing.detached
       ? (listing._header, bytes)
       : PackageProof.split(bytes);
-  final proof = await PackageProof.verify(header, channel, anchor: anchor);
+  final proof = await PackageProof.verify(
+    header,
+    channel,
+    anchor: anchor,
+    requireChannel: requireChannel,
+  );
   if (listing != null) {
     proof.checkManifest(listing.manifest);
     requireTrust(

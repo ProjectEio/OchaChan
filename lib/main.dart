@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'core/builtin_plugins.dart';
 import 'core/engine.dart';
 import 'core/models.dart';
 import 'core/store.dart';
@@ -22,6 +23,11 @@ Future<void> main() async {
     developerMode: preferences.getBool('ocha.developer') ?? false,
   );
   await engine.updates.restore();
+  try {
+    await installBundledPluginsIfNeeded(engine, preferences);
+  } catch (error) {
+    debugPrint('Builtin plugin install failed at startup: $error');
+  }
   List<OchaPlugin> plugins = const [];
   try {
     plugins = await engine.plugins();

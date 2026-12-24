@@ -122,7 +122,7 @@ class Updates {
       channel = await _usableOffline(previous) ? previous : null;
       if (channel == null) _plugins = const [];
       final reason = e is FormatException ? '更新清单无效' : '无法连接更新服务';
-      error = channel == null ? '$reason，无法安装新插件' : '$reason（离线缓存）';
+      error = channel == null ? '$reason（离线模式）' : '$reason（离线缓存）';
       return;
     }
 
@@ -141,7 +141,7 @@ class Updates {
   Future<void> _loadStore() async {
     final policy = channel;
     if (policy == null || !policy.current)
-      throw const FormatException('需联网刷新更新清单');
+      throw const FormatException('需联网获取工坊索引');
     final verified = await client.readIndex(
       index,
       policy,

@@ -99,16 +99,27 @@ jobs:
           "ANDROID_NDK_HOME=$env:ANDROID_HOME\ndk\28.2.13676358" >> $env:GITHUB_ENV
       - name: Test WebView keyboard input and byte ranges
         run: ./tools/test_android.ps1
-      - name: Build and verify the ARM64 APK and every plugin
-        run: ./tools/package.ps1
-      - run: python -B tools/demo.py
+      - name: Build and verify the ARM64 APK with bundled plugins
+        run: ./tools/package.ps1 -HostOnly -BundlePlugins
+      - name: Collect release artifacts
+        run: |
+          python -B - <<'PY'
+          import shutil
+          from pathlib import Path
+          from tools.artifacts import checksums, package_sdk
+          out = Path('dist/demo')
+          out.mkdir(parents=True, exist_ok=True)
+          apk, sdk = out / 'Ocha.apk', out / 'sdk.zip'
+          shutil.copyfile('dist/Ocha.apk', apk)
+          package_sdk(Path('.'), sdk, signing=False)
+          (out / 'SHA256SUMS.txt').write_bytes(checksums([apk, sdk]))
+          PY
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Ocha-demo-arm64
           path: |
             dist/demo/Ocha.apk
             dist/demo/sdk.zip
-            dist/demo/plugins.zip
             dist/demo/SHA256SUMS.txt
           if-no-files-found: error
           compression-level: 0
@@ -130,12 +141,7 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           sha256sum --check SHA256SUMS.txt
-          mkdir -p ocha-bundle
-          gh release download --repo ProjectEio/OchanChan-Plugin --pattern '*.ocha' --dir ocha-bundle
-          gh release download --repo ProjectEio/OchanChan-Plugin --pattern 'SHA256SUMS.txt' --dir ocha-bundle || true
-          (cd ocha-bundle && zip -0 -r ../plugins-ocha.zip .)
-          sha256sum plugins-ocha.zip >> SHA256SUMS.txt
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --prerelease \
             --title "Ocha Chan $TAG" \
-            --notes 'Android 14 及以上，ARM64。APK 使用临时开发签名。plugins-ocha.zip 内含已签名的 .ocha 引擎插件合集。plugins.zip 内为开发调试包，需开启开发者模式方可手动导入。' \
-            Ocha.apk sdk.zip plugins.zip plugins-ocha.zip SHA256SUMS.txt
+            --notes 'Android 14 及以上，ARM64。APK 已内置签名后的官方插件整合包，首次启动会自动解压到标准插件目录。' \
+            Ocha.apk sdk.zip SHA256SUMS.txt
