@@ -298,7 +298,7 @@ void main() {
       await t.tapAndSettle(offline);
       await t.previous();
       expect(offline, findsOneWidget);
-      await t.drag(find.text('容器方案'), const Offset(0, -230));
+      await t.drag(find.text('全局预设'), const Offset(0, -230));
       await t.pumpAndSettle();
       await t.tapAndSettle(find.text('触感反馈'));
       final restored = OchaStore(TestEngine(), preferences: prefs);

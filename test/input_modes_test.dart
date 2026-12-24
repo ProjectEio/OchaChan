@@ -22,9 +22,7 @@ OchaContainer _book(String id) => OchaContainer(
   entry: 'story.ink',
   bootTheme: BootSceneTheme.matchaWave,
   accentColor: Colors.blue,
-  profile: ContainerProfile()
-    ..speed = 0
-    ..inputMode = InputMode.preset,
+  profile: ContainerProfile()..inputMode = InputMode.preset,
 );
 
 Future<void> _tap(WidgetTester tester, Finder target) async {
@@ -293,17 +291,6 @@ void main() {
     await _tap(tester, open);
     await _back(tester);
     expect(open, findsOneWidget);
-    await _tap(tester, open);
-    await _tap(tester, find.text('收藏'));
-    await _back(tester);
-    await _tap(tester, find.text('放弃更改'));
-    expect(book.favorite, isFalse);
-    await _tap(tester, open);
-    await _tap(tester, find.text('收藏'));
-    await _back(tester);
-    await _tap(tester, find.text('继续编辑'));
-    await _tap(tester, find.text('保存'));
-    expect(book.favorite, isTrue);
     expect(open, findsOneWidget);
   });
 
@@ -360,7 +347,7 @@ void main() {
       await _tap(tester, find.byTooltip('收起键盘'));
       expect(button, findsNothing);
       await _back(tester);
-      await _tap(tester, find.text('恢复按键布局'));
+      await _tap(tester, find.text('恢复控件布局'));
       expect(button, findsOneWidget);
       expect(book.profile.inputMode, InputMode.preset);
 

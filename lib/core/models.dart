@@ -88,7 +88,6 @@ class OchaContainer {
     this.group,
     this.chosenCover,
     this.automaticCover,
-    this.favorite = false,
     this.lastOpened = 0,
     this.recognition = const {},
     ContainerProfile? profile,
@@ -106,7 +105,6 @@ class OchaContainer {
   bool get needsCover => chosenCover == null && automaticCover == null;
   CoverArt get cover => chosenCover ?? automaticCover ?? defaultCover;
   String? get coverPath => cover.path;
-  bool favorite;
   int lastOpened;
   ContainerProfile profile;
 
@@ -171,7 +169,6 @@ class OchaContainer {
       'automaticCover': cover.path,
       'coverOrigin': cover.origin.name,
     },
-    if (favorite) 'favorite': true,
     if (lastOpened != 0) 'lastOpened': lastOpened,
     'profile': profile.toJson(),
   };
@@ -213,7 +210,6 @@ class OchaContainer {
           _ => null,
         },
         group: group is String ? group : null,
-        favorite: map['favorite'] == true,
         lastOpened: opened is int ? opened : 0,
         recognition: _recognition(map['recognition']),
         profile: ContainerProfile.fromJson(map['profile']),

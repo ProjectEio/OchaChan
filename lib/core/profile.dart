@@ -1,12 +1,12 @@
 part of 'models.dart';
 
-enum ProfilePlan {
+enum GlobalPreset {
   desktop('桌面键盘', Icons.keyboard_alt_outlined),
   gamepad('横屏手柄', Icons.sports_esports_outlined),
   touch('竖屏触控', Icons.touch_app_outlined),
   still('静态展示', Icons.panorama_outlined);
 
-  const ProfilePlan(this.label, this.icon);
+  const GlobalPreset(this.label, this.icon);
   final String label;
   final IconData icon;
 
@@ -48,7 +48,6 @@ enum ProfilePlan {
       case touch:
         profile.direction = ScreenDirection.portrait;
       case still:
-        profile.speed = 0;
         profile.showTitle = false;
         profile.haptics = false;
     }
@@ -169,6 +168,9 @@ class ContainerProfile {
   final Map<String, List<String>> bindings = {};
   final Map<String, ButtonEdit> buttonEdits = {};
 
+  /// Values for controls that a plugin declares as container-scoped.
+  final Map<String, Map<String, int>> pluginConfig = {};
+
   void setButtonEdit(String id, ButtonEdit edit) {
     if (!ButtonId.isButton(id)) throw const FormatException('按键 ID 无效');
     if (edit.isDefault) {
@@ -183,9 +185,6 @@ class ContainerProfile {
   bool showTitle = true;
   ScreenDirection direction = ScreenDirection.auto;
   ViewRatio ratio = ViewRatio.screen;
-  BootSceneTheme? scene;
-  double speed = 1;
-  double intensity = 1.25;
   double dim = 0;
   bool? haptics;
   PresetLayout? layout;
@@ -205,14 +204,12 @@ class ContainerProfile {
     if (bindings.isNotEmpty) 'bindings': bindings,
     if (buttonEdits.isNotEmpty)
       'buttonEdits': buttonEdits.map((id, edit) => MapEntry(id, edit.toJson())),
+    if (pluginConfig.isNotEmpty) 'pluginConfig': pluginConfig,
     'recordHistory': recordHistory,
     'confirmExit': confirmExit,
     'showTitle': showTitle,
     'direction': direction.name,
     'ratio': ratio.name,
-    'scene': ?scene?.id,
-    'speed': speed,
-    'intensity': intensity,
     'dim': dim,
     'haptics': ?haptics,
     ...?layout?.toJson(),
@@ -232,7 +229,6 @@ class ContainerProfile {
     if (value['confirmExit'] case final bool v) profile.confirmExit = v;
     if (value['showTitle'] case final bool v) profile.showTitle = v;
     if (value['haptics'] case final bool v) profile.haptics = v;
-    profile.scene = BootSceneTheme.fromId(value['scene']);
     profile.direction =
         ScreenDirection.values.named(value['direction']) ?? profile.direction;
     profile.ratio = ViewRatio.values.named(value['ratio']) ?? profile.ratio;
@@ -243,8 +239,6 @@ class ContainerProfile {
         SurfaceMode.values.named(value['pointer']) ?? profile.pointer;
     profile.inputMode =
         InputMode.values.named(value['inputMode']) ?? profile.inputMode;
-    profile.speed = number('speed', profile.speed, 0, 2);
-    profile.intensity = number('intensity', profile.intensity, .5, 2);
     profile.dim = number('dim', profile.dim, 0, .7);
     profile.opacity = number('opacity', profile.opacity, .25, 1);
     profile.buttonScale = number('buttonScale', profile.buttonScale, .65, 1.4);
@@ -288,6 +282,21 @@ class ContainerProfile {
         } on FormatException {
           // An invalid override must not discard the other buttons.
         }
+      }
+    }
+    if (value['pluginConfig'] case final Map config) {
+      for (final entry in config.entries) {
+        if (entry.key is! String || entry.value is! Map) continue;
+        final values = <String, int>{};
+        for (final item in (entry.value as Map).entries) {
+          final id = item.key.toString();
+          final value = item.value;
+          if (int.tryParse(id) case final _? when value is int) {
+            values[id] = value;
+          }
+        }
+        if (values.isNotEmpty)
+          profile.pluginConfig[entry.key as String] = values;
       }
     }
     return profile;

@@ -35,6 +35,16 @@ PluginPanel panel(String plugin, List<int> ids, {int revision = 1}) =>
       ],
     );
 
+OchaContainer sidebarContainer() => OchaContainer(
+  id: 'g-sidebar',
+  name: 'Sidebar',
+  entry: 'entry',
+  bootTheme: BootSceneTheme.matchaWave,
+  accentColor: Colors.blue,
+);
+
+OchaStore sidebarStore() => OchaStore(TestEngine());
+
 OchaContainer container({String id = 'g-test'}) => OchaContainer(
   id: id,
   name: 'Example',
@@ -42,7 +52,6 @@ OchaContainer container({String id = 'g-test'}) => OchaContainer(
   bootTheme: BootSceneTheme.matchaWave,
   accentColor: Colors.blue,
   profile: ContainerProfile()
-    ..speed = 0
     ..inputMode = InputMode.layout
     ..customKeys = InputSpec.parseButtons([
       {
@@ -133,6 +142,8 @@ void main() {
         home: Scaffold(
           body: PluginSidebar(
             profile: profile,
+            store: sidebarStore(),
+            container: sidebarContainer(),
             router: router,
             onBindingsChanged: () {},
             onConfig: (_, _) {},
@@ -629,6 +640,8 @@ void main() {
               alignment: Alignment.centerRight,
               child: PluginSidebar(
                 profile: profile,
+                store: sidebarStore(),
+                container: sidebarContainer(),
                 router: router,
                 onConfig: (_, _) {},
                 onBindingsChanged: () => saves++,

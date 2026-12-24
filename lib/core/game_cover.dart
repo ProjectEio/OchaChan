@@ -28,7 +28,10 @@ class _GameCover {
     var parent = entry.substring(0, entry.lastIndexOf('/') + 1);
     while (parent.isNotEmpty) {
       roots.add(parent);
-      parent = parent.substring(0, parent.lastIndexOf('/', parent.length - 2) + 1);
+      parent = parent.substring(
+        0,
+        parent.lastIndexOf('/', parent.length - 2) + 1,
+      );
     }
     roots.add('');
     for (final name in ['cover', if (engine.isNotEmpty) 'title']) {

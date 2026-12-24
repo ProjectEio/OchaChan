@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' show sha256;
@@ -39,6 +40,44 @@ Future<(PackageProof, Uint8List)> verifyPlugin(
   return (proof, payload);
 }
 
+/// Streaming variant of [verifyPlugin] that reads only the signed header into
+/// memory and hashes the payload from disk in fixed chunks.
+Future<(PackageProof, int)> verifyPluginFile(
+  File file,
+  Channel? channel, {
+  StorePlugin? listing,
+  String anchor = releasePublicKey,
+  bool requireChannel = true,
+}) async {
+  if (listing != null) {
+    requireTrust(
+      file.lengthSync() == listing.size &&
+          PackageProof.sha256File(file) == listing.hash,
+      '下载文件校验失败',
+    );
+  }
+  final (header, offset) = listing != null && listing.detached
+      ? (listing._header, 0)
+      : PackageProof.splitFile(file);
+  final proof = await PackageProof.verify(
+    header,
+    channel,
+    anchor: anchor,
+    requireChannel: requireChannel,
+  );
+  if (listing != null) {
+    proof.checkManifest(listing.manifest);
+    requireTrust(
+      proof.info['files']['ocha.ini'] == listing._manifestHash &&
+          (listing.detached ||
+              sha256.convert(header) == sha256.convert(listing._header)),
+      '下载的插件与工坊清单不符',
+    );
+  }
+  proof.verifyPayloadFile(file, offset);
+  return (proof, offset);
+}
+
 class StorePlugin extends ReleaseAsset {
   StorePlugin._(
     this.url,
@@ -46,7 +85,7 @@ class StorePlugin extends ReleaseAsset {
     this._manifestHash,
     this.manifest,
     Json row,
-  ) : super(row, 41 << 20);
+  ) : super(row);
 
   final PluginManifest manifest;
   String get id => manifest.id;
@@ -105,7 +144,7 @@ class StorePlugin extends ReleaseAsset {
           releaseVersion(plugin.version) != null,
       '插件标识或版本与签名不符',
     );
-    final archive = ReleaseAsset(info, 40 << 20);
+    final archive = ReleaseAsset(info);
     final overhead = plugin.detached ? 0 : 12 + header.length;
     requireTrust(
       plugin.size == archive.size + overhead &&

@@ -9,6 +9,7 @@ import '../core/store.dart';
 import '../core/theme.dart';
 import '../input/button_ids.dart';
 import '../input/button_layout.dart';
+import '../input/plugin_panel.dart';
 import '../input/pointer_gestures.dart';
 import '../input/runtime_input.dart';
 import '../input/widgets/binding_editor.dart';
@@ -72,12 +73,10 @@ class RuntimeStageScreen extends StatefulWidget {
 enum _MenuAction { edit, bindings, keyboard, hide, restore, exit }
 
 class _RuntimeStageScreenState extends State<RuntimeStageScreen>
-    with TickerProviderStateMixin, WidgetsBindingObserver {
+    with WidgetsBindingObserver {
   GameCanvas? _game;
   String? _launchMessage;
   ({String message, Timer timer})? _toast;
-  AnimationController? _sceneCtrl;
-  late final AnimationController _rippleCtrl;
   bool _trial = false;
   bool _rotated = false;
   bool get _testing => widget.mode == StageMode.test || _trial;
@@ -212,7 +211,6 @@ class _RuntimeStageScreenState extends State<RuntimeStageScreen>
       _game?.setPaused(_background || _liveDraft != null || _bindingSheet);
 
   int _generation = 0;
-  Offset? _lastTouch;
   late final _router = InputRouter(profile.bindings, (event) {
     if (!widget.mode.isolated && _liveDraft == null) {
       _game?.input(event);
@@ -256,17 +254,6 @@ class _RuntimeStageScreenState extends State<RuntimeStageScreen>
     _enterImmersive();
     HardwareKeyboard.instance.addHandler(_hardware);
     WidgetsBinding.instance.addObserver(this);
-    _rippleCtrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 440),
-    );
-    _sceneCtrl = AnimationController(
-      vsync: this,
-      duration: Duration(
-        milliseconds: (7200 / math.max(profile.speed, .1)).round(),
-      ),
-    );
-    if (profile.speed > 0) _sceneCtrl!.repeat();
     if (!widget.mode.isolated) unawaited(_start());
     if (profile.direction != ScreenDirection.auto) {
       _orient(profile.direction);
@@ -358,6 +345,7 @@ class _RuntimeStageScreenState extends State<RuntimeStageScreen>
         return;
       }
       _router.panels = view.panel;
+      _applyPluginConfig(view, item, candidates);
       setState(() => _game = view);
       _syncPause();
       view.onCloseGame = () {
@@ -381,19 +369,42 @@ class _RuntimeStageScreenState extends State<RuntimeStageScreen>
     }
   }
 
-  Future<OchaPlugin?> _pickEngine(String title, List<OchaPlugin> options) async =>
-      (await pickEngineSheet(
-        context,
-        options,
-        allowNone: false,
-        title: title,
-      ))?.engine;
+  void _applyPluginConfig(
+    GameCanvas view,
+    OchaContainer item,
+    Iterable<OchaPlugin> plugins,
+  ) {
+    final panel = view.panel.value;
+    if (panel == null) return;
+    final byId = {for (final plugin in plugins) plugin.id: plugin};
+    for (final control in panel.items) {
+      final parts = control.buttonId.split(':');
+      if (parts.length != 3) continue;
+      final plugin = byId[parts[1]];
+      if (plugin == null || control.kind == ControlKind.button) continue;
+      final id = control.id;
+      final value = plugin.globalConfigIds.contains(id)
+          ? widget.store.globalPluginConfig(plugin.id)[id]
+          : plugin.containerConfigIds.contains(id)
+          ? widget.store.containerPluginConfig(item, plugin.id)[id]
+          : null;
+      if (value != null && value != control.value) view.configure(id, value);
+    }
+  }
+
+  Future<OchaPlugin?> _pickEngine(
+    String title,
+    List<OchaPlugin> options,
+  ) async => (await pickEngineSheet(
+    context,
+    options,
+    allowNone: false,
+    title: title,
+  ))?.engine;
 
   void _showGame() {
-    final scene = _sceneCtrl;
-    if (!mounted || scene == null) return;
-    scene.dispose();
-    setState(() => _sceneCtrl = null);
+    if (!mounted) return;
+    setState(() {});
   }
 
   Orientation? _orientation;
@@ -425,8 +436,6 @@ class _RuntimeStageScreenState extends State<RuntimeStageScreen>
     _game?.dispose();
     _inputMonitor.dispose();
 
-    _sceneCtrl?.dispose();
-    _rippleCtrl.dispose();
     super.dispose();
   }
 
@@ -611,7 +620,7 @@ class _RuntimeStageScreenState extends State<RuntimeStageScreen>
                         action(
                           _MenuAction.restore,
                           Icons.gamepad_outlined,
-                          '恢复按键布局',
+                          '恢复控件布局',
                         ),
                       action(
                         _MenuAction.exit,
@@ -667,13 +676,6 @@ class _RuntimeStageScreenState extends State<RuntimeStageScreen>
             return;
           }
           _surface.handle(e, box.biggest);
-          if (e is PointerDownEvent &&
-              _surface.mode == SurfaceMode.touch &&
-              _mode != InputMode.direct &&
-              widget.mode.isolated) {
-            setState(() => _lastTouch = e.localPosition);
-            _rippleCtrl.forward(from: 0);
-          }
         }
 
         return Listener(
@@ -689,15 +691,7 @@ class _RuntimeStageScreenState extends State<RuntimeStageScreen>
             child: Stack(
               fit: StackFit.expand,
               children: [
-                if (_sceneCtrl case final animation?)
-                  BootSceneBackdrop(
-                    theme: profile.scene ?? item.bootTheme,
-                    accent: item.accentColor,
-                    animation: animation,
-                    intensity: profile.intensity,
-                    touchPoint: _lastTouch,
-                    ripple: _rippleCtrl,
-                  ),
+                if (_game == null) BootSceneBackdrop(accent: item.accentColor),
                 if (_game case final game?)
                   RepaintBoundary(
                     child: ListenableBuilder(
@@ -904,6 +898,8 @@ class _RuntimeStageScreenState extends State<RuntimeStageScreen>
                     child: PluginSidebar(
                       router: _router,
                       profile: profile,
+                      store: widget.store,
+                      container: widget.container,
                       onConfig: _game!.configure,
                       onPlace: (label, keys) =>
                           _beginLiveEdit(label: label, keys: keys),
@@ -1300,7 +1296,7 @@ class _RuntimeStageScreenState extends State<RuntimeStageScreen>
                   child: FittedBox(
                     alignment: Alignment.centerLeft,
                     fit: BoxFit.scaleDown,
-                    child: Text('按键布局', style: titleStyle),
+                    child: Text('控件布局', style: titleStyle),
                   ),
                 ),
                 IconButton(

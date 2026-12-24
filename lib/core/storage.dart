@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:archive/archive.dart' as zip;
 import 'package:fast_gbk/fast_gbk.dart' show gbk;
@@ -259,7 +260,24 @@ class Storage {
     );
     return const LineSplitter()
         .convert(data)
-        .map(OchaPlugin.fromCatalogRow)
+        .map((row) {
+          final plugin = OchaPlugin.fromCatalogRow(row);
+          if (plugin.path.isEmpty) return plugin;
+          try {
+            final manifest = PluginManifest.read(
+              Directory(File(plugin.path).parent.path),
+              allowPath: developerMode,
+            );
+            return plugin.withConfig(
+              globalConfigIds: manifest.globalConfigIds,
+              containerConfigIds: manifest.containerConfigIds,
+            );
+          } on FormatException catch (_) {
+            return plugin;
+          } on FileSystemException catch (_) {
+            return plugin;
+          }
+        })
         .toList(growable: false);
   }
 
@@ -310,15 +328,13 @@ class Storage {
     bool requireChannel = true,
   }) async {
     final source = File(path);
-    requireTrust(source.lengthSync() <= 41 << 20, '插件包过大');
     if (download == null &&
         developerMode &&
         !path.toLowerCase().endsWith('.ocha')) {
       return install(path);
     }
-    final bytes = source.readAsBytesSync();
-    final (proof, payload) = await verifyPlugin(
-      bytes,
+    final (proof, payloadOffset) = await verifyPluginFile(
+      source,
       channel,
       listing: download,
       requireChannel: requireChannel && download != null,
@@ -330,16 +346,14 @@ class Storage {
         '已安装相同或更新的版本',
       );
     }
-    final input = zip.InputMemoryStream(payload);
-    try {
-      final archive = _Archive(input, true, null);
-      return _install(
+    return _withPluginStream(
+      source.path,
+      payloadOffset,
+      (archive) => _install(
         (stage) => _stagePackage(archive, stage, proof),
         replace: download != null,
-      );
-    } finally {
-      input.closeSync();
-    }
+      ),
+    );
   }
 
   String install(String path, {bool direct = false}) {
@@ -432,10 +446,13 @@ class Storage {
     var installed = 0;
     try {
       final archive = zip.ZipDecoder().decodeStream(input);
-      final entries = archive.files
-          .where((entry) => entry.isFile && entryPattern.hasMatch(entry.name))
-          .toList()
-        ..sort((a, b) => a.name.compareTo(b.name));
+      final entries =
+          archive.files
+              .where(
+                (entry) => entry.isFile && entryPattern.hasMatch(entry.name),
+              )
+              .toList()
+            ..sort((a, b) => a.name.compareTo(b.name));
       for (final entry in entries) {
         final id = entry.name.substring(0, entry.name.length - 5);
         if (_manifest(id) != null) continue;

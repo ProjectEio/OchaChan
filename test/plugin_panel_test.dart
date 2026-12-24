@@ -6,9 +6,20 @@ import 'package:material_ui/material_ui.dart';
 import 'package:ocha_engine/core/models.dart';
 import 'package:ocha_engine/core/native.dart';
 import 'package:ocha_engine/core/storage.dart';
+import 'package:ocha_engine/core/store.dart';
 import 'package:ocha_engine/input/plugin_panel.dart';
 import 'package:ocha_engine/input/runtime_input.dart';
 import 'package:ocha_engine/input/widgets/plugin_sidebar.dart';
+
+import 'support/test_engine.dart';
+
+OchaContainer sidebarContainer() => OchaContainer(
+  id: 'g-sidebar',
+  name: 'Sidebar',
+  entry: 'entry',
+  bootTheme: BootSceneTheme.matchaWave,
+  accentColor: Colors.blue,
+);
 
 PluginPanel snapshot(int revision) => PluginPanel(
   plugin: 'test',
@@ -223,6 +234,8 @@ void main() {
             alignment: Alignment.centerRight,
             child: PluginSidebar(
               profile: profile,
+              store: OchaStore(TestEngine()),
+              container: sidebarContainer(),
               router: router,
               onBindingsChanged: () => saves++,
               onConfig: (id, value) => values[id] = value,

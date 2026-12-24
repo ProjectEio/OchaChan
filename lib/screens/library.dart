@@ -222,7 +222,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   // In edit/search mode expose individual containers, even inside folders.
   List<_Entry> _entries(List<OchaContainer> items) {
-    if (!_browsing || store.inGroup || store.scope == OchaStore.favorites) {
+    if (!_browsing || store.inGroup) {
       return [
         for (final item in items) (group: null, items: [item]),
       ];
@@ -724,11 +724,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   Widget _tile(OchaContainer item, {bool list = false}) {
     final selected = _selection?.contains(item.id);
-    final badge = switch (selected) {
-      true => Icons.check_rounded,
-      false => null,
-      null => Icons.favorite_rounded,
-    };
+    final badge = selected == true ? Icons.check_rounded : null;
     final cover = Stack(
       children: [
         ContainerCover(
@@ -746,7 +742,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
               ),
             ),
           ),
-        if (selected != null || item.favorite)
+        if (selected != null)
           Positioned(
             right: 5,
             top: 5,
@@ -756,13 +752,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 shape: BoxShape.circle,
                 color: selected == true ? store.accent.primary : Colors.white,
               ),
-              child: Icon(
-                badge,
-                size: 15,
-                color: item.favorite && selected == null
-                    ? const Color(0xffe04f68)
-                    : Colors.white,
-              ),
+              child: Icon(badge, size: 15, color: Colors.white),
             ),
           ),
       ],
@@ -825,14 +815,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             color: OchaPalette.muted,
           ),
           const SizedBox(height: 12),
-          Text(
-            _searching
-                ? '没有找到容器'
-                : store.scope == OchaStore.favorites
-                ? '还没有收藏'
-                : '暂无容器',
-            style: noteStyle,
-          ),
+          Text(_searching ? '没有找到容器' : '暂无容器', style: noteStyle),
           if (!_searching &&
               store.inGroup &&
               store.allContainers.isNotEmpty &&
@@ -852,11 +835,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   Widget _batchBar(Set<String> selected, List<OchaContainer> items) {
     final enabled = selected.isNotEmpty;
-    final favorites =
-        enabled &&
-        items
-            .where((item) => selected.contains(item.id))
-            .every((item) => item.favorite);
     Widget action(
       String text,
       IconData icon,
@@ -889,14 +867,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
       child: Row(
         children: [
-          action(
-            favorites ? '取消收藏' : '收藏',
-            favorites ? Icons.favorite_rounded : Icons.favorite_outline_rounded,
-            () {
-              store.favoriteItems(selected, !favorites);
-              _closeMode();
-            },
-          ),
           action(
             '移至分组',
             Icons.drive_file_move_outlined,

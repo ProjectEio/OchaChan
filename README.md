@@ -20,3 +20,14 @@ flutter test --no-pub --reporter expanded
 ```
 
 插件源码与回归测试位于 [OchaChan-Builtin-Plugins](https://github.com/ProjectEio/OchaChan-Builtin-Plugins)。
+
+## 插件配置
+
+插件和引擎通过 `ocha_ui`、`ocha_toggle`、`ocha_slider`、`ocha_select` 注册运行时控件。插件清单使用两个正式字段声明配置归属：
+
+```ini
+ui_global=101,102
+ui_container=201,202
+```
+
+全局项保存在全局预设中，容器项保存在容器设置中。运行时侧栏调整控件值后会自动写入对应范围，插件和引擎使用同一套流程。

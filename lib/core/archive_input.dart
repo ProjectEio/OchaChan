@@ -179,31 +179,25 @@ class _Archive extends _GameInput {
     final dir = zip.ZipDirectory()..read(input);
     final seen = <String>{};
     if (dir.fileHeaders.length != dir.totalCentralDirectoryEntries ||
-        dir.fileHeaders.length > (plugin ? 512 : 100000)) {
+        (!plugin && dir.fileHeaders.length > 100000)) {
       throw const FormatException('ZIP 目录不完整或文件过多');
     }
     for (final e in dir.fileHeaders) {
       if (e.filename.endsWith('/')) continue;
       final name = plugin ? e.filename : _gameZipName(input, e);
       _checkEntry(e, name, seen);
-      if (plugin && !_pluginFile(name)) {
-        throw FormatException('不支持的插件文件  $name');
+      if (plugin && name == PackageProof.receipt) {
+        throw const FormatException('插件包包含安装记录');
       }
       size += e.uncompressedSize;
-      if (e.uncompressedSize < 0 || size > (plugin ? 96 << 20 : 32 << 30))
+      if (e.uncompressedSize < 0 || (!plugin && size > 32 << 30)) {
         throw const FormatException('ZIP 展开过大');
+      }
       e.filename = name;
       files.add(e);
     }
     if (files.isEmpty) throw const FormatException('ZIP 没有可导入的文件');
   }
-
-  static bool _pluginFile(String name) =>
-      name == 'ocha.ini' ||
-      name.startsWith('assets/') ||
-      name.startsWith('android/') ||
-      name.endsWith('.so') ||
-      name.endsWith('.dll');
 
   static void _checkEntry(
     zip.ZipFileHeader entry,
@@ -276,6 +270,74 @@ typedef _GameSource = ({
   String? singleFile,
   int stamp,
 });
+
+/// Positional read-only view starting at [offset], allowing streaming reads of
+/// signed `.ocha` ZIP payloads without buffering the archive in memory.
+class _SliceFileHandle extends zip.AbstractFileHandle {
+  _SliceFileHandle(this._file, this._offset)
+    : _length = _file.lengthSync() - _offset {
+    if (_offset < 0 || _length < 0) {
+      throw const FormatException('插件包偏移无效');
+    }
+  }
+
+  final RandomAccessFile _file;
+  final int _offset;
+  final int _length;
+  bool _open = true;
+
+  @override
+  int position = 0;
+  @override
+  int get length => _length;
+  @override
+  bool get isOpen => _open;
+
+  @override
+  int readInto(Uint8List buffer, [int? length]) {
+    if (!_open || position < 0) throw StateError('无效的 ZIP 读取位置');
+    final limit = min(length ?? buffer.length, _length - position);
+    if (limit <= 0) return 0;
+    _file.setPositionSync(_offset + position);
+    final read = _file.readIntoSync(buffer, 0, limit);
+    position += read;
+    return read;
+  }
+
+  @override
+  void writeFromSync(List<int> buffer, [int start = 0, int? end]) =>
+      throw UnsupportedError('只读文件');
+
+  @override
+  Future<void> close() async => closeSync();
+
+  @override
+  void closeSync() {
+    if (!_open) return;
+    _open = false;
+    _file.closeSync();
+  }
+}
+
+T _withPluginStream<T>(String path, int offset, T Function(_GameInput) fn) {
+  final file = File(path).openSync();
+  _SliceFileHandle? handle;
+  zip.InputFileStream? input;
+  try {
+    handle = _SliceFileHandle(file, offset);
+    input = zip.InputFileStream.withFileBuffer(
+      zip.FileBuffer(handle, bufferSize: 64 * 1024),
+    );
+    return fn(_Archive(input, true, null));
+  } finally {
+    input?.closeSync();
+    if (handle != null) {
+      handle.closeSync();
+    } else {
+      file.closeSync();
+    }
+  }
+}
 
 T _withInput<T>(String path, T Function(_GameInput) fn, {_GameSource? game}) {
   final doc = game?.document;

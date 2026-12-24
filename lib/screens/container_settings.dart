@@ -23,10 +23,8 @@ class ContainerSettingsScreen extends StatefulWidget {
     super.key,
     required this.store,
     required this.item,
-    this.initialPlan,
   });
   final OchaContainer item;
-  final ProfilePlan? initialPlan;
   final OchaStore store;
 
   @override
@@ -70,10 +68,6 @@ class _ContainerSettingsScreenState extends State<ContainerSettingsScreen> {
   void initState() {
     super.initState();
     _original = widget.item.toJson();
-    if (widget.initialPlan case final plan?) {
-      draft.profile = plan.create()..recordHistory = profile.recordHistory;
-      scope = store.available.toSet();
-    }
   }
 
   @override
@@ -303,81 +297,6 @@ class _ContainerSettingsScreenState extends State<ContainerSettingsScreen> {
     await _layout();
   }
 
-  Future<void> _plans() async {
-    final others = store.allContainers.where((v) => v.id != draft.id).toList();
-    final result = await showOchaSheet<Object>(
-      context,
-      Builder(
-        builder: (ctx) {
-          Widget option(Object value, IconData icon, String title) => ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: Icon(icon),
-            title: Text(title, style: titleStyle),
-            onTap: () => Navigator.pop(ctx, value),
-          );
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text('配置方案', style: Theme.of(ctx).textTheme.titleLarge),
-              const SizedBox(height: 6),
-              const Text('只替换配置，保存后生效。', style: noteStyle),
-              const SizedBox(height: 8),
-              for (final plan in ProfilePlan.values)
-                option(plan, plan.icon, plan.label),
-              option('default', Icons.restore_rounded, '恢复默认配置'),
-              if (others.isNotEmpty) ...[
-                const Divider(),
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 12),
-                  child: Text('从其他容器复制', style: sectionStyle),
-                ),
-                for (final item in others)
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: SizedBox(
-                      width: 32,
-                      child: ContainerCover(
-                        item.bootTheme,
-                        id: item.id,
-                        coverPath: item.coverPath,
-                        radius: 6,
-                      ),
-                    ),
-                    title: Text(item.name, style: titleStyle),
-                    trailing: const Icon(Icons.content_copy_rounded, size: 19),
-                    onTap: () => Navigator.pop(ctx, item),
-                  ),
-              ],
-            ],
-          );
-        },
-      ),
-    );
-    if (!mounted || result == null) return;
-    setState(() {
-      if (result is OchaContainer) {
-        draft.profile = ContainerProfile.fromJson(result.profile.toJson())
-          ..recordHistory = profile.recordHistory;
-        scope = store.scopeOf(result.id);
-      } else if (result is ProfilePlan) {
-        draft.profile = result.create()..recordHistory = profile.recordHistory;
-        scope = store.available.toSet();
-      } else {
-        draft.profile = ContainerProfile();
-        scope = store.available.toSet();
-      }
-    });
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        const SnackBar(
-          content: Text('已载入方案，保存后生效'),
-          duration: Duration(milliseconds: 1400),
-        ),
-      );
-  }
-
   @override
   Widget build(BuildContext context) => PopScope(
     canPop: false,
@@ -458,22 +377,6 @@ class _ContainerSettingsScreenState extends State<ContainerSettingsScreen> {
                     padding: const EdgeInsets.fromLTRB(18, 10, 18, 14),
                     child: Row(
                       children: [
-                        Expanded(
-                          child: TextButton.icon(
-                            style: TextButton.styleFrom(
-                              backgroundColor: OchaPalette.card,
-                              minimumSize: const Size(0, 48),
-                              foregroundColor: OchaPalette.ink,
-                            ),
-                            onPressed: _plans,
-                            icon: const Icon(Icons.layers_outlined, size: 19),
-                            label: const FittedBox(
-                              fit: BoxFit.scaleDown,
-                              child: Text('配置方案'),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
                         Expanded(
                           child: FilledButton.icon(
                             style: FilledButton.styleFrom(
@@ -694,7 +597,6 @@ class _ContainerSettingsScreenState extends State<ContainerSettingsScreen> {
         _group,
         icon: Icons.folder_outlined,
       ),
-      _toggle('收藏', draft.favorite, (v) => draft.favorite = v),
     ]),
     _card([
       _toggle(
@@ -762,37 +664,8 @@ class _ContainerSettingsScreenState extends State<ContainerSettingsScreen> {
         ),
         icon: Icons.aspect_ratio_rounded,
       ),
-      _option(
-        '预览场景',
-        profile.scene?.label ?? '跟随容器',
-        () => _choose(
-          '预览场景',
-          ['跟随容器', for (final v in BootSceneTheme.values) v.label],
-          (profile.scene?.index ?? -1) + 1,
-          (i) => profile.scene = i == 0 ? null : BootSceneTheme.values[i - 1],
-        ),
-        icon: Icons.landscape_outlined,
-      ),
     ]),
     _card([
-      _slider(
-        '动画速度',
-        profile.speed == 0 ? '静止' : '${profile.speed.toStringAsFixed(2)} ×',
-        profile.speed,
-        0,
-        2,
-        8,
-        (v) => profile.speed = v,
-      ),
-      _slider(
-        '效果强度',
-        '${(profile.intensity * 100).round()}%',
-        profile.intensity,
-        .5,
-        2,
-        15,
-        (v) => profile.intensity = v,
-      ),
       _slider(
         '画面调暗',
         '${(profile.dim * 100).round()}%',
@@ -982,13 +855,45 @@ class _ContainerSettingsScreenState extends State<ContainerSettingsScreen> {
     ]);
   }
 
-  Future<void> _pickEngine(List<OchaPlugin> engines, OchaPlugin? current) async {
+  Future<void> _pickEngine(
+    List<OchaPlugin> engines,
+    OchaPlugin? current,
+  ) async {
     final picked = await pickEngineSheet(context, engines, selected: current);
     if (!mounted || picked == null) return;
     setState(() {
       scope.removeWhere((p) => p.kind == PluginKind.engines);
       if (picked.engine != null) scope.add(picked.engine!);
     });
+  }
+
+  Future<void> _showConfig(OchaPlugin plugin) async {
+    final values = store.containerPluginConfig(draft, plugin.id);
+    await showOchaSheet<void>(
+      context,
+      Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            '${plugin.label} · 容器配置',
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
+          const SizedBox(height: 6),
+          const Text('控件值由运行时侧栏调整，保存后会跟随此容器。', style: noteStyle),
+          const SizedBox(height: 12),
+          if (values.isEmpty)
+            const Text('尚未保存容器级控件值', style: noteStyle)
+          else
+            for (final entry in values.entries)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text('控件 ${entry.key}', style: titleStyle),
+                trailing: Text('${entry.value}', style: noteStyle),
+              ),
+        ],
+      ),
+    );
   }
 
   Widget _plugins() {
@@ -1008,13 +913,52 @@ class _ContainerSettingsScreenState extends State<ContainerSettingsScreen> {
         ? '${selectedEngines.length} 个'
         : selectedEngine?.label ?? '未选择';
 
+    final declared = store.available
+        .where(
+          (p) =>
+              p.globalConfigIds.isNotEmpty || p.containerConfigIds.isNotEmpty,
+        )
+        .toList();
     return _page('plugins', [
+      if (declared.isNotEmpty)
+        _card([
+          const Text('容器配置', style: sectionStyle),
+          const SizedBox(height: 4),
+          const Text('插件通过 ocha_ui 注册控件。容器级数值会随此容器保存。', style: noteStyle),
+          const SizedBox(height: 4),
+          for (final p in declared)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: Icon(
+                p.kind == PluginKind.engines
+                    ? Icons.memory_rounded
+                    : Icons.extension_outlined,
+              ),
+              title: Text(p.label, style: titleStyle),
+              subtitle: Text(
+                [
+                  if (p.globalConfigIds.isNotEmpty)
+                    '${p.globalConfigIds.length} 个全局项',
+                  if (p.containerConfigIds.isNotEmpty)
+                    '${p.containerConfigIds.length} 个容器项',
+                ].join(' · '),
+                style: noteStyle,
+              ),
+              onTap: () => _showConfig(p),
+              trailing: store.containerPluginConfig(draft, p.id).isNotEmpty
+                  ? IconButton(
+                      tooltip: '清除容器配置',
+                      icon: const Icon(Icons.restart_alt_rounded),
+                      onPressed: () {
+                        draft.profile.pluginConfig.remove(p.id);
+                        setState(() {});
+                      },
+                    )
+                  : null,
+            ),
+        ]),
       _card([
-        _option(
-          '引擎',
-          engineLabel,
-          () => _pickEngine(engines, selectedEngine),
-        ),
+        _option('引擎', engineLabel, () => _pickEngine(engines, selectedEngine)),
       ]),
       if (features.isNotEmpty)
         _card([

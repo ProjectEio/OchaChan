@@ -29,7 +29,8 @@ Future<int> installBundledPluginsIfNeeded(
     final count = await Isolate.run(
       () => storage.installBuiltinBundle(
         path,
-        onError: (id, error) => debugPrint('Builtin plugin $id skipped: $error'),
+        onError: (id, error) =>
+            debugPrint('Builtin plugin $id skipped: $error'),
       ),
     );
     await preferences.setBool(_installedKey, true);

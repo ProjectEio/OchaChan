@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models.dart';
+import '../../core/store.dart';
 import '../../widgets/components.dart';
 import '../plugin_panel.dart';
 import '../runtime_input.dart';
@@ -10,6 +11,8 @@ class PluginSidebar extends StatefulWidget {
   const PluginSidebar({
     super.key,
     required this.profile,
+    required this.store,
+    required this.container,
     required this.router,
     required this.onBindingsChanged,
     required this.onConfig,
@@ -18,6 +21,8 @@ class PluginSidebar extends StatefulWidget {
   });
 
   final ContainerProfile profile;
+  final OchaStore store;
+  final OchaContainer container;
   final InputRouter router;
   final VoidCallback onBindingsChanged;
   final void Function(int, int) onConfig;
@@ -175,8 +180,10 @@ class _PluginSidebarState extends State<PluginSidebar> {
 
   Widget _control(PluginPanel panel, PluginControl item) {
     void update(int value) {
-      if (widget.router.panel == panel && value != item.value)
+      if (widget.router.panel == panel && value != item.value) {
         widget.onConfig(item.id, value);
+        _persist(item, value);
+      }
     }
 
     return switch (item.kind) {
@@ -213,6 +220,22 @@ class _PluginSidebarState extends State<PluginSidebar> {
         ],
       ),
     };
+  }
+
+  void _persist(PluginControl item, int value) {
+    final store = widget.store;
+    final container = widget.container;
+    final parts = item.buttonId.split(':');
+    if (parts.length != 3) return;
+    final plugin = store.available
+        .where((entry) => entry.id == parts[1])
+        .firstOrNull;
+    if (plugin == null) return;
+    if (plugin.globalConfigIds.contains(item.id)) {
+      store.setGlobalPluginConfig(plugin.id, item.id, value);
+    } else if (plugin.containerConfigIds.contains(item.id)) {
+      store.setContainerPluginConfig(container, plugin.id, item.id, value);
+    }
   }
 
   List<Widget> _bindings(PluginPanel panel) {

@@ -63,12 +63,15 @@ Future<Uint8List> _openEnvelope(
 }
 
 class ReleaseAsset {
-  ReleaseAsset(Json data, int limit)
+  ReleaseAsset(Json data, [int? limit])
     : version = data['version'],
       size = data['size'],
       hash = data['sha256'] {
     requireTrust(
-      version.isNotEmpty && size > 0 && size <= limit && _hash.hasMatch(hash),
+      version.isNotEmpty &&
+          size > 0 &&
+          (limit == null || size <= limit) &&
+          _hash.hasMatch(hash),
       '文件清单无效',
     );
   }
@@ -179,16 +182,38 @@ class PackageProof {
     }
     final length = ByteData.sublistView(data).getUint32(8, Endian.little);
     requireTrust(
-      length > 0 &&
-          length <= maxHeader &&
-          length + 12 < data.length &&
-          data.length - length - 12 <= 40 << 20,
+      length > 0 && length <= maxHeader && length + 12 < data.length,
       '插件头或大小无效',
     );
     return (
       Uint8List.sublistView(data, 12, length + 12),
       Uint8List.sublistView(data, length + 12),
     );
+  }
+
+  /// Reads only the framing prefix and signed header from [file], returning the
+  /// raw header bytes and the byte offset where the ZIP payload begins.
+  static (Uint8List, int) splitFile(File file) {
+    final total = file.lengthSync();
+    requireTrust(total >= 12, '插件包不完整');
+    final handle = file.openSync();
+    try {
+      final prefix = handle.readSync(12);
+      requireTrust(prefix.length == 12, '插件包不完整');
+      for (var i = 0; i < magic.length; i++) {
+        requireTrust(prefix[i] == magic[i], '请选择 .ocha 插件包');
+      }
+      final length = ByteData.sublistView(prefix).getUint32(8, Endian.little);
+      requireTrust(
+        length > 0 && length <= maxHeader && length + 12 < total,
+        '插件头或大小无效',
+      );
+      final header = handle.readSync(length);
+      requireTrust(header.length == length, '插件包不完整');
+      return (header, 12 + length);
+    } finally {
+      handle.closeSync();
+    }
   }
 
   static Future<PackageProof> verify(
@@ -229,15 +254,25 @@ class PackageProof {
   }
 
   void verifyPayload(Uint8List payload) {
-    ReleaseAsset(info, 40 << 20).check(payload);
+    ReleaseAsset(info).check(payload);
   }
 
-  // Stream file contents in fixed chunks to avoid loading up to 32 MiB per plugin into memory.
-  static String _sha256File(File file, Uint8List buffer) {
+  void verifyPayloadFile(File file, int offset) {
+    final asset = ReleaseAsset(info);
+    final total = file.lengthSync() - offset;
+    requireTrust(total == asset.size, '下载文件校验失败');
+    final actual = sha256File(file, offset: offset);
+    requireTrust(actual == asset.hash, '下载文件校验失败');
+  }
+
+  // Stream file contents in fixed chunks to keep memory usage constant.
+  static String sha256File(File file, {int offset = 0, Uint8List? scratch}) {
+    final buffer = scratch ?? Uint8List(64 * 1024);
     final result = _DigestSink();
     final input = sha256.startChunkedConversion(result);
     final handle = file.openSync();
     try {
+      if (offset > 0) handle.setPositionSync(offset);
       for (;;) {
         final count = handle.readIntoSync(buffer);
         if (count == 0) break;
@@ -254,6 +289,9 @@ class PackageProof {
     return result.value.toString();
   }
 
+  static String _sha256File(File file, Uint8List buffer) =>
+      sha256File(file, scratch: buffer);
+
   // Verify all executable and data files, including any extra runtime libraries,
   // before the native host can register the module.
   PluginManifest verifyDirectory(Directory folder) {
@@ -261,11 +299,9 @@ class PackageProof {
     requireTrust(
       expected.containsKey('ocha.ini') &&
           expected.containsKey('$id.so') &&
-          expected.length <= 512 &&
           !expected.containsKey(receipt),
       '签名文件列表不完整',
     );
-    var total = 0;
     final buffer = Uint8List(64 * 1024);
     for (final item in folder.listSync(recursive: true, followLinks: false)) {
       if (item is Directory) continue;
@@ -274,9 +310,8 @@ class PackageProof {
           .replaceAll('\\', '/');
       if (item is! File) throw const FormatException('插件包含链接');
       requireTrust(path != receipt, '插件包包含安装记录');
-      total += item.lengthSync();
       requireTrust(
-        total <= 32 << 20 && expected.remove(path) == _sha256File(item, buffer),
+        expected.remove(path) == _sha256File(item, buffer),
         '插件文件已被更改',
       );
     }

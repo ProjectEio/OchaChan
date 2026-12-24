@@ -21,6 +21,7 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
   PluginKind _kind = PluginKind.engines;
   ({String? plugin, int percent})? _operation;
   String? _error;
+  DateTime? _syncedAt;
   bool get _busy => _operation != null;
   bool get _refreshing => _busy && _operation!.plugin == null;
 
@@ -52,6 +53,7 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
     try {
       if (checkPolicy) await widget.store.checkUpdates();
       await service.refreshStore();
+      _syncedAt = DateTime.now();
     } catch (e) {
       if (service.channel != null || service.error == null) {
         _error = operationError(e, '刷新工坊');
@@ -61,7 +63,19 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
     }
   }
 
-  Future<void> _install(StorePlugin listing, bool update) async {
+  List<StorePlugin> get _pendingUpdates {
+    final installed = {for (final p in widget.store.available) p.id: p.version};
+    return [
+      for (final item in widget.store.engine.updates.plugins)
+        if (installed[item.id] case final version? when item.newerThan(version))
+          item,
+    ];
+  }
+
+  Future<void> _install(StorePlugin listing, bool update) =>
+      _installOne(listing, update);
+
+  Future<void> _installOne(StorePlugin listing, bool update) async {
     if (_busy) return;
     FocusScope.of(context).unfocus();
     setState(() => _operation = (plugin: listing.id, percent: 0));
@@ -80,6 +94,14 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
       if (mounted) showNotice(context, operationError(e, '安装插件'));
     } finally {
       if (mounted) setState(() => _operation = null);
+    }
+  }
+
+  Future<void> _installAll() async {
+    if (_busy) return;
+    for (final listing in _pendingUpdates) {
+      if (!mounted) return;
+      await _installOne(listing, true);
     }
   }
 
@@ -160,13 +182,53 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
       ),
       if (_refreshing) ...[
         const SizedBox(height: 12),
-        const LinearProgressIndicator(),
+        const _WorkshopStatus('正在同步工坊索引…'),
       ] else if (error != null) ...[
         const SizedBox(height: 12),
-        Text(error, style: noteStyle),
-        TextButton(onPressed: _busy ? null : _refresh, child: const Text('重试')),
+        _WorkshopStatus(error, retry: _busy ? null : _refresh),
+      ] else ...[
+        const SizedBox(height: 12),
+        if (_pendingUpdates.isNotEmpty)
+          FilledButton.tonalIcon(
+            onPressed: _busy ? null : _installAll,
+            icon: const Icon(Icons.download_for_offline_rounded),
+            label: Text('更新全部 · ${_pendingUpdates.length}'),
+          ),
+        if (_syncedAt case final time?)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(
+              '上次同步 ${time.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')}',
+              style: noteStyle,
+            ),
+          ),
       ],
     ],
+  );
+}
+
+class _WorkshopStatus extends StatelessWidget {
+  const _WorkshopStatus(this.message, {this.retry});
+  final String message;
+  final VoidCallback? retry;
+
+  @override
+  Widget build(BuildContext context) => SurfaceCard(
+    radius: 18,
+    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+    child: Row(
+      children: [
+        Icon(
+          retry == null ? Icons.sync_rounded : Icons.cloud_off_rounded,
+          size: 20,
+          color: OchaPalette.muted,
+        ),
+        const SizedBox(width: 10),
+        Expanded(child: Text(message, style: noteStyle)),
+        if (retry != null)
+          TextButton(onPressed: retry, child: const Text('重试')),
+      ],
+    ),
   );
 }
 
@@ -226,8 +288,12 @@ class _ListingCard extends StatelessWidget {
             ),
           ],
           if (percent != null)
-            LinearProgressIndicator(
-              value: percent == 0 ? null : percent! / 100,
+            Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: Text(
+                percent == 0 ? '正在连接…' : '正在校验 · $percent%',
+                style: noteStyle,
+              ),
             ),
         ],
       ),

@@ -7,8 +7,6 @@ import '../core/theme.dart';
 import '../widgets/components.dart';
 import '../widgets/settings_list.dart';
 import 'cover_settings.dart';
-import 'profile_plans.dart';
-import 'runtime.dart';
 import 'updates.dart';
 
 class SettingsScreen extends StatelessWidget {
@@ -39,18 +37,13 @@ class SettingsScreen extends StatelessWidget {
           summary: store.coverApi.label,
         ),
         SettingsLink(
-          Icons.tune_rounded,
-          '容器方案',
-          () => chooseContainerPlan(context, store),
+          Icons.auto_awesome_rounded,
+          '全局预设',
+          () => _globalPreset(context),
+          summary: store.globalPreset.label,
         ),
       ]),
       SettingsGroup('操作', [
-        SettingsLink(
-          Icons.sports_esports_outlined,
-          '按键布局',
-          () => _layout(context),
-          summary: store.touchLayout.preset.label,
-        ),
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
           secondary: const Icon(Icons.vibration_rounded),
@@ -106,16 +99,52 @@ class SettingsScreen extends StatelessWidget {
     store.setAccent(preset);
   }
 
-  void _layout(BuildContext context) {
-    final preview = OchaContainer(
-      id: '_layout_preview',
-      name: '布局预览',
-      entry: '',
-      bootTheme: BootSceneTheme.matchaWave,
-      accentColor: store.accent.primary,
-      profile: ContainerProfile()..inputMode = InputMode.preset,
+  Future<void> _globalPreset(BuildContext context) async {
+    final preset = await showOchaSheet<GlobalPreset>(
+      context,
+      Builder(
+        builder: (ctx) => Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('全局预设', style: Theme.of(ctx).textTheme.titleLarge),
+            const SizedBox(height: 6),
+            const Text('用于新建容器。单个容器仍可在容器设置中独立调整。', style: noteStyle),
+            const SizedBox(height: 12),
+            for (final preset in GlobalPreset.values)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(preset.icon, color: store.accent.deep),
+                title: Text(preset.label, style: titleStyle),
+                subtitle: Text(preset.summary, style: noteStyle),
+                trailing: preset == store.globalPreset
+                    ? Icon(Icons.check_rounded, color: store.accent.primary)
+                    : null,
+                onTap: () => Navigator.pop(ctx, preset),
+              ),
+          ],
+        ),
+      ),
     );
-    openContainerStage(context, store, preview, mode: StageMode.defaults);
+    if (preset == null || !context.mounted) return;
+    final apply = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('应用全局预设'),
+        content: const Text('是否同时替换已有容器的显示和操控设置？插件选择与容器资料会保留。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('只用于新容器'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('应用到已有容器'),
+          ),
+        ],
+      ),
+    );
+    if (!context.mounted) return;
+    store.setGlobalPreset(preset, applyToExisting: apply == true);
   }
 }
 

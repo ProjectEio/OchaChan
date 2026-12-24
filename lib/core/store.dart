@@ -82,16 +82,36 @@ class OchaStore extends ChangeNotifier {
     _sort = ShelfSort.values.named(state['sort']) ?? _sort;
     _listMode = state['list'] == true;
     if (state['haptics'] case final bool enabled) haptics = enabled;
+    _restorePluginConfig(state);
     _restorePlugins(state, ids);
     coverApi = CoverApi.values.named(state['coverApi']) ?? coverApi;
     if (state['customCoverUrl'] case final String url) customCoverUrl = url;
     _accent.value = OchaAccentPreset.values.named(state['accent']) ?? accent;
+    globalPreset =
+        GlobalPreset.values.named(state['globalPreset']) ?? globalPreset;
     touchLayout = PresetLayout.fromJson(
       TouchPreset.values.named(state['preset']) ?? touchLayout.preset,
       state['positions'],
     );
     if (state['opacity'] case final num opacity when opacity.isFinite) {
       setTouchOpacity(opacity.toDouble());
+    }
+  }
+
+  void _restorePluginConfig(Map<String, dynamic> state) {
+    if (state['globalPluginConfig'] case final Map config) {
+      for (final entry in config.entries) {
+        if (entry.key is! String || entry.value is! Map) continue;
+        final values = <int, int>{};
+        for (final item in (entry.value as Map).entries) {
+          final id = int.tryParse(item.key.toString());
+          if (id != null && id > 0 && item.value is int) {
+            values[id] = item.value as int;
+          }
+        }
+        if (values.isNotEmpty)
+          _globalPluginConfig[entry.key as String] = values;
+      }
     }
   }
 
@@ -165,9 +185,10 @@ class OchaStore extends ChangeNotifier {
   }
 
   static const _key = 'ocha.ui.v1';
-  static const all = '全部', favorites = '收藏', folders = '分组', ungrouped = '未分组';
-  static const sections = [all, favorites, folders];
+  static const all = '全部', folders = '分组', ungrouped = '未分组';
+  static const sections = [all, folders];
   final _pluginScopes = <String, _PluginScope>{};
+  final _globalPluginConfig = <String, Map<int, int>>{};
   final Engine engine;
   final SharedPreferences? _preferences;
   final List<OchaContainer> _containers = [];
@@ -182,6 +203,53 @@ class OchaStore extends ChangeNotifier {
   PresetLayout touchLayout = const PresetLayout();
   double touchOpacity = .72;
   bool haptics = true;
+  GlobalPreset globalPreset = GlobalPreset.touch;
+
+  Map<int, int> globalPluginConfig(String pluginId) =>
+      Map.unmodifiable(_globalPluginConfig[pluginId] ?? const {});
+
+  Map<int, int> containerPluginConfig(OchaContainer item, String pluginId) =>
+      Map.unmodifiable(
+        item.profile.pluginConfig[pluginId]?.map(
+              (key, value) => MapEntry(int.parse(key), value),
+            ) ??
+            const {},
+      );
+
+  void setGlobalPluginConfig(String pluginId, int id, int value) {
+    (_globalPluginConfig[pluginId] ??= {})[id] = value;
+    _save();
+  }
+
+  void clearGlobalPluginConfig(String pluginId) {
+    if (_globalPluginConfig.remove(pluginId) == null) return;
+    _save();
+  }
+
+  void setContainerPluginConfig(
+    OchaContainer item,
+    String pluginId,
+    int id,
+    int value,
+  ) {
+    final values = item.profile.pluginConfig.putIfAbsent(pluginId, () => {});
+    values['$id'] = value;
+    _save();
+  }
+
+  void setGlobalPreset(GlobalPreset preset, {bool applyToExisting = false}) {
+    if (globalPreset == preset && !applyToExisting) return;
+    globalPreset = preset;
+    if (applyToExisting) {
+      for (final item in _containers) {
+        final old = item.profile;
+        final next = preset.create()..recordHistory = old.recordHistory;
+        next.pluginConfig.addAll(old.pluginConfig);
+        item.profile = next;
+      }
+    }
+    _save();
+  }
 
   CoverApi coverApi = CoverApi.portrait;
   String customCoverUrl = '';
@@ -237,7 +305,8 @@ class OchaStore extends ChangeNotifier {
   bool _selectSingleEngine(String id, String keepEngineId) {
     var changed = false;
     for (final other in available) {
-      if (other.kind != PluginKind.engines || other.id == keepEngineId) continue;
+      if (other.kind != PluginKind.engines || other.id == keepEngineId)
+        continue;
       if (!includes(other, id)) continue;
       _pluginScopes[other.id]?.set(id, false);
       changed = true;
@@ -279,7 +348,6 @@ class OchaStore extends ChangeNotifier {
     current
       ..name = name
       ..group = group
-      ..favorite = draft.favorite
       ..chosenCover = draft.chosenCover
       ..profile = draft.profile;
     final selectedEngines = scope
@@ -329,12 +397,21 @@ class OchaStore extends ChangeNotifier {
               entry.key: entry.value.selected(_containers).toList(),
           },
         },
+        if (_globalPluginConfig.isNotEmpty)
+          'globalPluginConfig': {
+            for (final entry in _globalPluginConfig.entries)
+              entry.key: {
+                for (final value in entry.value.entries)
+                  '${value.key}': value.value,
+              },
+          },
         'sort': _sort.name,
         'list': _listMode,
         'accent': accent.name,
         'coverApi': coverApi.name,
         'customCoverUrl': customCoverUrl,
         'haptics': haptics,
+        'globalPreset': globalPreset.name,
         ...touchLayout.toJson(),
         'opacity': touchOpacity,
       }),
@@ -348,7 +425,6 @@ class OchaStore extends ChangeNotifier {
       if (query != null) return item.name.toLowerCase().contains(query);
       return switch (scope) {
         all || folders => true,
-        favorites => item.favorite,
         ungrouped => item.group == null,
         _ => item.group == _group,
       };
@@ -375,7 +451,6 @@ class OchaStore extends ChangeNotifier {
       _group = null;
       return;
     }
-    if (_section == favorites) _section = all;
     _group = target;
   }
 
@@ -407,7 +482,6 @@ class OchaStore extends ChangeNotifier {
     if (index >= 0) {
       final old = _containers.removeAt(index);
       item.group = old.group;
-      item.favorite = old.favorite;
       item.chosenCover ??= old.chosenCover;
       item.automaticCover ??= old.automaticCover;
       if (item.chosenCover != old.chosenCover) {
@@ -420,7 +494,12 @@ class OchaStore extends ChangeNotifier {
       item.lastOpened = old.lastOpened;
     } else {
       if (_group != null && _group != ungrouped) item.group = _group;
-      item.favorite = _section == favorites;
+      final pristine = ContainerProfile().toJson();
+      if (jsonEncode(item.profile.toJson()) == jsonEncode(pristine)) {
+        item.profile = ContainerProfile.fromJson(
+          globalPreset.create().toJson(),
+        );
+      }
     }
     _containers.insert(0, item);
     if (index < 0) {
@@ -488,16 +567,6 @@ class OchaStore extends ChangeNotifier {
     if (!changed) return;
     _select(target);
     _save();
-  }
-
-  void favoriteItems(Set<String> ids, bool favorite) {
-    var changed = false;
-    for (final item in _containers) {
-      if (item.favorite == favorite || !ids.contains(item.id)) continue;
-      item.favorite = favorite;
-      changed = true;
-    }
-    if (changed) _save();
   }
 
   void removeItems(Set<String> ids) {

@@ -27,10 +27,19 @@ class OchaPlugin {
     this.version,
     this.kind, {
     required this.path,
+    this.globalConfigIds = const {},
+    this.containerConfigIds = const {},
   });
 
   factory OchaPlugin.fromCatalogRow(String row) {
-    final [group, id, label, description, version, path] = row.split('\t');
+    final fields = row.split('\t');
+    if (fields.length < 6) throw const FormatException('插件目录行无效');
+    final group = fields[0], id = fields[1], label = fields[2];
+    final description = fields[3], version = fields[4], path = fields[5];
+    Set<int> ids(String? raw) => {
+      for (final value in (raw ?? '').split(','))
+        if (int.tryParse(value) case final id? when id > 0) id,
+    };
     return OchaPlugin(
       id,
       label,
@@ -38,11 +47,34 @@ class OchaPlugin {
       version,
       PluginKind.values.byName(group),
       path: path,
+      globalConfigIds: ids(fields.length > 6 ? fields[6] : null),
+      containerConfigIds: ids(fields.length > 7 ? fields[7] : null),
     );
   }
 
   final String id, label, description, version, path;
   final PluginKind kind;
+
+  /// Control IDs registered through `ocha_ui` that should be shared by all
+  /// containers. The host keeps the values in its global preferences.
+  final Set<int> globalConfigIds;
+
+  /// Control IDs registered through `ocha_ui` that belong to one container.
+  final Set<int> containerConfigIds;
+
+  OchaPlugin withConfig({
+    Set<int>? globalConfigIds,
+    Set<int>? containerConfigIds,
+  }) => OchaPlugin(
+    id,
+    label,
+    description,
+    version,
+    kind,
+    path: path,
+    globalConfigIds: globalConfigIds ?? this.globalConfigIds,
+    containerConfigIds: containerConfigIds ?? this.containerConfigIds,
+  );
   @override
   bool operator ==(Object other) => other is OchaPlugin && other.id == id;
   @override
@@ -77,6 +109,26 @@ class PluginManifest {
 
   final Map<String, String> fields;
   final String id, name, description, kind, version, entry;
+
+  Set<int> _controlIds(String key) {
+    final raw = fields[key];
+    if (raw == null || raw.trim().isEmpty) return const {};
+    final result = <int>{};
+    for (final token in raw.split(',')) {
+      final id = int.tryParse(token.trim());
+      if (id == null || id <= 0 || id > 0x7fffffff) {
+        throw FormatException('插件配置 ID 无效 $token');
+      }
+      result.add(id);
+    }
+    return Set.unmodifiable(result);
+  }
+
+  /// IDs declared for values shared by every container.
+  Set<int> get globalConfigIds => _controlIds('ui_global');
+
+  /// IDs declared for values stored with one container.
+  Set<int> get containerConfigIds => _controlIds('ui_container');
 
   factory PluginManifest.read(Directory directory, {bool allowPath = false}) {
     final file = File('${directory.path}/ocha.ini');

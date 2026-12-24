@@ -13,5 +13,10 @@
       <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
     </activity>
     <meta-data android:name="flutterEmbedding" android:value="2"/>
+    <activity android:name="dev.ocha.PluginHostActivity" android:exported="false"
+        android:process=":plugin" android:screenOrientation="sensorLandscape"
+        android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen"
+        android:hardwareAccelerated="true" android:resizeableActivity="false"
+        android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|density|uiMode|navigation|locale|layoutDirection|fontScale"/>
   </application>
 </manifest>

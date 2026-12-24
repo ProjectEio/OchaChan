@@ -40,7 +40,6 @@ void main() {
       final restored = OchaStore(TestEngine(), preferences: prefs);
       addTearDown(restored.dispose);
       final book = restored.allContainers.single;
-      expect(book.favorite, isFalse);
       expect(book.profile.haptics, isNull);
       expect(book.profile.bindings, isEmpty);
     },
@@ -85,7 +84,7 @@ void main() {
             item('g-1', 'One'),
             {'id': 'g-2', 'name': 'Broken', 'entry': 42, 'color': 0},
             item('g-1', 'Old copy'),
-            {...item('g-3', 'Three').toJson(), 'group': 42, 'favorite': true},
+            {...item('g-3', 'Three').toJson(), 'group': 42},
           ],
           'sort': ShelfSort.name.name,
           'haptics': false,
@@ -99,7 +98,6 @@ void main() {
       addTearDown(store.dispose);
       expect(store.allContainers.map((item) => item.name), ['One', 'Three']);
       expect(store.allContainers.last.group, isNull);
-      expect(store.allContainers.last.favorite, isTrue);
       expect(store.sort, ShelfSort.name);
       expect(store.haptics, isFalse);
     },
@@ -232,23 +230,35 @@ void main() {
     store.showGroup('Books');
     expect(store.saveGroup('Books', original: 'Books'), isTrue);
     store.moveItems({'g-1'}, 'Books');
-    store.favoriteItems({'g-1'}, false);
     store.removeItems({'missing'});
     store.applyToAll(plugin, false);
     store.include(plugin, 'g-1', false);
     expect(changes, 0);
-    store.favoriteItems({'g-1'}, true);
     store.include(plugin, 'g-1', true);
     store.include(plugin, 'g-1', true);
-    expect(changes, 2);
+    expect(changes, 1);
     expect(store.scopeCount(plugin), 1);
     expect(store.includesNew(plugin), isFalse);
   });
 
   test('All plugins default off per container and import binds only its recognized engine', () {
     const ink = OchaPlugin('ink', 'Ink', '', '', PluginKind.engines, path: '');
-    const webgal = OchaPlugin('webgal', 'WebGAL', '', '', PluginKind.engines, path: '');
-    const helper = OchaPlugin('helper', 'Helper', '', '', PluginKind.plugins, path: '');
+    const webgal = OchaPlugin(
+      'webgal',
+      'WebGAL',
+      '',
+      '',
+      PluginKind.engines,
+      path: '',
+    );
+    const helper = OchaPlugin(
+      'helper',
+      'Helper',
+      '',
+      '',
+      PluginKind.plugins,
+      path: '',
+    );
     final store = OchaStore(TestEngine(), available: [ink, webgal, helper]);
     addTearDown(store.dispose);
 
@@ -350,9 +360,8 @@ void main() {
       restored.deleteGroup('Reading');
       expect(restored.scope, OchaStore.ungrouped);
       expect(restored.groupParent, OchaStore.folders);
-      restored.showGroup(OchaStore.favorites);
       restored.showGroup(OchaStore.ungrouped);
-      expect(restored.groupParent, OchaStore.all);
+      expect(restored.groupParent, OchaStore.folders);
     },
   );
 

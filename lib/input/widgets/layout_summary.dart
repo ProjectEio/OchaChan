@@ -57,7 +57,7 @@ class LayoutSummary extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text('编辑按键布局', style: titleStyle),
+                  const Text('编辑控件布局', style: titleStyle),
                   const SizedBox(height: 4),
                   Text(
                     all.isEmpty

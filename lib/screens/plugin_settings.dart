@@ -158,6 +158,50 @@ class _PluginSettingsScreenState extends State<PluginSettingsScreen> {
             ],
           ),
         ),
+        if (plugin.globalConfigIds.isNotEmpty ||
+            plugin.containerConfigIds.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          SurfaceCard(
+            radius: 24,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('配置范围', style: sectionStyle),
+                const SizedBox(height: 6),
+                const Text('控件由 ocha_ui 注册，调整值时会自动写入对应范围。', style: noteStyle),
+                const SizedBox(height: 10),
+                if (plugin.globalConfigIds.isNotEmpty)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.public_rounded),
+                    title: const Text('全局配置', style: titleStyle),
+                    subtitle: Text(
+                      '${plugin.globalConfigIds.length} 个控件 · 已设置 ${store.globalPluginConfig(plugin.id).length} 项 · 对所有容器生效',
+                      style: noteStyle,
+                    ),
+                    trailing: store.globalPluginConfig(plugin.id).isEmpty
+                        ? null
+                        : IconButton(
+                            tooltip: '清除全局配置',
+                            icon: const Icon(Icons.restart_alt_rounded),
+                            onPressed: () =>
+                                store.clearGlobalPluginConfig(plugin.id),
+                          ),
+                  ),
+                if (plugin.containerConfigIds.isNotEmpty)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.dashboard_outlined),
+                    title: const Text('容器配置', style: titleStyle),
+                    subtitle: Text(
+                      '${plugin.containerConfigIds.length} 个控件 · 各容器独立保存',
+                      style: noteStyle,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
         const SizedBox(height: 12),
         SurfaceCard(
           radius: 24,
