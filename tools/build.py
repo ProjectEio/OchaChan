@@ -61,6 +61,7 @@ def build_vorbis(dest, android=True):
 HOST_FLAGS = (
     "-std=c++20", "-O2", "-Wall", "-Wextra", "-D_CRT_SECURE_NO_WARNINGS",
     "-I", ROOT / "sdk/include", "-I", ROOT / "native",
+    "-I", ROOT / "build/generated-headers",
 )
 HOST_UNITS = ("engine", "elf_loader", "bridge")
 
