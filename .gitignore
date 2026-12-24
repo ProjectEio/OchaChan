@@ -106,5 +106,6 @@ __pycache__/
 *.tmp
 *.bundle
 *.log
+*-backup-*/
 .DS_Store
 Thumbs.db
