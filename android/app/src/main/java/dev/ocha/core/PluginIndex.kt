@@ -83,7 +83,7 @@ class StorePlugin private constructor(
                 "插件下载链接无效",
             )
             val envelope = row.getJSONObject("proof")
-            val header = envelope.toString().toByteArray(StandardCharsets.UTF_8)
+            val header = canonicalJson(envelope).toByteArray(StandardCharsets.UTF_8)
             requireTrust(header.size <= PackageProof.MAX_HEADER, "插件头过大")
             val pkg = envelope.getJSONObject("package")
             val info = JSONObject(String(Base64.getDecoder().decode(pkg.getString("data")), StandardCharsets.UTF_8))
@@ -129,6 +129,57 @@ class StorePlugin private constructor(
                 readRow(row, policy)?.let { entries.add(it) }
             }
             return entries
+        }
+
+        /**
+         * Canonical compact JSON matching Python's `json.dumps(obj, separators=(',', ':'), sort_keys=True)`.
+         * Avoids Android `org.json.JSONObject.toString()` escaping `/` as `\/` in base64 signatures,
+         * which corrupts both header byte length and SHA-256 verification against `.ocha` archives.
+         */
+        private fun canonicalJson(value: Any?): String = when (value) {
+            null, JSONObject.NULL -> "null"
+            is Boolean, is Number -> value.toString()
+            is String -> buildString(value.length + 2) {
+                append('"')
+                for (ch in value) {
+                    when (ch) {
+                        '\\' -> append("\\\\")
+                        '"' -> append("\\\"")
+                        '\b' -> append("\\b")
+                        '\u000C' -> append("\\f")
+                        '\n' -> append("\\n")
+                        '\r' -> append("\\r")
+                        '\t' -> append("\\t")
+                        else -> if (ch.code < 0x20) append("\\u%04x".format(ch.code)) else append(ch)
+                    }
+                }
+                append('"')
+            }
+            is org.json.JSONArray -> buildString {
+                append('[')
+                for (i in 0 until value.length()) {
+                    if (i > 0) append(',')
+                    append(canonicalJson(value.get(i)))
+                }
+                append(']')
+            }
+            is JSONObject -> {
+                val keys = mutableListOf<String>()
+                val it = value.keys()
+                while (it.hasNext()) keys.add(it.next())
+                keys.sort()
+                buildString {
+                    append('{')
+                    keys.forEachIndexed { idx, k ->
+                        if (idx > 0) append(',')
+                        append(canonicalJson(k))
+                        append(':')
+                        append(canonicalJson(value.get(k)))
+                    }
+                    append('}')
+                }
+            }
+            else -> canonicalJson(value.toString())
         }
     }
 }

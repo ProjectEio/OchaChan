@@ -4,6 +4,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -116,6 +117,7 @@ class ReleaseClient {
                 connectTimeout = timeoutMs
                 readTimeout = timeoutMs
                 setRequestProperty("Accept-Encoding", "identity")
+                setRequestProperty("User-Agent", "OchaChan/2.0")
                 if (range != null) setRequestProperty("Range", range)
             }
             val code = conn.responseCode
@@ -252,24 +254,72 @@ class ReleaseClient {
     suspend fun readChannelMirrored(uri: URI, timeoutMs: Int, preferredMirrorId: String? = null): ByteArray =
         withContext(Dispatchers.IO) {
             if (!supportsMirror(uri)) return@withContext readDocument(uri, timeoutMs, MAX_CHANNEL_SIZE)
-            var lastError: IOException? = null
-            for (source in orderedSources(preferredMirrorId).take(4)) {
+            val candidates = orderedSources(preferredMirrorId).take(5)
+            raceFirstSuccess(candidates, timeoutMs) { src ->
+                readDocument(src.buildUri(uri), timeoutMs, MAX_CHANNEL_SIZE)
+            }
+        }
+
+    suspend fun readIndexRaw(uri: URI, policy: Channel, preferredMirrorId: String? = null): Pair<ByteArray, List<StorePlugin>> =
+        withContext(Dispatchers.IO) {
+            val candidates = orderedSources(preferredMirrorId).take(8)
+            val timeoutMs = 8_000
+            if (!supportsMirror(uri)) {
+                val bytes = readDocument(uri, timeoutMs, MAX_INDEX_SIZE)
+                return@withContext bytes to StorePlugin.decodeIndex(bytes, policy)
+            }
+            // Race mirrors in fast parallel batches so Workshop never stalls on dead mirrors!
+            var lastError: Exception? = null
+            for (batch in candidates.chunked(4)) {
                 try {
-                    return@withContext readDocument(source.buildUri(uri), timeoutMs, MAX_CHANNEL_SIZE)
-                } catch (e: IOException) {
+                    return@withContext raceFirstSuccess(batch, timeoutMs) { src ->
+                        val bytes = readDocument(src.buildUri(uri), timeoutMs, MAX_INDEX_SIZE)
+                        bytes to StorePlugin.decodeIndex(bytes, policy)
+                    }
+                } catch (e: IllegalArgumentException) {
+                    // Schema / signature failure won't differ on another mirror; fail immediately
+                    throw e
+                } catch (e: Exception) {
                     lastError = e
+                    android.util.Log.w("Ocha", "Workshop index batch failed: ${e.message}")
                 }
             }
-            throw lastError ?: IOException("无法连接更新服务")
+            throw lastError ?: IOException("无法同步工坊索引")
         }
 
     suspend fun readIndex(uri: URI, policy: Channel, preferredMirrorId: String? = null): List<StorePlugin> =
-        withContext(Dispatchers.IO) {
-            transfer(uri, preferredMirrorId) { route ->
-                val bytes = readDocument(route, 20_000, MAX_INDEX_SIZE)
-                StorePlugin.decodeIndex(bytes, policy)
+        readIndexRaw(uri, policy, preferredMirrorId).second
+
+    private suspend fun <T> raceFirstSuccess(
+        sources: List<MirrorSource>,
+        timeoutMs: Int,
+        block: suspend (MirrorSource) -> T,
+    ): T = kotlinx.coroutines.supervisorScope {
+        val result = kotlinx.coroutines.CompletableDeferred<T>()
+        var remaining = sources.size
+        val lock = Any()
+        val jobs = sources.map { src ->
+            launch(Dispatchers.IO) {
+                try {
+                    val value = block(src)
+                    result.complete(value)
+                } catch (e: Exception) {
+                    android.util.Log.w("Ocha", "Mirror ${src.id} failed (${timeoutMs}ms): ${e.message}")
+                    synchronized(lock) {
+                        remaining--
+                        if (remaining == 0 && !result.isCompleted) {
+                            result.completeExceptionally(e)
+                        }
+                    }
+                }
             }
         }
+        try {
+            result.await()
+        } finally {
+            jobs.forEach { it.cancel() }
+        }
+    }
 
     suspend fun download(
         uri: URI,

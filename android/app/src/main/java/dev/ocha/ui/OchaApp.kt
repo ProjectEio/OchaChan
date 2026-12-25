@@ -14,11 +14,20 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.boundsInRoot
@@ -62,6 +71,10 @@ import ui.feice.mochi.basic.MochiTabItem
 import ui.feice.mochi.basic.MochiToastHost
 import ui.feice.mochi.basic.rememberMochiSheetState
 import ui.feice.mochi.basic.rememberMochiToastState
+import ui.feice.mochi.effect.glass.MochiGlassCapsule
+import ui.feice.mochi.effect.glass.rememberMochiBackdrop
+import ui.feice.mochi.theme.MochiGlass
+import ui.feice.mochi.theme.MochiGlassStyle
 import ui.feice.mochi.icons.MochiIconStyle
 import ui.feice.mochi.icons.MochiLucideIcon
 import ui.feice.mochi.navigation.MochiNavHost
@@ -323,34 +336,115 @@ fun OchaApp(
 @Composable
 private fun BottomDragActionBar(dragBridge: ShelfDragBridge) {
     val cs = ui.feice.mochi.theme.MochiTheme.colorScheme
+    val isDark = cs.isDark
     val barHeight = ui.feice.mochi.basic.MochiTabBarDefaults.behavior().height
+    val hovered = dragBridge.hoveredZone
+    val lensActive = hovered == ShelfDropZone.SETTINGS || hovered == ShelfDropZone.DELETE
+    val pageBg = ui.feice.mochi.theme.MochiDefaults.groupedBackground()
 
-    // Renders transparently right inside the live native liquid glass MochiTabBar capsule
-    // whose own tab icons fade to transparent during drag — pure single-layer glass, zero border!
-    Row(
+    // Track exact bar origin so the real liquid-glass lens follows the finger 1:1 across the bar!
+    var barLeftRoot by remember { mutableStateOf(0f) }
+    val lensBackdrop = rememberMochiBackdrop(pageBg)
+    val lensPosX = remember { Animatable(0f) }
+    var lastTargetX by remember { mutableStateOf(0f) }
+
+    val lensAlpha by animateFloatAsState(
+        targetValue = if (lensActive) 1f else 0f,
+        animationSpec = spring(stiffness = 520f),
+        label = "lensAlpha",
+    )
+    // Lift and magnify cleanly like pressing & dragging the native MochiGlassTabBar lens
+    val lensScale by animateFloatAsState(
+        targetValue = if (lensActive) 1.08f else 0.88f,
+        animationSpec = spring(dampingRatio = 0.65f, stiffness = 460f),
+        label = "lensScale",
+    )
+    val lensTint by animateColorAsState(
+        targetValue = if (hovered == ShelfDropZone.DELETE) {
+            cs.error.copy(alpha = if (isDark) 0.22f else 0.14f)
+        } else {
+            Color.Unspecified
+        },
+        animationSpec = spring(stiffness = 460f),
+        label = "lensTint",
+    )
+
+    val glassMaterial = remember(isDark, lensTint) {
+        MochiGlass(
+            style = MochiGlassStyle.Regular,
+            tint = if (lensTint == Color.Unspecified) null else lensTint,
+            adaptive = false,
+        )
+    }
+
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
             .height(barHeight)
+            .onGloballyPositioned { barLeftRoot = it.boundsInRoot().left }
             .padding(5.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalAlignment = Alignment.CenterVertically,
     ) {
-        BottomDragSegment(
-            icon = "sliders-horizontal",
-            label = "设置",
-            hovered = dragBridge.hoveredZone == ShelfDropZone.SETTINGS,
-            activeColor = cs.primary,
-            onBounds = { dragBridge.zoneBounds[ShelfDropZone.SETTINGS] = it },
-            modifier = Modifier.weight(1f).fillMaxHeight(),
-        )
-        BottomDragSegment(
-            icon = "trash-2",
-            label = "删除",
-            hovered = dragBridge.hoveredZone == ShelfDropZone.DELETE,
-            activeColor = cs.error,
-            onBounds = { dragBridge.zoneBounds[ShelfDropZone.DELETE] = it },
-            modifier = Modifier.weight(1f).fillMaxHeight(),
-        )
+        val segWidth = maxWidth / 2f
+        val segWidthPx = constraints.maxWidth / 2f
+        val maxLensOffset = segWidthPx.coerceAtLeast(0f)
+
+        // 1:1 finger-following spring tracking inside the bar bounds
+        LaunchedEffect(dragBridge.pointerRootX, lensActive, maxLensOffset) {
+            if (!lensActive || maxLensOffset <= 0f) return@LaunchedEffect
+            val rawX = (dragBridge.pointerRootX - barLeftRoot - segWidthPx / 2f)
+                .coerceIn(0f, maxLensOffset)
+            if (lensAlpha < 0.05f && abs(lastTargetX - rawX) > 12f) {
+                lensPosX.snapTo(rawX)
+            } else {
+                lensPosX.animateTo(
+                    targetValue = rawX,
+                    animationSpec = spring(dampingRatio = 0.72f, stiffness = 560f),
+                )
+            }
+            lastTargetX = rawX
+        }
+
+        // True AGSL liquid-glass dragging lens capsule — tracks finger 1:1 with jelly velocity stretch!
+        // Placed BELOW the crisp labels so text stays razor-sharp while the glass refracts cleanly underneath!
+        if (lensAlpha > 0.01f) {
+            val stretch = (1f + abs(lensPosX.velocity) * 0.00018f).coerceAtMost(1.12f)
+            MochiGlassCapsule(
+                backdrop = lensBackdrop,
+                material = glassMaterial,
+                modifier = Modifier
+                    .offset { IntOffset(lensPosX.value.roundToInt(), 0) }
+                    .width(segWidth)
+                    .fillMaxHeight()
+                    .graphicsLayer {
+                        alpha = lensAlpha
+                        scaleX = lensScale * stretch
+                        scaleY = (lensScale + 0.06f) / (1f + (stretch - 1f) * 0.45f)
+                    },
+            ) {}
+        }
+
+        // Razor-sharp labels on top of the sliding liquid-glass lens
+        Row(
+            modifier = Modifier.fillMaxSize(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            BottomDragSegment(
+                icon = "sliders-horizontal",
+                label = "设置",
+                hovered = hovered == ShelfDropZone.SETTINGS,
+                isDestructive = false,
+                onBounds = { dragBridge.zoneBounds[ShelfDropZone.SETTINGS] = it },
+                modifier = Modifier.weight(1f).fillMaxHeight(),
+            )
+            BottomDragSegment(
+                icon = "trash-2",
+                label = "删除",
+                hovered = hovered == ShelfDropZone.DELETE,
+                isDestructive = true,
+                onBounds = { dragBridge.zoneBounds[ShelfDropZone.DELETE] = it },
+                modifier = Modifier.weight(1f).fillMaxHeight(),
+            )
+        }
     }
 }
 
@@ -359,35 +453,29 @@ private fun BottomDragSegment(
     icon: String,
     label: String,
     hovered: Boolean,
-    activeColor: Color,
+    isDestructive: Boolean,
     onBounds: (androidx.compose.ui.geometry.Rect) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val cs = ui.feice.mochi.theme.MochiTheme.colorScheme
-    val isDark = cs.isDark
-    val isDestructive = activeColor == cs.error
-    // Matches the native liquid-glass tab bar's soft translucent lens pill (never a harsh solid green block!)
-    val pillBg by animateColorAsState(
-        when {
-            hovered && isDestructive -> cs.error.copy(alpha = if (isDark) 0.24f else 0.12f)
-            hovered -> if (isDark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.08f)
-            else -> Color.Transparent
-        },
-        label = "dragSegBg",
-    )
     val fg by animateColorAsState(
         when {
             isDestructive -> cs.error
             hovered -> cs.primary
             else -> cs.onSurface
         },
+        animationSpec = spring(stiffness = 500f),
         label = "dragSegFg",
+    )
+    val contentScale by animateFloatAsState(
+        if (hovered) 1.05f else 1f,
+        animationSpec = spring(dampingRatio = 0.65f, stiffness = 500f),
+        label = "dragSegScale",
     )
     Row(
         modifier = modifier
             .onGloballyPositioned { onBounds(it.boundsInRoot()) }
-            .clip(ui.feice.mochi.shape.MochiCapsule)
-            .background(pillBg, ui.feice.mochi.shape.MochiCapsule),
+            .graphicsLayer { scaleX = contentScale; scaleY = contentScale },
         horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {

@@ -231,8 +231,8 @@ fun OchaGlyph(
 }
 
 /**
- * Architectural Ocha action button (14dp continuous corners, calm ink fill — replaces
- * generic oversized iOS blue pills).
+ * Calm Ocha action button (13dp continuous corners, muted theme accent fill —
+ * zero harsh black blocks or chunky generic pills).
  */
 @Composable
 fun OchaActionButton(
@@ -247,8 +247,8 @@ fun OchaActionButton(
     val cs = MochiTheme.colorScheme
     val colors = if (primary) {
         ui.feice.mochi.basic.MochiButtonDefaults.colors(MochiButtonStyle.Filled).copy(
-            container = cs.onSurface,
-            content = cs.surface,
+            container = cs.primary,
+            content = Color.White,
         )
     } else {
         ui.feice.mochi.basic.MochiButtonDefaults.colors(MochiButtonStyle.Tonal).copy(
@@ -267,14 +267,14 @@ fun OchaActionButton(
         modifier = modifier,
     ) {
         if (icon != null) {
-            MochiLucideIcon(icon, tint = if (primary) cs.surface else cs.onSurface, size = 15.dp)
+            MochiLucideIcon(icon, tint = if (primary) Color.White else cs.onSurface, size = 15.dp)
         }
         Text(text, style = MochiTheme.textStyles.labelLarge.copy(fontWeight = FontWeight.Medium))
     }
 }
 
 /**
- * Compact status pill badge (e.g. "已验签", "液态玻璃", "v2.0.0").
+ * Compact pill badge (e.g. "v2.0.0", engine kind).
  */
 @Composable
 fun StatusPill(

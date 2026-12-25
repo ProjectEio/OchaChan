@@ -9,7 +9,6 @@ import android.view.View
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,7 +30,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -60,7 +58,6 @@ import dev.ocha.core.InputMode
 import dev.ocha.core.OchaContainer
 import dev.ocha.core.OchaStore
 import dev.ocha.core.OverlayKey
-import dev.ocha.core.PadDirection
 import dev.ocha.core.ScreenDirection
 import dev.ocha.ui.components.BootSceneBackdrop
 import kotlinx.collections.immutable.persistentListOf
@@ -123,7 +120,6 @@ fun RuntimeScreen(
 
     val profile = container.profile
     var activePointer by remember { mutableStateOf(profile.pointer) }
-    var cursorPos by remember { mutableStateOf(Offset(0.5f, 0.5f)) }
 
     fun exitCleanly() {
         if (exiting) return

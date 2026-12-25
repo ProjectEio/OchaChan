@@ -6,6 +6,10 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -28,9 +32,9 @@ class Updates(private val context: Context, val baseDir: File, val client: Relea
     @Volatile private var lastVerified: Channel? = null
     @Volatile var error: String? = null
         private set
-    @Volatile var plugins: List<StorePlugin> = emptyList()
+    var plugins by mutableStateOf<List<StorePlugin>>(emptyList())
         private set
-    @Volatile var lastSyncedAt: Long = 0L
+    var lastSyncedAt by mutableLongStateOf(0L)
         private set
     @Volatile var preferredMirror: String? = null
 
@@ -47,11 +51,26 @@ class Updates(private val context: Context, val baseDir: File, val client: Relea
         }
 
     private val cacheFile: File get() = File(baseDir, "channel.json")
+    private val indexCacheFile: File get() = File(baseDir, "manifest.json")
 
     suspend fun restore() = withContext(Dispatchers.IO) {
         val cached = readCache()
         lastVerified = cached
         channel = if (usableOffline(cached)) cached else null
+        val policy = channel
+        if (policy != null && indexCacheFile.isFile && indexCacheFile.length() <= ReleaseClient.MAX_INDEX_SIZE) {
+            runCatching {
+                val decoded = StorePlugin.decodeIndex(indexCacheFile.readBytes(), policy)
+                val ts = indexCacheFile.lastModified()
+                withContext(Dispatchers.Main) {
+                    plugins = decoded
+                    lastSyncedAt = ts
+                }
+                android.util.Log.i("Ocha", "Restored ${decoded.size} cached workshop plugins")
+            }.onFailure {
+                android.util.Log.w("Ocha", "Cached workshop index invalid: ${it.message}")
+            }
+        }
     }
 
     private fun readCache(): Channel? = try {
@@ -90,14 +109,18 @@ class Updates(private val context: Context, val baseDir: File, val client: Relea
                 }
                 val next = Channel.decode(raw)
                 next.validate(previous)
-                if (channel?.fingerprint != next.fingerprint) plugins = emptyList()
+                if (channel?.fingerprint != next.fingerprint) {
+                    withContext(Dispatchers.Main) { plugins = emptyList() }
+                }
                 lastVerified = next
                 channel = next
             } catch (e: Exception) {
                 android.util.Log.e("Ocha", "Channel refresh failed", e)
                 lastVerified = previous
                 channel = if (usableOffline(previous)) previous else null
-                if (channel == null) plugins = emptyList()
+                if (channel == null) {
+                    withContext(Dispatchers.Main) { plugins = emptyList() }
+                }
                 val detail = e.message?.takeIf { it.isNotBlank() }
                 val reason = if (e is IllegalArgumentException) (detail ?: "更新清单无效") else "无法连接更新服务"
                 error = if (channel == null) "$reason（离线模式）" else "$reason（离线缓存）"
@@ -117,10 +140,22 @@ class Updates(private val context: Context, val baseDir: File, val client: Relea
     suspend fun refreshStore() = storeMutex.withLock {
         val policy = channel ?: throw IllegalArgumentException("需联网获取工坊索引")
         requireTrust(policy.current, "需联网获取工坊索引")
-        val verified = client.readIndex(INDEX_URI, policy, preferredMirror)
+        val (bytes, verified) = client.readIndexRaw(INDEX_URI, policy, preferredMirror)
         requireTrust(policy.current && policy.fingerprint == channel?.fingerprint, "更新清单已变化，请刷新工坊")
-        plugins = verified
-        lastSyncedAt = System.currentTimeMillis()
+        val now = System.currentTimeMillis()
+        withContext(Dispatchers.Main) {
+            plugins = verified
+            lastSyncedAt = now
+        }
+        android.util.Log.i("Ocha", "Synced ${verified.size} workshop plugins")
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val tmp = File("${indexCacheFile.path}.next")
+                tmp.writeBytes(bytes)
+                if (indexCacheFile.exists()) indexCacheFile.delete()
+                tmp.renameTo(indexCacheFile)
+            }
+        }
     }
 
     fun requireListed(plugin: StorePlugin) {

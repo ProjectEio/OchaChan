@@ -1,8 +1,12 @@
 package dev.ocha.ui.screens
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -26,6 +30,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -42,6 +47,8 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -71,7 +78,6 @@ import dev.ocha.ui.components.LibraryEmptyIllustration
 import dev.ocha.ui.components.OchaActionButton
 import dev.ocha.ui.components.formatRelativeTime
 import kotlinx.collections.immutable.persistentListOf
-import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.launch
 import ui.feice.mochi.basic.MochiBarButton
 import ui.feice.mochi.basic.MochiBarGroup
@@ -93,9 +99,7 @@ import ui.feice.mochi.basic.MochiTextField
 import ui.feice.mochi.basic.MochiToastState
 import ui.feice.mochi.basic.Text
 import ui.feice.mochi.basic.rememberMochiSheetState
-import ui.feice.mochi.icons.MochiIconStyle
 import ui.feice.mochi.icons.MochiLucideIcon
-import ui.feice.mochi.list.MochiListButton
 import ui.feice.mochi.list.MochiListCard
 import ui.feice.mochi.list.MochiListRow
 import ui.feice.mochi.list.MochiListSection
@@ -110,6 +114,7 @@ class ShelfDragBridge {
     var isDragging by mutableStateOf(false)
     var inGroup by mutableStateOf(false)
     var hoveredZone by mutableStateOf<ShelfDropZone?>(null)
+    var pointerRootX by mutableStateOf(0f)
     val zoneBounds = mutableStateMapOf<ShelfDropZone, Rect>()
 }
 
@@ -159,6 +164,51 @@ fun LibraryScreen(
     var hoverCandidateId by remember { mutableStateOf<String?>(null) }
     var lastReorderAt by remember { mutableStateOf(0L) }
 
+    // Smooth lift & snap-back drop physics
+    val liftAnim = remember { Animatable(0f) }
+    var settlingItem by remember { mutableStateOf<OchaContainer?>(null) }
+    val settleX = remember { Animatable(0f) }
+    val settleY = remember { Animatable(0f) }
+    val settleScale = remember { Animatable(0.92f) }
+    val settleSize = remember { mutableStateOf(IntSize.Zero) }
+    // Smooth 0→1 anticipation ring while hovering on 「移出分组」 or a folder card
+    val hoverProgress = remember { Animatable(0f) }
+
+    LaunchedEffect(draggingItem?.id) {
+        if (draggingItem != null) {
+            liftAnim.snapTo(0f)
+            liftAnim.animateTo(1f, spring(dampingRatio = 0.72f, stiffness = 460f))
+        }
+    }
+
+    LaunchedEffect(hoveredNewGroupSlot, hoveredFolderName, store.currentGroup) {
+        val activeSlotHover = hoveredNewGroupSlot && store.currentGroup != null && store.currentGroup != OchaStore.UNGROUPED
+        val activeFolderHover = hoveredFolderName != null && hoveredFolderName != OchaStore.UNGROUPED && store.currentGroup == null
+        if (activeSlotHover || activeFolderHover) {
+            hoverProgress.snapTo(0f)
+            hoverProgress.animateTo(1f, tween(durationMillis = 420, easing = LinearEasing))
+        } else {
+            hoverProgress.snapTo(0f)
+        }
+    }
+
+    fun startSnapBack(item: OchaContainer, fromX: Float, fromY: Float, size: IntSize) {
+        val targetRect = cardBounds[item.id] ?: return
+        val toX = targetRect.left - overlayOrigin.x
+        val toY = targetRect.top - overlayOrigin.y
+        settlingItem = item
+        settleSize.value = size
+        scope.launch {
+            settleX.snapTo(fromX)
+            settleY.snapTo(fromY)
+            settleScale.snapTo(0.92f)
+            launch { settleX.animateTo(toX, spring(dampingRatio = 0.80f, stiffness = 440f)) }
+            launch { settleY.animateTo(toY, spring(dampingRatio = 0.80f, stiffness = 440f)) }
+            settleScale.animateTo(1f, spring(dampingRatio = 0.82f, stiffness = 440f))
+            settlingItem = null
+        }
+    }
+
     fun cancelDrag() {
         hoverMergeJob?.cancel(); hoverMergeJob = null
         hoverExitGroupJob?.cancel(); hoverExitGroupJob = null
@@ -182,6 +232,7 @@ fun LibraryScreen(
     }
 
     fun updateHover(pos: Offset, currentDrag: OchaContainer) {
+        dragBridge.pointerRootX = pos.x
         // 1. Bottom liquid-glass capsule (设置 / 删除)
         val nextZone = dragBridge.zoneBounds.entries.firstOrNull { it.value.contains(pos) }?.key
         if (nextZone != dragBridge.hoveredZone) {
@@ -199,8 +250,10 @@ fun LibraryScreen(
             return
         }
 
-        // 2. Folder cards (when outside a group on the 分组 view): hover 420ms enters folder continuously!
-        if (store.currentGroup == null && store.section == OchaStore.FOLDERS) {
+        // 2. Folder cards (ONLY when the 分组 folder grid is actually displayed on screen!)
+        val foldersVisible = store.currentGroup == null && store.section == OchaStore.FOLDERS &&
+            (store.containers.size > 1 || store.groups.isNotEmpty())
+        if (foldersVisible) {
             val hitFolder = folderBounds.entries.firstOrNull { it.value.contains(pos) }?.key
             if (hitFolder != hoveredFolderName) {
                 hoveredFolderName = hitFolder
@@ -302,6 +355,9 @@ fun LibraryScreen(
 
     fun finishDrag() {
         val item = draggingItem ?: return
+        val dropStartX = dragRootPos.x - overlayOrigin.x - dragGrabOffset.x
+        val dropStartY = dragRootPos.y - overlayOrigin.y - dragGrabOffset.y
+        val dropSize = dragCardSize
         val zone = dragBridge.hoveredZone
         val dropNewGroup = hoveredNewGroupSlot
         val dropFolder = hoveredFolderName
@@ -350,6 +406,10 @@ fun LibraryScreen(
                         renameTarget = created
                     }
                 }
+            }
+            else -> {
+                // Smooth spring snap-back into the poster's slot!
+                startSnapBack(item, dropStartX, dropStartY, dropSize)
             }
         }
     }
@@ -435,6 +495,7 @@ fun LibraryScreen(
                     dragGrabOffset = downRoot - hitRect.topLeft
                     dragCardSize = IntSize(hitRect.width.toInt(), hitRect.height.toInt())
                     dragRootPos = downRoot
+                    dragBridge.pointerRootX = downRoot.x
                     draggingItem = item
                     dragBridge.inGroup = store.currentGroup != null && store.currentGroup != OchaStore.UNGROUPED
                     dragBridge.isDragging = true
@@ -733,7 +794,7 @@ fun LibraryScreen(
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                         for (item in pair) {
                             val selected = item.id in selectedIds
-                            val isDragged = draggingItem?.id == item.id
+                            val isDragged = draggingItem?.id == item.id || settlingItem?.id == item.id
                             val isMergeTarget = hoveredMergeTargetId == item.id
                             PosterShelfCard(
                                 item = item,
@@ -758,6 +819,7 @@ fun LibraryScreen(
                                     isDragMode = draggingItem != null,
                                     isRemoveFromGroup = inGroup && store.currentGroup != OchaStore.UNGROUPED,
                                     hovered = hoveredNewGroupSlot,
+                                    hoverProgress = if (hoveredNewGroupSlot) hoverProgress.value else 0f,
                                     onBoundsChanged = { newGroupSlotBounds = it },
                                     onClick = { store.haptic(view); onImport() },
                                     modifier = Modifier.weight(1f),
@@ -774,6 +836,7 @@ fun LibraryScreen(
                             isDragMode = true,
                             isRemoveFromGroup = inGroup && store.currentGroup != OchaStore.UNGROUPED,
                             hovered = hoveredNewGroupSlot,
+                            hoverProgress = if (hoveredNewGroupSlot) hoverProgress.value else 0f,
                             onBoundsChanged = { newGroupSlotBounds = it },
                             onClick = {},
                             modifier = Modifier.weight(1f),
@@ -785,19 +848,22 @@ fun LibraryScreen(
         }
     }
 
-    // Floating ghost poster card following the finger
+    // Floating ghost poster card following the finger (with smooth lift spring)
     val activeDrag = draggingItem
     if (activeDrag != null) {
-        val overTarget = dragBridge.hoveredZone != null || hoveredNewGroupSlot
+        val overTarget = dragBridge.hoveredZone != null || hoveredNewGroupSlot || hoveredFolderName != null
+        val targetScale = if (overTarget) 0.56f else (1f - 0.08f * liftAnim.value)
         val ghostScale by animateFloatAsState(
-            if (overTarget) 0.56f else 0.90f,
-            animationSpec = spring(stiffness = 460f),
+            targetScale,
+            animationSpec = spring(dampingRatio = 0.72f, stiffness = 460f),
             label = "ghostScale",
         )
         val ghostAlpha by animateFloatAsState(
-            if (overTarget) 0.68f else 0.98f,
+            if (overTarget) 0.72f else 0.98f,
+            animationSpec = spring(stiffness = 500f),
             label = "ghostAlpha",
         )
+        val ghostElevation = (6f + 16f * liftAnim.value).dp
         val widthDp = with(density) { dragCardSize.width.toDp().coerceAtLeast(120.dp) }
         val offsetX = (dragRootPos.x - overlayOrigin.x - dragGrabOffset.x).roundToInt()
         val offsetY = (dragRootPos.y - overlayOrigin.y - dragGrabOffset.y).roundToInt()
@@ -818,10 +884,10 @@ fun LibraryScreen(
                     .fillMaxWidth()
                     .aspectRatio(0.72f)
                     .shadow(
-                        18.dp,
+                        ghostElevation,
                         ghostShape,
-                        ambientColor = Color.Black.copy(alpha = 0.20f),
-                        spotColor = Color.Black.copy(alpha = 0.20f),
+                        ambientColor = Color.Black.copy(alpha = 0.22f),
+                        spotColor = Color.Black.copy(alpha = 0.22f),
                     )
                     .clip(ghostShape),
             ) {
@@ -837,6 +903,33 @@ fun LibraryScreen(
                         Text("放入分组", style = MochiTheme.textStyles.labelSmall, color = Color.White)
                     }
                 }
+            }
+        }
+    }
+
+    // Smooth spring snap-back animation after releasing on the shelf
+    val settling = settlingItem
+    if (settling != null && activeDrag == null) {
+        val widthDp = with(density) { settleSize.value.width.toDp().coerceAtLeast(120.dp) }
+        val ghostShape = MochiRoundedRectangle(20.dp)
+        Box(
+            Modifier
+                .zIndex(20f)
+                .offset { IntOffset(settleX.value.roundToInt(), settleY.value.roundToInt()) }
+                .width(widthDp)
+                .graphicsLayer {
+                    scaleX = settleScale.value
+                    scaleY = settleScale.value
+                },
+        ) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(0.72f)
+                    .shadow(10.dp, ghostShape, ambientColor = Color.Black.copy(alpha = 0.14f), spotColor = Color.Black.copy(alpha = 0.14f))
+                    .clip(ghostShape),
+            ) {
+                CoverArtwork(settling, Modifier.fillMaxSize(), cornerRadius = 20.dp)
             }
         }
     }
@@ -1149,6 +1242,7 @@ private fun AddShelfSlotCard(
     isDragMode: Boolean,
     isRemoveFromGroup: Boolean = false,
     hovered: Boolean,
+    hoverProgress: Float = 0f,
     onBoundsChanged: (Rect) -> Unit,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -1201,10 +1295,22 @@ private fun AddShelfSlotCard(
         ) {
             Box(
                 Modifier
-                    .size(40.dp)
+                    .size(44.dp)
                     .background(badgeBg, CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
+                if (hoverProgress > 0.01f && isRemoveFromGroup) {
+                    val ringColor = cs.primary
+                    Canvas(Modifier.fillMaxSize()) {
+                        drawArc(
+                            color = ringColor,
+                            startAngle = -90f,
+                            sweepAngle = 360f * hoverProgress.coerceIn(0f, 1f),
+                            useCenter = false,
+                            style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round),
+                        )
+                    }
+                }
                 MochiLucideIcon(
                     when {
                         !isDragMode -> "plus"
