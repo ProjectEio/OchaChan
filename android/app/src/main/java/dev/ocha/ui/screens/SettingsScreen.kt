@@ -448,29 +448,33 @@ private fun BentoToggleTile(
 ) {
     val cs = MochiTheme.colorScheme
     val isDark = cs.isDark
-    val bg by animateColorAsState(
+    val hasWallpaper = dev.ocha.ui.theme.LocalHasWallpaper.current
+    val baseFill by animateColorAsState(
         when {
-            active && isDark -> cs.primary.copy(alpha = 0.22f)
-            active -> cs.primary.copy(alpha = 0.11f)
+            active && isDark -> lerp(cs.surface, cs.primary, 0.22f)
+            active -> lerp(Color.White.copy(alpha = if (hasWallpaper) 0.86f else 1f), cs.primary, 0.08f)
             else -> cs.surface
         },
         label = "bentoBg",
     )
     val border by animateColorAsState(
-        if (active) cs.primary.copy(alpha = 0.28f) else cs.outlineVariant,
+        if (active) cs.primary.copy(alpha = if (isDark) 0.42f else 0.30f) else cs.outlineVariant,
         label = "bentoBorder",
     )
     val iconTint by animateColorAsState(
-        if (active) cs.primary else cs.onSurfaceVariant,
+        if (active) Color.White else cs.onSurfaceVariant,
         label = "bentoIcon",
+    )
+    val iconBg by animateColorAsState(
+        if (active) cs.primary else cs.surfaceContainerHigh.copy(alpha = if (hasWallpaper) 0.72f else 1f),
+        label = "bentoIconBg",
     )
     val shape = MochiRoundedRectangle(20.dp)
     Box(
         modifier = modifier
             .clip(shape)
-            .background(cs.surface.copy(alpha = if (isDark) 0.82f else 0.88f), shape)
-            .background(bg, shape)
-            .border(0.6.dp, border, shape)
+            .background(baseFill, shape)
+            .border(0.75.dp, border, shape)
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 14.dp),
     ) {
@@ -481,11 +485,7 @@ private fun BentoToggleTile(
             Box(
                 Modifier
                     .size(34.dp)
-                    .background(
-                        if (active) cs.primary.copy(alpha = if (isDark) 0.28f else 0.15f)
-                        else cs.surfaceContainerHigh,
-                        CircleShape,
-                    ),
+                    .background(iconBg, CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
                 MochiLucideIcon(

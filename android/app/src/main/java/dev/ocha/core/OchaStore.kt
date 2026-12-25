@@ -45,7 +45,13 @@ class OchaStore(val context: Context) {
     private val prefs: SharedPreferences = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     val baseDir: File = context.filesDir.canonicalFile
     val updates = Updates(context, baseDir)
-    val covers: CoverFiles get() = CoverFiles(context, storage)
+    val storage = Storage(
+        context = context,
+        baseDir = baseDir,
+        channelProvider = { updates.channel },
+        revokedProvider = { updates.revoked },
+    )
+    val covers = CoverFiles(context, storage)
     val backgrounds = BackgroundFiles(context, baseDir)
 
     val containers = mutableStateListOf<OchaContainer>()
@@ -71,8 +77,6 @@ class OchaStore(val context: Context) {
         private set
     var pureBlackDark by mutableStateOf(true)
         private set
-    var haptics by mutableStateOf(true)
-        private set
     var preferredMirror by mutableStateOf<String?>(null)
         private set
     var coverApi by mutableStateOf(CoverApi.PORTRAIT)
@@ -80,8 +84,6 @@ class OchaStore(val context: Context) {
     var customCoverUrl by mutableStateOf("")
         private set
     var touchLayout by mutableStateOf(PresetLayout())
-        private set
-    var touchOpacity by mutableFloatStateOf(0.72f)
         private set
     var backgroundPath by mutableStateOf<String?>(null)
         private set
@@ -95,16 +97,9 @@ class OchaStore(val context: Context) {
     var version by mutableStateOf(0)
         private set
 
+    private var pendingSave = false
     private val pluginScopes = mutableMapOf<String, PluginScope>()
     private val globalPluginConfig = mutableMapOf<String, MutableMap<Int, Int>>()
-
-    val storage: Storage
-        get() = Storage(
-            context = context,
-            baseDir = baseDir,
-            channel = updates.channel,
-            revoked = updates.revoked,
-        )
 
     init {
         migrateLegacyPrefsIfNeeded()
@@ -171,8 +166,6 @@ class OchaStore(val context: Context) {
         if (bgBlur.isFinite()) backgroundBlur = bgBlur.toFloat().coerceIn(0f, 40f)
         val preset = TouchPreset.fromName(state.optString("preset", ""))
         touchLayout = PresetLayout.fromJson(preset, state.optJSONObject("positions"))
-        val tOp = state.optDouble("opacity", Double.NaN)
-        if (tOp.isFinite()) touchOpacity = tOp.toFloat().coerceIn(0.25f, 1f)
 
         state.optJSONObject("globalPluginConfig")?.let { cfg ->
             val pKeys = cfg.keys()
@@ -259,8 +252,8 @@ class OchaStore(val context: Context) {
             put("backgroundOpacity", backgroundOpacity.toDouble())
             put("backgroundBlur", backgroundBlur.toDouble())
             touchLayout.writeTo(this)
-            put("opacity", touchOpacity.toDouble())
         }
+        pendingSave = false
         prefs.edit().putString(KEY_UI, state.toString()).apply()
         version++
     }
@@ -353,20 +346,17 @@ class OchaStore(val context: Context) {
         save()
         if (old != null && old != path) backgrounds.discard(old)
     }
-    fun setGlobalBgOpacity(value: Float) {
+    fun setGlobalBgOpacity(value: Float, persist: Boolean = true) {
         backgroundOpacity = value.coerceIn(0.1f, 1f)
-        save()
+        if (persist) save() else pendingSave = true
     }
-    fun setGlobalBgBlur(value: Float) {
+    fun setGlobalBgBlur(value: Float, persist: Boolean = true) {
         backgroundBlur = value.coerceIn(0f, 40f)
-        save()
+        if (persist) save() else pendingSave = true
     }
-    fun setGlobalTouchOpacity(value: Float) {
-        touchOpacity = value.coerceIn(0.25f, 1f)
-        save()
+    fun flushPendingSave() {
+        if (pendingSave) save()
     }
-    fun setGlobalTouchLayout(layout: PresetLayout) { touchLayout = layout; save() }
-    fun saveContainers() = save()
 
     fun setMirror(id: String?) {
         val norm = id?.takeIf { it.isNotEmpty() }
@@ -379,7 +369,6 @@ class OchaStore(val context: Context) {
     }
 
     fun haptic(view: View, strong: Boolean = false) {
-        if (!haptics) return
         view.performHapticFeedback(if (strong) HapticFeedbackConstants.LONG_PRESS else HapticFeedbackConstants.CLOCK_TICK)
     }
 
@@ -601,17 +590,9 @@ class OchaStore(val context: Context) {
     fun globalPluginConfig(pluginId: String): Map<Int, Int> =
         globalPluginConfig[pluginId]?.toMap() ?: emptyMap()
 
-    fun setGlobalPluginConfig(pluginId: String, id: Int, value: Int) {
-        globalPluginConfig.getOrPut(pluginId) { mutableMapOf() }[id] = value
-        save()
-    }
-
     fun clearGlobalPluginConfig(pluginId: String) {
         if (globalPluginConfig.remove(pluginId) != null) save()
     }
-
-    fun containerPluginConfig(item: OchaContainer, pluginId: String): Map<Int, Int> =
-        item.profile.pluginConfig[pluginId]?.mapNotNull { (k, v) -> k.toIntOrNull()?.let { it to v } }?.toMap() ?: emptyMap()
 
     fun setContainerPluginConfig(item: OchaContainer, pluginId: String, id: Int, value: Int) {
         val idx = containers.indexOfFirst { it.id == item.id }
@@ -623,17 +604,6 @@ class OchaStore(val context: Context) {
         nextPluginCfg[pluginId] = inner
         containers[idx] = cur.copy(profile = cur.profile.copy(pluginConfig = nextPluginCfg))
         save()
-    }
-
-    fun clearContainerPluginConfig(item: OchaContainer, pluginId: String) {
-        val idx = containers.indexOfFirst { it.id == item.id }
-        if (idx < 0) return
-        val cur = containers[idx]
-        val nextPluginCfg = cur.profile.pluginConfig.toMutableMap()
-        if (nextPluginCfg.remove(pluginId) != null) {
-            containers[idx] = cur.copy(profile = cur.profile.copy(pluginConfig = nextPluginCfg))
-            save()
-        }
     }
 
     fun sortedContainers(filterGroup: String? = currentGroup, query: String = ""): List<OchaContainer> {

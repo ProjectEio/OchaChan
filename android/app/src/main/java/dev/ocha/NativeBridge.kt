@@ -36,12 +36,9 @@ object NativeBridge {
     // Mirrors OchaDelivery / OchaRequest in native/bridge.hpp
     const val DELIVERY_OPENED = 0
     const val DELIVERY_UPDATE = 1
-    const val DELIVERY_RESPONSE = 2
     const val DELIVERY_CLOSED = 3
 
     const val REQ_POST = 0
-    const val REQ_REQUEST = 1
-    const val REQ_DRIVEN_REQUEST = 2
 
     // Mirrors FrameFlags in native/frame_buffer.hpp
     const val FLAG_ANIMATING = 1
@@ -103,7 +100,6 @@ object NativeBridge {
 
         fun u8(): Int = bytes[take(1)].toInt() and 0xFF
         fun i32(): Int = buf.getInt(take(4))
-        fun u32Long(): Long = buf.getInt(take(4)).toLong() and 0xFFFFFFFFL
         fun u32(): Int = buf.getInt(take(4))
         fun u64(): Long = buf.getLong(take(8))
         fun f32(): Float = buf.getFloat(take(4))
@@ -207,9 +203,6 @@ object NativeBridge {
         val actions: Map<String, PluginAction>,
         val pointerCodes: Set<String>,
     ) {
-        fun target(id: Int): String = "action:$plugin:$id"
-        fun action(code: String): Int? = actions["action:$code"]?.id
-
         companion object {
             fun build(plugin: String, revision: Int, items: List<PluginControl>, bindings: List<PluginBinding>): PluginPanel {
                 val defaultsMap = LinkedHashMap<String, MutableList<String>>()
@@ -243,11 +236,7 @@ object NativeBridge {
         val fontChanged: Boolean = false,
         val panel: PluginPanel? = null,
         val notices: List<FrameNotice> = emptyList(),
-    ) {
-        val animating: Boolean get() = flags and FLAG_ANIMATING != 0
-        val modal: Boolean get() = flags and FLAG_MODAL != 0
-        val stale: Boolean get() = flags and FLAG_STALE != 0
-    }
+    )
 
     fun decodeFrame(
         flags: Int,

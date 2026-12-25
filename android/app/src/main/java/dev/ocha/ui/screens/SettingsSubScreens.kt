@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -48,7 +50,9 @@ import dev.ocha.ui.OchaPickers
 import dev.ocha.ui.components.OchaGlyph
 import dev.ocha.ui.components.formatBytes
 import dev.ocha.ui.components.rememberFileBitmap
+import dev.ocha.ui.theme.ochaWallpaperVeilAlpha
 import kotlinx.collections.immutable.persistentListOf
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import ui.feice.mochi.basic.MochiBarButton
 import ui.feice.mochi.basic.MochiDialog
@@ -89,13 +93,25 @@ fun BackgroundSettingsScreen(
     val scope = rememberCoroutineScope()
     val cs = MochiTheme.colorScheme
     val isDark = cs.isDark
+    // Reuse the exact same downsampled bitmap cache key as OchaWallpaperLayer (0ms instant hit!)
+    val cacheDim = if (store.backgroundBlur >= 6f) 720 else 1440
     val bgBmp = rememberFileBitmap(
         path = if (store.backgroundType == OchaBackgroundType.IMAGE) store.backgroundPath else null,
-        maxDimPx = 420,
+        maxDimPx = cacheDim,
     )
     val hasCustom = store.backgroundPath != null
     val veilColor = if (isDark) Color(0xFF0C0D12) else Color(0xFFF4F4F7)
-    val veilAlpha = ((1f - store.backgroundOpacity.coerceIn(0.1f, 1f)) * 0.58f + 0.28f).coerceIn(0.28f, 0.88f)
+    val veilAlpha = ochaWallpaperVeilAlpha(store.backgroundOpacity)
+
+    // Debounce persistence so slider drags stay silky 120fps without blocking SharedPreferences/JSON
+    LaunchedEffect(store.backgroundOpacity, store.backgroundBlur) {
+        if (!hasCustom) return@LaunchedEffect
+        delay(220)
+        store.flushPendingSave()
+    }
+    DisposableEffect(Unit) {
+        onDispose { store.flushPendingSave() }
+    }
 
     MochiCompactTitleScaffold(
         title = "界面背景",
@@ -314,14 +330,14 @@ fun BackgroundSettingsScreen(
             MochiListSection {
                 MochiListSliderRow(
                     value = store.backgroundOpacity,
-                    onValueChange = { store.setGlobalBgOpacity(it) },
+                    onValueChange = { store.setGlobalBgOpacity(it, persist = false) },
                     valueRange = 0.1f..1f,
                     title = "背景浓度",
                     valueText = "${(store.backgroundOpacity * 100).roundToInt()}%",
                 )
                 MochiListSliderRow(
                     value = store.backgroundBlur,
-                    onValueChange = { store.setGlobalBgBlur(it) },
+                    onValueChange = { store.setGlobalBgBlur(it, persist = false) },
                     valueRange = 0f..40f,
                     title = "模糊程度",
                     valueText = "${store.backgroundBlur.roundToInt()} dp",

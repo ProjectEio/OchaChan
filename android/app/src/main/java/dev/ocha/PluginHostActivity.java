@@ -2,7 +2,6 @@ package dev.ocha;
 
 import android.app.Activity;
 import android.content.Intent;
-import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
 import android.content.res.Configuration;
 import android.content.res.Resources;
@@ -62,14 +61,7 @@ public final class PluginHostActivity extends Activity {
     }
 
     private boolean isTrustedPlugin(File pluginDir) {
-        File proof = new File(pluginDir, ".ocha-proof");
-        if (proof.isFile()) return true;
-        SharedPreferences prefs = getSharedPreferences("ocha.prefs", MODE_PRIVATE);
-        if (prefs.contains("ocha.developer")) {
-            return prefs.getBoolean("ocha.developer", false);
-        }
-        SharedPreferences legacy = getSharedPreferences("FlutterSharedPreferences", MODE_PRIVATE);
-        return legacy.getBoolean("flutter.ocha.developer", false);
+        return new File(pluginDir, ".ocha-proof").isFile();
     }
 
     // Android 14+ (API 34) requires dynamically loaded dex files to be read-only.
@@ -204,7 +196,7 @@ public final class PluginHostActivity extends Activity {
                 throw new IOException("找不到插件目录: " + engine);
             }
             if (!isTrustedPlugin(pluginDir)) {
-                throw new IOException("插件未签名，请在设置中开启开发者模式");
+                throw new IOException("插件未通过签名校验");
             }
             File descriptor = GameFiles.below(pluginDir, "android/player.properties");
             Properties props = new Properties();

@@ -92,10 +92,6 @@ open class ReleaseAsset(data: JSONObject, limit: Long? = null) {
             "文件清单无效",
         )
     }
-
-    fun check(bytes: ByteArray) {
-        requireTrust(bytes.size.toLong() == size && sha256Hex(bytes) == hash, "下载文件校验失败")
-    }
 }
 
 class Channel private constructor(data: JSONObject, val fingerprint: String) {

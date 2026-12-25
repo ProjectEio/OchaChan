@@ -56,10 +56,10 @@ import ui.feice.mochi.shape.MochiCapsule
 import ui.feice.mochi.shape.MochiRoundedRectangle
 import ui.feice.mochi.theme.MochiTheme
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Calendar
-import java.util.Date
-import java.util.Locale
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 private val bitmapCache = object : LinkedHashMap<String, ImageBitmap>(32, 0.75f, true) {
     override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ImageBitmap>?): Boolean = size > 48
@@ -483,23 +483,6 @@ fun EmptyStateView(
 }
 
 @Composable
-fun EmptyStateCard(
-    icon: String,
-    title: String,
-    subtitle: String? = null,
-    actionLabel: String? = null,
-    onAction: (() -> Unit)? = null,
-    modifier: Modifier = Modifier,
-) = EmptyStateView(
-    icon = icon,
-    title = title,
-    subtitle = subtitle,
-    actionLabel = actionLabel,
-    onAction = onAction,
-    modifier = modifier,
-)
-
-@Composable
 fun BootSceneBackdrop(accent: Color, modifier: Modifier = Modifier) {
     Canvas(modifier.fillMaxSize()) {
         drawRect(
@@ -519,6 +502,9 @@ fun BootSceneBackdrop(accent: Color, modifier: Modifier = Modifier) {
     }
 }
 
+private val TIME_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
+private val DATE_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("M 月 d 日")
+
 fun formatBytes(bytes: Long): String = when {
     bytes >= 1L shl 30 -> "%.2f GB".format(bytes / (1L shl 30).toDouble())
     bytes >= 1L shl 20 -> "%.1f MB".format(bytes / (1L shl 20).toDouble())
@@ -528,19 +514,15 @@ fun formatBytes(bytes: Long): String = when {
 
 fun formatRelativeTime(timestampMs: Long): String {
     if (timestampMs <= 0L) return "未打开"
-    val now = Calendar.getInstance()
-    val then = Calendar.getInstance().apply { timeInMillis = timestampMs }
-    val sameDay = now.get(Calendar.YEAR) == then.get(Calendar.YEAR) &&
-        now.get(Calendar.DAY_OF_YEAR) == then.get(Calendar.DAY_OF_YEAR)
-    if (sameDay) {
-        return "今天 " + SimpleDateFormat("HH:mm", Locale.CHINA).format(Date(timestampMs))
+    val zone = ZoneId.systemDefault()
+    val dt = Instant.ofEpochMilli(timestampMs).atZone(zone)
+    val today = LocalDate.now(zone)
+    return when (dt.toLocalDate()) {
+        today -> "今天 ${TIME_FMT.format(dt)}"
+        today.minusDays(1) -> "昨天打开"
+        else -> DATE_FMT.format(dt)
     }
-    val yesterday = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -1) }
-    val isYesterday = yesterday.get(Calendar.YEAR) == then.get(Calendar.YEAR) &&
-        yesterday.get(Calendar.DAY_OF_YEAR) == then.get(Calendar.DAY_OF_YEAR)
-    if (isYesterday) return "昨天打开"
-    return SimpleDateFormat("M 月 d 日", Locale.CHINA).format(Date(timestampMs))
 }
 
 fun formatSyncTime(timestampMs: Long): String =
-    if (timestampMs <= 0L) "" else SimpleDateFormat("HH:mm", Locale.CHINA).format(Date(timestampMs))
+    if (timestampMs <= 0L) "" else TIME_FMT.format(Instant.ofEpochMilli(timestampMs).atZone(ZoneId.systemDefault()))

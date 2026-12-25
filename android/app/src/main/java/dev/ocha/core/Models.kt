@@ -4,7 +4,6 @@ import androidx.compose.ui.graphics.Color
 import dev.ocha.BuildConfig
 import org.json.JSONArray
 import org.json.JSONObject
-import java.security.SecureRandom
 
 object AppInfo {
     val isPreview: Boolean get() = BuildConfig.IS_PREVIEW
@@ -173,15 +172,15 @@ enum class InputMode(val label: String) {
     DIRECT("无屏幕按键"),
     STRIP("快捷键栏"),
     LAYOUT("自定义布局"),
-    KEYBOARD("完整键盘"),
     PRESET("预设按键");
 
     val prefName: String get() = name.lowercase()
-    val usesKeyboard: Boolean get() = this == KEYBOARD || this == STRIP
 
     companion object {
-        fun fromName(name: String?): InputMode =
-            entries.firstOrNull { it.prefName == name } ?: DIRECT
+        fun fromName(name: String?): InputMode = when (name) {
+            "keyboard" -> STRIP
+            else -> entries.firstOrNull { it.prefName == name } ?: DIRECT
+        }
     }
 }
 
@@ -213,31 +212,14 @@ data class PointNorm(val x: Float, val y: Float)
 object ButtonId {
     private val localRegex = Regex("^[A-Za-z0-9_.:-]{1,64}$")
     private val qualifiedRegex = Regex("^(action|button):[a-z][a-z0-9_-]{0,59}:([1-9][0-9]{0,9})$")
-    private val random = SecureRandom()
 
     fun validLocal(id: String?): Boolean = id != null && localRegex.matches(id)
-    fun plugin(plugin: String, id: Int): String = "button:$plugin:$id"
-    fun target(plugin: String, id: Int): String = "action:$plugin:$id"
-    fun layout(id: String): String = "layout:$id"
-    fun preset(preset: String, id: String): String = "preset:$preset:$id"
-
     fun isButton(id: String): Boolean = matchQualified(id, "button")
     fun isTarget(id: String): Boolean = matchQualified(id, "action")
 
     private fun matchQualified(value: String, kind: String): Boolean {
         val m = qualifiedRegex.matchEntire(value) ?: return false
         return m.groupValues[1] == kind && (m.groupValues[2].toLongOrNull() ?: Long.MAX_VALUE) <= Int.MAX_VALUE
-    }
-
-    fun allocate(used: Collection<String>): String {
-        val taken = used.toSet()
-        var candidate: String
-        do {
-            val sb = StringBuilder("custom_")
-            repeat(3) { sb.append("%08x".format(random.nextInt())) }
-            candidate = sb.toString()
-        } while (candidate in taken)
-        return candidate
     }
 }
 
@@ -277,15 +259,6 @@ data class OverlayKey(
     val pad: String? = null,
     val directions: Map<String, List<String>> = emptyMap(),
 ) {
-    val buttonId: String get() = ButtonId.layout(id)
-    fun position(wide: Boolean): PointNorm = if (wide && landscape != null) landscape else PointNorm(x, y)
-
-    fun move(dx: Float, dy: Float, wide: Boolean = false): OverlayKey {
-        val current = position(wide)
-        val next = PointNorm((current.x + dx).coerceIn(0f, 1f), (current.y + dy).coerceIn(0f, 1f))
-        return if (wide && landscape != null) copy(landscape = next) else copy(x = next.x, y = next.y)
-    }
-
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id)
         if (hidden) put("hidden", true)
@@ -507,7 +480,6 @@ data class ContainerProfile(
     val confirmExit: Boolean = false,
     val showTitle: Boolean = true,
     val direction: ScreenDirection = ScreenDirection.AUTO,
-    val haptics: Boolean? = null,
     val layout: PresetLayout? = null,
     val opacity: Float = 0.72f,
     val buttonScale: Float = 1f,
@@ -530,7 +502,6 @@ data class ContainerProfile(
         put("confirmExit", confirmExit)
         put("showTitle", showTitle)
         put("direction", direction.prefName)
-        if (haptics != null) put("haptics", haptics)
         layout?.writeTo(this)
         put("opacity", opacity.toDouble())
         put("buttonScale", buttonScale.toDouble())
@@ -624,7 +595,6 @@ data class ContainerProfile(
                 confirmExit = obj.optBoolean("confirmExit", false),
                 showTitle = if (obj.has("showTitle")) obj.optBoolean("showTitle", true) else true,
                 direction = ScreenDirection.fromName(obj.optString("direction", "")),
-                haptics = if (obj.has("haptics") && !obj.isNull("haptics")) obj.optBoolean("haptics") else null,
                 layout = preset,
                 opacity = num("opacity", 0.72f, 0.25f, 1f),
                 buttonScale = num("buttonScale", 1f, 0.65f, 1.4f),
@@ -650,7 +620,6 @@ data class OchaContainer(
     val needsCover: Boolean get() = chosenCover == null && automaticCover == null
     val cover: CoverArt get() = chosenCover ?: automaticCover ?: CoverArt.DEFAULT
     val coverPath: String? get() = cover.path
-    val entryVerified: Boolean get() = recognition["playable"] == "yes"
 
     fun toJson(): JSONObject = JSONObject().apply {
         if (recognition.isNotEmpty()) put("recognition", JSONObject(recognition))

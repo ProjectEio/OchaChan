@@ -108,13 +108,10 @@ import ui.feice.mochi.theme.MochiTheme
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-enum class StageMode { PLAY }
-
 @Composable
 fun RuntimeScreen(
     store: OchaStore,
     container: OchaContainer,
-    mode: StageMode,
     toast: MochiToastState,
     onExit: () -> Unit,
 ) {
@@ -138,6 +135,7 @@ fun RuntimeScreen(
     var exiting by remember { mutableStateOf(false) }
     var lastTouchAt by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var controlsIdle by remember { mutableStateOf(false) }
+    var surfaceState by remember { mutableStateOf<Triple<android.view.Surface, Int, Int>?>(null) }
     val menuSheet = rememberMochiSheetState()
 
     val profile = container.profile
@@ -215,11 +213,19 @@ fun RuntimeScreen(
         NativeBridge.nativeSubmit(id, type, phase, 1, controlId, value, p.revision, null, 0f, 0f, NativeBridge.REQ_POST)
     }
 
-    // Start native session in PLAY mode
-    DisposableEffect(container.id, mode) {
+    // Attach surface as soon as both sessionId and SurfaceView are ready (prevents launch race condition)
+    LaunchedEffect(sessionId, surfaceState) {
+        val id = sessionId
+        val (surface, w, h) = surfaceState ?: return@LaunchedEffect
+        if (id > 0L && surface.isValid && w > 0 && h > 0) {
+            MainActivity.nativeSetSurface(id, surface, w, h)
+        }
+    }
+
+    // Start native session
+    DisposableEffect(container.id) {
         var activeId = 0L
-        if (mode == StageMode.PLAY) {
-            scope.launch(Dispatchers.IO) {
+        scope.launch(Dispatchers.IO) {
                 try {
                     val enabledIds = store.enabledPluginsFor(container.id)
                     val selected = store.storage.sessionPlugins(enabledIds)
@@ -289,7 +295,6 @@ fun RuntimeScreen(
                     withContext(Dispatchers.Main) { errorMessage = e.message ?: "启动失败" }
                 }
             }
-        }
         onDispose {
             val id = activeId
             if (id > 0L) {
@@ -327,33 +332,41 @@ fun RuntimeScreen(
         Box(Modifier.fillMaxSize()) {
             val webEntry = localWebEntry
             if (webEntry != null) {
-                        AndroidView(
-                            factory = { ctx ->
-                                LocalGameBrowser(ctx, container.id, webEntry) { err ->
-                                    scope.launch(Dispatchers.Main) { errorMessage = err }
-                                }.apply { start() }
-                            },
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    } else if (!exiting) {
-                        AndroidView(
-                            factory = { ctx ->
-                                SurfaceView(ctx).apply {
-                                    holder.addCallback(object : SurfaceHolder.Callback {
-                                        override fun surfaceCreated(holder: SurfaceHolder) {
-                                            if (sessionId > 0L && holder.surface.isValid) {
-                                                MainActivity.nativeSetSurface(sessionId, holder.surface, width, height)
-                                            }
-                                        }
-                                        override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-                                            if (sessionId > 0L && holder.surface.isValid) {
-                                                MainActivity.nativeSetSurface(sessionId, holder.surface, width, height)
-                                            }
-                                        }
-                                        override fun surfaceDestroyed(holder: SurfaceHolder) {
-                                            if (sessionId > 0L) MainActivity.nativeSetSurface(sessionId, null, 0, 0)
-                                        }
-                                    })
+                AndroidView(
+                    factory = { ctx ->
+                        LocalGameBrowser(ctx, container.id, webEntry) { err ->
+                            scope.launch(Dispatchers.Main) { errorMessage = err }
+                        }.apply { start() }
+                    },
+                    onRelease = { webView ->
+                        runCatching {
+                            webView.stopLoading()
+                            webView.loadUrl("about:blank")
+                            webView.destroy()
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else if (!exiting) {
+                AndroidView(
+                    factory = { ctx ->
+                        SurfaceView(ctx).apply {
+                            holder.addCallback(object : SurfaceHolder.Callback {
+                                override fun surfaceCreated(holder: SurfaceHolder) {
+                                    if (holder.surface.isValid) {
+                                        surfaceState = Triple(holder.surface, width, height)
+                                    }
+                                }
+                                override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+                                    if (holder.surface.isValid) {
+                                        surfaceState = Triple(holder.surface, width, height)
+                                    }
+                                }
+                                override fun surfaceDestroyed(holder: SurfaceHolder) {
+                                    surfaceState = null
+                                    if (sessionId > 0L) MainActivity.nativeSetSurface(sessionId, null, 0, 0)
+                                }
+                            })
                                     setOnTouchListener { v, ev ->
                                         val id = sessionId
                                         if (id <= 0L || eventMask and NativeBridge.Event.bit(NativeBridge.Event.TOUCH) == 0) {
@@ -812,16 +825,42 @@ private fun OverlayControlsLayer(
                         color = Color.White.copy(alpha = if (pressed) 0.6f else 0.24f),
                         shape = shape,
                     )
-                    .pointerInput(k.id) {
-                        detectTapGestures(
-                            onPress = {
-                                pressed = true
-                                k.keys.forEach { onKey(it, true) }
-                                tryAwaitRelease()
-                                pressed = false
-                                k.keys.forEach { onKey(it, false) }
-                            },
-                        )
+                    .pointerInput(k.id, k.pad, k.keys) {
+                        val padMapping = k.pad
+                        if (padMapping == null) {
+                            detectTapGestures(
+                                onPress = {
+                                    pressed = true
+                                    k.keys.forEach { onKey(it, true) }
+                                    tryAwaitRelease()
+                                    pressed = false
+                                    k.keys.forEach { onKey(it, false) }
+                                },
+                            )
+                        } else {
+                            awaitPointerEventScope {
+                                var activeDirs = emptySet<String>()
+                                while (true) {
+                                    val ev = awaitPointerEvent()
+                                    val down = ev.changes.firstOrNull { it.pressed }
+                                    val nextDirs = if (down != null && size.width > 0 && size.height > 0) {
+                                        val dx = (down.position.x - size.width / 2f) / (size.width / 2f)
+                                        val dy = (down.position.y - size.height / 2f) / (size.height / 2f)
+                                        buildSet {
+                                            if (dy < -0.28f) addAll(k.directions["up"] ?: listOf(dev.ocha.core.PadDirection.UP.code(padMapping)))
+                                            if (dy > 0.28f) addAll(k.directions["down"] ?: listOf(dev.ocha.core.PadDirection.DOWN.code(padMapping)))
+                                            if (dx < -0.28f) addAll(k.directions["left"] ?: listOf(dev.ocha.core.PadDirection.LEFT.code(padMapping)))
+                                            if (dx > 0.28f) addAll(k.directions["right"] ?: listOf(dev.ocha.core.PadDirection.RIGHT.code(padMapping)))
+                                        }
+                                    } else emptySet()
+                                    pressed = down != null
+                                    for (code in activeDirs - nextDirs) onKey(code, false)
+                                    for (code in nextDirs - activeDirs) onKey(code, true)
+                                    activeDirs = nextDirs
+                                    ev.changes.forEach { it.consume() }
+                                }
+                            }
+                        }
                     },
                 contentAlignment = Alignment.Center,
             ) {

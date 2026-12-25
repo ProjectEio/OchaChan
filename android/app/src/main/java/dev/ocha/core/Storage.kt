@@ -59,9 +59,11 @@ private val GBK_CHARSET: Charset = runCatching { Charset.forName("GBK") }.getOrD
 class Storage(
     val context: Context,
     val baseDir: File,
-    val channel: Channel? = null,
-    val revoked: Set<String> = emptySet(),
+    private val channelProvider: () -> Channel? = { null },
+    private val revokedProvider: () -> Set<String> = { emptySet() },
 ) {
+    private val channel: Channel? get() = channelProvider()
+    private val revoked: Set<String> get() = revokedProvider()
     val codeDir: File get() = File(baseDir, "code")
     val pluginsDir: File get() = File(codeDir, "plugins")
     val activeFile: File get() = File(pluginsDir, "active.txt")

@@ -119,7 +119,7 @@ fun ContainerSettingsScreen(
     val groupSheet = rememberMochiSheetState()
     val engineSheet = rememberMochiSheetState()
 
-    val isDirty = remember(draft, initialItem) { draft.toJson().toString() != initialItem.toJson().toString() }
+    val isDirty = draft != initialItem
 
     LaunchedEffect(initialItem.id) {
         storageSnap = withContext(Dispatchers.IO) {
@@ -698,14 +698,20 @@ private fun HeroMiniPill(
     onClick: () -> Unit,
 ) {
     val cs = MochiTheme.colorScheme
+    val hasWallpaper = dev.ocha.ui.theme.LocalHasWallpaper.current
     Row(
         modifier = Modifier
             .height(32.dp)
             .clip(MochiCapsule)
             .background(
-                if (cs.isDark) cs.surfaceContainerHigh else Color(0xFFE7E7EC),
+                when {
+                    hasWallpaper -> cs.surface
+                    cs.isDark -> cs.surfaceContainerHigh
+                    else -> Color(0xFFE7E7EC)
+                },
                 MochiCapsule,
             )
+            .border(0.6.dp, cs.outlineVariant, MochiCapsule)
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,

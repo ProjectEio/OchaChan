@@ -29,7 +29,6 @@ import androidx.compose.ui.unit.IntOffset
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.font.FontWeight
@@ -49,8 +48,8 @@ import dev.ocha.core.ContainerProfile
 import dev.ocha.core.OchaContainer
 import dev.ocha.core.OchaStore
 import dev.ocha.ui.screens.ControlsEditorScreen
-import dev.ocha.ui.screens.StageMode
 import dev.ocha.ui.theme.OchaWallpaperLayer
+import dev.ocha.ui.theme.ochaScaffoldBackground
 import dev.ocha.ui.screens.BackgroundSettingsScreen
 import dev.ocha.ui.screens.ContainerSettingsScreen
 import dev.ocha.ui.screens.ContainerStorageScreen
@@ -103,7 +102,7 @@ fun OchaApp(
     val tabState = rememberMochiTabScaffoldState()
     val importerSheet = rememberMochiSheetState()
     var showUpdateDialog by remember { mutableStateOf(false) }
-    var activeRuntime by remember { mutableStateOf<Pair<OchaContainer, StageMode>?>(null) }
+    var activeRuntime by remember { mutableStateOf<OchaContainer?>(null) }
     var activeControlsEditor by remember { mutableStateOf<Pair<ContainerProfile, (ContainerProfile) -> Unit>?>(null) }
     val dragBridge = remember { ShelfDragBridge() }
 
@@ -141,15 +140,15 @@ fun OchaApp(
         )
     }
 
-    fun openRuntime(item: OchaContainer, mode: StageMode = StageMode.PLAY) {
-        if (mode == StageMode.PLAY) store.markOpened(item)
-        activeRuntime = item to mode
+    fun openRuntime(item: OchaContainer) {
+        store.markOpened(item)
+        activeRuntime = item
     }
 
     OchaIosTheme(store = store) {
         val isDark = ui.feice.mochi.theme.MochiTheme.colorScheme.isDark
         val hasWallpaper = store.backgroundPath != null && store.backgroundType != null
-        val pageBg = if (hasWallpaper) Color.Transparent else ui.feice.mochi.theme.MochiDefaults.groupedBackground()
+        val scaffoldBg = ochaScaffoldBackground()
         val normalTabColors = ui.feice.mochi.basic.MochiTabBarDefaults.colors()
         val dragTabColors = ui.feice.mochi.basic.MochiTabBarDefaults.colors(
             indicator = Color.Transparent,
@@ -170,8 +169,8 @@ fun OchaApp(
                     route == "home" -> {
                         val isShelfDragging = dragBridge.isDragging && tabState.selectedIndex == 0
                         val curMaterials = ui.feice.mochi.theme.MochiTheme.materials
-                        val scopedMaterials = remember(curMaterials, isShelfDragging) {
-                            if (isShelfDragging) {
+                        val scopedMaterials = remember(curMaterials, isShelfDragging, hasWallpaper) {
+                            if (isShelfDragging && !hasWallpaper) {
                                 curMaterials.copy(bar = curMaterials.bar?.copy(adaptive = false))
                             } else {
                                 curMaterials
@@ -182,7 +181,7 @@ fun OchaApp(
                                 items = tabs,
                                 state = tabState,
                                 colors = if (isShelfDragging) dragTabColors else normalTabColors,
-                                background = if (hasWallpaper) ui.feice.mochi.theme.MochiTheme.colorScheme.background.copy(alpha = 0.01f) else pageBg,
+                                background = scaffoldBg,
                                 collapseOnScroll = true,
                                 swipeBetweenTabs = true,
                             ) { index ->
@@ -193,7 +192,7 @@ fun OchaApp(
                                         toast = toast,
                                         dragBridge = dragBridge,
                                         onImport = { importerSheet.show() },
-                                        onOpen = { openRuntime(it, StageMode.PLAY) },
+                                        onOpen = { openRuntime(it) },
                                         onOpenSettings = { nav.push("container/${it.id}") },
                                         onOpenWorkshop = { tabState.select(2) },
                                     )
@@ -308,11 +307,10 @@ fun OchaApp(
 
             // Full-screen runtime sits above MochiNavHost so exiting a landscape game
             // never plays a squished horizontal slide animation during rotation.
-            activeRuntime?.let { (item, mode) ->
+            activeRuntime?.let { item ->
                 RuntimeScreen(
                     store = store,
                     container = item,
-                    mode = mode,
                     toast = toast,
                     onExit = { activeRuntime = null },
                 )
@@ -367,6 +365,7 @@ private fun OchaSubPageSurface(
                 blurDp = store.backgroundBlur,
                 accent = store.accent.primary,
                 isDark = isDark,
+                allowVideo = false,
             )
         }
         content()

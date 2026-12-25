@@ -287,9 +287,6 @@ class ReleaseClient {
             throw lastError ?: IOException("无法同步工坊索引")
         }
 
-    suspend fun readIndex(uri: URI, policy: Channel, preferredMirrorId: String? = null): List<StorePlugin> =
-        readIndexRaw(uri, policy, preferredMirrorId).second
-
     private suspend fun <T> raceFirstSuccess(
         sources: List<MirrorSource>,
         timeoutMs: Int,

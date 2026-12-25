@@ -108,7 +108,7 @@ import ui.feice.mochi.navigation.MochiLargeTitleScaffold
 import ui.feice.mochi.shape.MochiRoundedRectangle
 import ui.feice.mochi.theme.MochiTheme
 
-enum class ShelfDropZone { SETTINGS, UNGROUP, DELETE }
+enum class ShelfDropZone { SETTINGS, DELETE }
 
 class ShelfDragBridge {
     var isDragging by mutableStateOf(false)
@@ -368,11 +368,6 @@ fun LibraryScreen(
                 store.haptic(view)
                 onOpenSettings(item)
             }
-            zone == ShelfDropZone.UNGROUP -> {
-                store.haptic(view)
-                store.moveContainersToGroup(setOf(item.id), null)
-                toast.show("已移出分组")
-            }
             zone == ShelfDropZone.DELETE -> {
                 store.haptic(view, strong = true)
                 pendingDeleteItem = item
@@ -416,20 +411,33 @@ fun LibraryScreen(
 
     val inGroup = store.currentGroup != null
     val title = store.currentGroup ?: "容器"
+    val items = remember(store.containers.toList(), store.currentGroup, store.sort, query) {
+        store.sortedContainers(
+            filterGroup = if (query.isNotBlank()) null else store.currentGroup,
+            query = query,
+        )
+    }
     val subtitleText = when {
         batchMode -> null
-        inGroup -> "${store.sortedContainers(filterGroup = store.currentGroup).size} 部"
+        inGroup -> "${items.size} 部"
         else -> null
     }
     val hasContainers = store.containers.isNotEmpty()
     val showSearch = !batchMode && store.containers.size > 1
     val showControls = hasContainers && query.isBlank() && !inGroup && !batchMode &&
         (store.containers.size > 1 || store.groups.isNotEmpty())
-    val items = store.sortedContainers(
-        filterGroup = if (query.isNotBlank()) null else store.currentGroup,
-        query = query,
-    )
     val showFolders = showControls && store.section == OchaStore.FOLDERS
+
+    // Keep hit-test bounds tidy whenever visible items or folders change
+    LaunchedEffect(items, showFolders) {
+        if (showFolders) {
+            cardBounds.clear()
+        } else {
+            val activeIds = items.mapTo(HashSet(items.size)) { it.id }
+            cardBounds.keys.retainAll(activeIds)
+            folderBounds.clear()
+        }
+    }
 
     val moreMenuItems = remember(store.sort) {
         persistentListOf(
@@ -849,68 +857,24 @@ fun LibraryScreen(
         }
     }
 
-    // Floating ghost poster card following the finger (with smooth lift spring)
-    val activeDrag = draggingItem
-    if (activeDrag != null) {
-        val overTarget = dragBridge.hoveredZone != null || hoveredNewGroupSlot || hoveredFolderName != null
-        val targetScale = if (overTarget) 0.56f else (1f - 0.08f * liftAnim.value)
-        val ghostScale by animateFloatAsState(
-            targetScale,
-            animationSpec = spring(dampingRatio = 0.72f, stiffness = 460f),
-            label = "ghostScale",
-        )
-        val ghostAlpha by animateFloatAsState(
-            if (overTarget) 0.72f else 0.98f,
-            animationSpec = spring(stiffness = 500f),
-            label = "ghostAlpha",
-        )
-        val ghostElevation = (6f + 16f * liftAnim.value).dp
-        val widthDp = with(density) { dragCardSize.width.toDp().coerceAtLeast(120.dp) }
-        val offsetX = (dragRootPos.x - overlayOrigin.x - dragGrabOffset.x).roundToInt()
-        val offsetY = (dragRootPos.y - overlayOrigin.y - dragGrabOffset.y).roundToInt()
-        val ghostShape = MochiRoundedRectangle(20.dp)
-        Box(
-            Modifier
-                .zIndex(20f)
-                .offset { IntOffset(offsetX, offsetY) }
-                .width(widthDp)
-                .graphicsLayer {
-                    scaleX = ghostScale
-                    scaleY = ghostScale
-                    alpha = ghostAlpha
-                },
-        ) {
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(0.72f)
-                    .shadow(
-                        ghostElevation,
-                        ghostShape,
-                        ambientColor = Color.Black.copy(alpha = 0.22f),
-                        spotColor = Color.Black.copy(alpha = 0.22f),
-                    )
-                    .clip(ghostShape),
-            ) {
-                CoverArtwork(activeDrag, Modifier.fillMaxSize(), cornerRadius = 20.dp)
-                if (hoveredMergeTargetId != null) {
-                    Box(
-                        Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(bottom = 10.dp)
-                            .background(Color.Black.copy(alpha = 0.62f), ui.feice.mochi.shape.MochiCapsule)
-                            .padding(horizontal = 10.dp, vertical = 4.dp),
-                    ) {
-                        Text("放入分组", style = MochiTheme.textStyles.labelSmall, color = Color.White)
-                    }
-                }
-            }
-        }
-    }
+    // Floating ghost poster card isolated in its own composable so dragRootPos only recomposes the ghost
+    DragGhostOverlay(
+        activeDrag = draggingItem,
+        overTarget = dragBridge.hoveredZone != null || hoveredNewGroupSlot || hoveredFolderName != null,
+        showMergeBadge = hoveredMergeTargetId != null,
+        liftProgress = liftAnim.value,
+        cardSize = dragCardSize,
+        offsetProvider = {
+            IntOffset(
+                (dragRootPos.x - overlayOrigin.x - dragGrabOffset.x).roundToInt(),
+                (dragRootPos.y - overlayOrigin.y - dragGrabOffset.y).roundToInt(),
+            )
+        },
+    )
 
     // Smooth spring snap-back animation after releasing on the shelf
     val settling = settlingItem
-    if (settling != null && activeDrag == null) {
+    if (settling != null && draggingItem == null) {
         val widthDp = with(density) { settleSize.value.width.toDp().coerceAtLeast(120.dp) }
         val ghostShape = MochiRoundedRectangle(20.dp)
         Box(
@@ -1249,21 +1213,32 @@ private fun AddShelfSlotCard(
     modifier: Modifier = Modifier,
 ) {
     val cs = MochiTheme.colorScheme
+    val hasWallpaper = dev.ocha.ui.theme.LocalHasWallpaper.current
     val shape = MochiRoundedRectangle(20.dp)
-    // Matches the active liquid-glass tab indicator (soft translucent tint, never flat solid green!)
     val cardBg by animateColorAsState(
         when {
-            isDragMode && hovered -> if (cs.isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.08f)
+            isDragMode && hovered -> if (cs.isDark) Color.White.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.78f)
+            hasWallpaper && cs.isDark -> Color(0xFF1A1C24).copy(alpha = 0.56f)
+            hasWallpaper -> Color.White.copy(alpha = 0.54f)
             cs.isDark -> cs.surfaceContainerHigh.copy(alpha = 0.55f)
             else -> Color(0xFFE7E7EC).copy(alpha = 0.72f)
         },
         label = "slotBg",
     )
+    val borderColor by animateColorAsState(
+        when {
+            isDragMode && hovered -> cs.primary.copy(alpha = 0.45f)
+            hasWallpaper && cs.isDark -> Color.White.copy(alpha = 0.14f)
+            hasWallpaper -> Color.White.copy(alpha = 0.68f)
+            else -> Color.Transparent
+        },
+        label = "slotBorder",
+    )
     val badgeBg by animateColorAsState(
         when {
-            isDragMode && hovered -> if (cs.isDark) Color.White.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.94f)
-            cs.isDark -> cs.surface.copy(alpha = 0.5f)
-            else -> Color.White.copy(alpha = 0.82f)
+            isDragMode && hovered -> if (cs.isDark) Color.White.copy(alpha = 0.24f) else Color.White
+            cs.isDark -> cs.surface.copy(alpha = 0.65f)
+            else -> Color.White.copy(alpha = 0.88f)
         },
         label = "slotBadge",
     )
@@ -1287,6 +1262,7 @@ private fun AddShelfSlotCard(
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .clip(shape)
             .background(cardBg, shape)
+            .border(0.75.dp, borderColor, shape)
             .clickable(enabled = !isDragMode, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -1332,6 +1308,70 @@ private fun AddShelfSlotCard(
                 style = MochiTheme.textStyles.footnote.copy(fontWeight = FontWeight.Medium),
                 color = fg,
             )
+        }
+    }
+}
+
+@Composable
+private fun DragGhostOverlay(
+    activeDrag: OchaContainer?,
+    overTarget: Boolean,
+    showMergeBadge: Boolean,
+    liftProgress: Float,
+    cardSize: IntSize,
+    offsetProvider: () -> IntOffset,
+) {
+    if (activeDrag == null) return
+    val density = LocalDensity.current
+    val targetScale = if (overTarget) 0.56f else (1f - 0.08f * liftProgress)
+    val ghostScale by animateFloatAsState(
+        targetScale,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 460f),
+        label = "ghostScale",
+    )
+    val ghostAlpha by animateFloatAsState(
+        if (overTarget) 0.72f else 0.98f,
+        animationSpec = spring(stiffness = 500f),
+        label = "ghostAlpha",
+    )
+    val ghostElevation = (6f + 16f * liftProgress).dp
+    val widthDp = with(density) { cardSize.width.toDp().coerceAtLeast(120.dp) }
+    val ghostShape = MochiRoundedRectangle(20.dp)
+    Box(
+        Modifier
+            .zIndex(20f)
+            .offset { offsetProvider() }
+            .width(widthDp)
+            .graphicsLayer {
+                scaleX = ghostScale
+                scaleY = ghostScale
+                alpha = ghostAlpha
+            },
+    ) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(0.72f)
+                .shadow(
+                    ghostElevation,
+                    ghostShape,
+                    ambientColor = Color.Black.copy(alpha = 0.22f),
+                    spotColor = Color.Black.copy(alpha = 0.22f),
+                )
+                .clip(ghostShape),
+        ) {
+            CoverArtwork(activeDrag, Modifier.fillMaxSize(), cornerRadius = 20.dp)
+            if (showMergeBadge) {
+                Box(
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 10.dp)
+                        .background(Color.Black.copy(alpha = 0.62f), ui.feice.mochi.shape.MochiCapsule)
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                ) {
+                    Text("放入分组", style = MochiTheme.textStyles.labelSmall, color = Color.White)
+                }
+            }
         }
     }
 }
