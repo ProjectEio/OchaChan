@@ -1,6 +1,5 @@
 package dev.ocha.ui.theme
 
-import android.graphics.BitmapFactory
 import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Build
@@ -17,18 +16,17 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
@@ -36,8 +34,6 @@ import androidx.compose.ui.viewinterop.AndroidView
 import dev.ocha.core.OchaBackgroundType
 import dev.ocha.core.OchaStore
 import dev.ocha.core.ThemeMode
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import ui.feice.mochi.effect.overscroll.ProvideMochiOverscroll
 import ui.feice.mochi.icons.MochiLucide
 import ui.feice.mochi.ios.IosPalette
@@ -46,11 +42,18 @@ import ui.feice.mochi.ios.iosColorScheme
 import ui.feice.mochi.ios.iosControlPalette
 import ui.feice.mochi.ios.iosMaterials
 import ui.feice.mochi.theme.LocalMochiControlPalette
+import ui.feice.mochi.theme.MochiDefaults
 import ui.feice.mochi.theme.MochiGlassDefaults
 import ui.feice.mochi.theme.MochiTheme
 import ui.feice.mochi.theme.ProvideMochiIcons
 import ui.feice.mochi.theme.animateMochiColorScheme
 import java.io.File
+
+val LocalHasWallpaper = staticCompositionLocalOf { false }
+
+@Composable
+fun ochaScaffoldBackground(): Color =
+    if (LocalHasWallpaper.current) Color.Transparent else MochiDefaults.groupedBackground()
 
 /**
  * Bespoke Ocha Chan design system built on mochi-compose's AGSL liquid glass engine
@@ -72,10 +75,16 @@ fun OchaIosTheme(
     val effectiveAccent = if (isDark) lerp(accent, Color.White, 0.24f) else accent
 
     // Soft washi-pearl light canvas & deep plum-obsidian dark canvas matching ocha_app_icon
+    val hasWallpaper = store.backgroundPath != null && store.backgroundType != null
     val lightCanvas = Color(0xFFF3F3F5)
-    val lightCard = Color(0xFFFCFCFD)
+    val lightCard = if (hasWallpaper) Color(0xE8FFFFFF) else Color(0xFFFCFCFD)
     val darkCanvas = if (store.pureBlackDark) Color(0xFF0A0A0D) else Color(0xFF141418)
-    val darkCard = if (store.pureBlackDark) Color(0xFF17171B) else Color(0xFF1E1E24)
+    val darkCard = when {
+        hasWallpaper && store.pureBlackDark -> Color(0xDC15161B)
+        hasWallpaper -> Color(0xE01C1E26)
+        store.pureBlackDark -> Color(0xFF17171B)
+        else -> Color(0xFF1E1E24)
+    }
 
     val basePalette = remember(isDark, store.pureBlackDark, effectiveAccent) {
         IosPalette.of(isDark = isDark, highContrast = false, elevated = false, pureBlackDark = store.pureBlackDark)
@@ -85,7 +94,7 @@ fun OchaIosTheme(
             )
     }
 
-    val scheme = remember(isDark, store.pureBlackDark, effectiveAccent) {
+    val scheme = remember(isDark, store.pureBlackDark, effectiveAccent, hasWallpaper) {
         val base = iosColorScheme(isDark = isDark, highContrast = false, pureBlackDark = store.pureBlackDark)
         val ink = if (isDark) Color(0xFFF2F2F5) else Color(0xFF21222A)
         val secondaryInk = if (isDark) Color(0xFF9A9CA6) else Color(0xFF6B6E78)
@@ -120,17 +129,25 @@ fun OchaIosTheme(
         )
     }
 
-    val materials = remember(store.glassEnabled, store.blurEnabled) {
-        iosMaterials(
+    val materials = remember(store.glassEnabled, store.blurEnabled, hasWallpaper) {
+        val base = iosMaterials(
             glass = store.glassEnabled,
             blur = store.blurEnabled,
-            glassMaterial = MochiGlassDefaults.Regular,
+            glassMaterial = MochiGlassDefaults.Regular.copy(adaptive = !hasWallpaper),
         )
+        if (hasWallpaper) {
+            base.copy(
+                bar = base.bar?.copy(adaptive = false),
+            )
+        } else {
+            base
+        }
     }
 
     CompositionLocalProvider(
         LocalMochiControlPalette provides controlPalette,
         LocalIosPalette provides basePalette,
+        LocalHasWallpaper provides hasWallpaper,
     ) {
         MochiTheme(
             colors = animateMochiColorScheme(scheme),
@@ -183,14 +200,14 @@ fun OchaWallpaperLayer(
     backgroundPath: String?,
     backgroundType: OchaBackgroundType?,
     opacity: Float,
-    blurDp: Float = 18f,
+    blurDp: Float = 10f,
     accent: Color,
     isDark: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val clampedOpacity = opacity.coerceIn(0.1f, 1f)
     val clampedBlur = blurDp.coerceIn(0f, 40f)
-    Box(modifier.fillMaxSize()) {
+    Box(modifier.fillMaxSize().clipToBounds()) {
         OchaAmbientCanvas(accent = accent, isDark = isDark)
         if (backgroundPath != null && backgroundType != null) {
             val blurMod = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && clampedBlur > 0.5f) {
@@ -199,30 +216,23 @@ fun OchaWallpaperLayer(
                 Modifier
             }
             if (backgroundType == OchaBackgroundType.IMAGE) {
-                var bitmap by remember(backgroundPath) { mutableStateOf<ImageBitmap?>(null) }
-                LaunchedEffect(backgroundPath) {
-                    bitmap = withContext(Dispatchers.IO) {
-                        runCatching {
-                            val file = File(backgroundPath)
-                            if (file.isFile) BitmapFactory.decodeFile(file.absolutePath)?.asImageBitmap() else null
-                        }.getOrNull()
-                    }
-                }
+                // Downsample huge wallpapers slightly when blurred for silky 120fps rendering
+                val maxDim = if (clampedBlur >= 6f) 720 else 1440
+                val bitmap = dev.ocha.ui.components.rememberFileBitmap(backgroundPath, maxDimPx = maxDim)
                 bitmap?.let {
                     Image(
                         bitmap = it,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
-                        alpha = clampedOpacity,
                         modifier = Modifier.fillMaxSize().then(blurMod),
                     )
                 }
             } else {
-                VideoBackground(path = backgroundPath, opacity = clampedOpacity, blurDp = clampedBlur)
+                VideoBackground(path = backgroundPath, opacity = 1f, blurDp = clampedBlur)
             }
-            // Adaptive soft veil ensures crisp typography regardless of wallpaper brightness
-            val veilColor = if (isDark) Color(0xFF0E0F14) else Color(0xFFF6F6F9)
-            val veilAlpha = ((1f - clampedOpacity) * 0.55f + 0.16f).coerceIn(0.12f, 0.72f)
+            // Calm atmospheric veil keeps wallpaper vibrant while guaranteeing readable text over dark/bright patches
+            val veilColor = if (isDark) Color(0xFF0C0D12) else Color(0xFFF4F4F7)
+            val veilAlpha = ((1f - clampedOpacity) * 0.58f + 0.28f).coerceIn(0.28f, 0.88f)
             Box(Modifier.fillMaxSize().background(veilColor.copy(alpha = veilAlpha)))
         }
     }

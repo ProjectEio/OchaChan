@@ -106,6 +106,7 @@ fun SettingsScreen(
 
     MochiLargeTitleScaffold(
         title = "设置",
+        background = dev.ocha.ui.theme.ochaScaffoldBackground(),
         contentSpacing = 20.dp,
     ) {
         // 1. Calm Ocha Identity Banner (matches the About sheet aesthetic)
@@ -467,6 +468,7 @@ private fun BentoToggleTile(
     Box(
         modifier = modifier
             .clip(shape)
+            .background(cs.surface.copy(alpha = if (isDark) 0.82f else 0.88f), shape)
             .background(bg, shape)
             .border(0.6.dp, border, shape)
             .clickable(onClick = onClick)

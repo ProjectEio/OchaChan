@@ -133,6 +133,7 @@ fun ContainerSettingsScreen(
 
     MochiCompactTitleScaffold(
         title = "游戏设置",
+        background = dev.ocha.ui.theme.ochaScaffoldBackground(),
         navigationIcon = {
             MochiBackButton(onClick = { if (isDirty) showSavePrompt = true else onBack() })
         },

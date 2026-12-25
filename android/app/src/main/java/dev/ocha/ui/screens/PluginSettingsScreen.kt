@@ -61,6 +61,7 @@ fun PluginSettingsScreen(
 
     MochiCompactTitleScaffold(
         title = "插件设置",
+        background = dev.ocha.ui.theme.ochaScaffoldBackground(),
         navigationIcon = { MochiBackButton(onClick = onBack) },
     ) {
         MochiListSection {

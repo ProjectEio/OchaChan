@@ -225,17 +225,19 @@ fun OchaApp(
                         val id = route.removePrefix("container/")
                         val item = store.containers.firstOrNull { it.id == id }
                         if (item != null) {
-                            ContainerSettingsScreen(
-                                store = store,
-                                initialItem = item,
-                                pickers = pickers,
-                                toast = toast,
-                                onBack = { nav.pop() },
-                                onOpenStorage = { nav.push("storage/$id") },
-                                onEditControls = { profile, onSaved ->
-                                    activeControlsEditor = profile to onSaved
-                                },
-                            )
+                            OchaSubPageSurface(store, isDark) {
+                                ContainerSettingsScreen(
+                                    store = store,
+                                    initialItem = item,
+                                    pickers = pickers,
+                                    toast = toast,
+                                    onBack = { nav.pop() },
+                                    onOpenStorage = { nav.push("storage/$id") },
+                                    onEditControls = { profile, onSaved ->
+                                        activeControlsEditor = profile to onSaved
+                                    },
+                                )
+                            }
                         } else {
                             LaunchedEffect(Unit) { nav.pop() }
                         }
@@ -243,41 +245,49 @@ fun OchaApp(
 
                     route.startsWith("storage/") -> {
                         val id = route.removePrefix("storage/")
-                        ContainerStorageScreen(
-                            store = store,
-                            containerId = id,
-                            toast = toast,
-                            onBack = { nav.pop() },
-                        )
+                        OchaSubPageSurface(store, isDark) {
+                            ContainerStorageScreen(
+                                store = store,
+                                containerId = id,
+                                toast = toast,
+                                onBack = { nav.pop() },
+                            )
+                        }
                     }
 
                     route.startsWith("plugin/") -> {
                         val id = route.removePrefix("plugin/")
                         val plugin = store.available.firstOrNull { it.id == id }
                         if (plugin != null) {
-                            PluginSettingsScreen(
-                                store = store,
-                                plugin = plugin,
-                                toast = toast,
-                                onBack = { nav.pop() },
-                            )
+                            OchaSubPageSurface(store, isDark) {
+                                PluginSettingsScreen(
+                                    store = store,
+                                    plugin = plugin,
+                                    toast = toast,
+                                    onBack = { nav.pop() },
+                                )
+                            }
                         } else {
                             LaunchedEffect(Unit) { nav.pop() }
                         }
                     }
 
-                    route == "settings/background" -> BackgroundSettingsScreen(
-                        store = store,
-                        pickers = pickers,
-                        toast = toast,
-                        onBack = { nav.pop() },
-                    )
+                    route == "settings/background" -> OchaSubPageSurface(store, isDark) {
+                        BackgroundSettingsScreen(
+                            store = store,
+                            pickers = pickers,
+                            toast = toast,
+                            onBack = { nav.pop() },
+                        )
+                    }
 
-                    route == "settings/cover" -> CoverSettingsScreen(
-                        store = store,
-                        toast = toast,
-                        onBack = { nav.pop() },
-                    )
+                    route == "settings/cover" -> OchaSubPageSurface(store, isDark) {
+                        CoverSettingsScreen(
+                            store = store,
+                            toast = toast,
+                            onBack = { nav.pop() },
+                        )
+                    }
                 }
             }
 
@@ -339,6 +349,27 @@ fun OchaApp(
 
             MochiToastHost(toast)
         }
+    }
+}
+
+@Composable
+private fun OchaSubPageSurface(
+    store: OchaStore,
+    isDark: Boolean,
+    content: @Composable () -> Unit,
+) {
+    Box(Modifier.fillMaxSize()) {
+        if (store.backgroundPath != null && store.backgroundType != null) {
+            OchaWallpaperLayer(
+                backgroundPath = store.backgroundPath,
+                backgroundType = store.backgroundType,
+                opacity = store.backgroundOpacity,
+                blurDp = store.backgroundBlur,
+                accent = store.accent.primary,
+                isDark = isDark,
+            )
+        }
+        content()
     }
 }
 

@@ -94,6 +94,7 @@ fun PluginsScreen(
 
     MochiLargeTitleScaffold(
         title = "插件",
+        background = dev.ocha.ui.theme.ochaScaffoldBackground(),
         actions = {
             MochiBarIconButton(
                 onClick = { installFromPicker() },

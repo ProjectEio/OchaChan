@@ -190,6 +190,7 @@ fun ContainerStorageScreen(
 
     MochiCompactTitleScaffold(
         title = "存储文件",
+        background = dev.ocha.ui.theme.ochaScaffoldBackground(),
         navigationIcon = {
             MochiBackButton(
                 onClick = {

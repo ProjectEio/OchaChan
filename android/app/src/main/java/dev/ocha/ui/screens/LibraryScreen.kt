@@ -519,6 +519,7 @@ fun LibraryScreen(
     MochiLargeTitleScaffold(
         title = if (batchMode) "已选 ${selectedIds.size}" else title,
         subtitle = subtitleText,
+        background = dev.ocha.ui.theme.ochaScaffoldBackground(),
         navigationIcon = when {
             batchMode -> {
                 {

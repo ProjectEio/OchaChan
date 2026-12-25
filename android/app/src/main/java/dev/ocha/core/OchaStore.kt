@@ -87,9 +87,9 @@ class OchaStore(val context: Context) {
         private set
     var backgroundType by mutableStateOf<OchaBackgroundType?>(null)
         private set
-    var backgroundOpacity by mutableFloatStateOf(0.45f)
+    var backgroundOpacity by mutableFloatStateOf(0.72f)
         private set
-    var backgroundBlur by mutableFloatStateOf(18f)
+    var backgroundBlur by mutableFloatStateOf(10f)
         private set
 
     var version by mutableStateOf(0)

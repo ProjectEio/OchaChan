@@ -89,13 +89,17 @@ fun BackgroundSettingsScreen(
     val scope = rememberCoroutineScope()
     val cs = MochiTheme.colorScheme
     val isDark = cs.isDark
-    val bgBmp = rememberFileBitmap(if (store.backgroundType == OchaBackgroundType.IMAGE) store.backgroundPath else null)
+    val bgBmp = rememberFileBitmap(
+        path = if (store.backgroundType == OchaBackgroundType.IMAGE) store.backgroundPath else null,
+        maxDimPx = 420,
+    )
     val hasCustom = store.backgroundPath != null
-    val veilColor = if (isDark) Color(0xFF0E0F14) else Color(0xFFF6F6F9)
-    val veilAlpha = ((1f - store.backgroundOpacity) * 0.55f + 0.16f).coerceIn(0.12f, 0.72f)
+    val veilColor = if (isDark) Color(0xFF0C0D12) else Color(0xFFF4F4F7)
+    val veilAlpha = ((1f - store.backgroundOpacity.coerceIn(0.1f, 1f)) * 0.58f + 0.28f).coerceIn(0.28f, 0.88f)
 
     MochiCompactTitleScaffold(
         title = "界面背景",
+        background = dev.ocha.ui.theme.ochaScaffoldBackground(),
         navigationIcon = { MochiBackButton(onClick = onBack) },
         actions = {
             if (hasCustom) {
@@ -135,7 +139,6 @@ fun BackgroundSettingsScreen(
                             bitmap = bgBmp,
                             contentDescription = "背景预览",
                             contentScale = ContentScale.Crop,
-                            alpha = store.backgroundOpacity.coerceIn(0.1f, 1f),
                             modifier = Modifier
                                 .fillMaxSize()
                                 .then(
@@ -144,7 +147,9 @@ fun BackgroundSettingsScreen(
                                     } else Modifier,
                                 ),
                         )
-                        Box(Modifier.fillMaxSize().background(veilColor.copy(alpha = veilAlpha)))
+                        if (veilAlpha > 0.01f) {
+                            Box(Modifier.fillMaxSize().background(veilColor.copy(alpha = veilAlpha)))
+                        }
                     }
                     store.backgroundType == OchaBackgroundType.VIDEO -> {
                         Box(
@@ -337,6 +342,7 @@ fun CoverSettingsScreen(
 
     MochiCompactTitleScaffold(
         title = "游戏封面",
+        background = dev.ocha.ui.theme.ochaScaffoldBackground(),
         navigationIcon = { MochiBackButton(onClick = onBack) },
     ) {
         MochiListSection(footer = "自动拉取仅请求所选地址本身，不会附加游戏 ID 或名称。") {

@@ -66,20 +66,33 @@ private val bitmapCache = object : LinkedHashMap<String, ImageBitmap>(32, 0.75f,
 }
 
 @Composable
-fun rememberFileBitmap(path: String?): ImageBitmap? {
-    var bmp by remember(path) { mutableStateOf(path?.let { synchronized(bitmapCache) { bitmapCache[it] } }) }
-    LaunchedEffect(path) {
-        if (path == null) { bmp = null; return@LaunchedEffect }
-        val cached = synchronized(bitmapCache) { bitmapCache[path] }
+fun rememberFileBitmap(path: String?, maxDimPx: Int = 0): ImageBitmap? {
+    val key = if (path == null) null else if (maxDimPx > 0) "$path@$maxDimPx" else path
+    var bmp by remember(key) { mutableStateOf(key?.let { synchronized(bitmapCache) { bitmapCache[it] } }) }
+    LaunchedEffect(key) {
+        if (path == null || key == null) { bmp = null; return@LaunchedEffect }
+        val cached = synchronized(bitmapCache) { bitmapCache[key] }
         if (cached != null) { bmp = cached; return@LaunchedEffect }
         val loaded = withContext(Dispatchers.IO) {
             runCatching {
                 val f = File(path)
                 if (!f.isFile) null
-                else BitmapFactory.decodeFile(f.absolutePath)?.asImageBitmap()
+                else if (maxDimPx > 0) {
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeFile(f.absolutePath, bounds)
+                    var sample = 1
+                    val maxSide = maxOf(bounds.outWidth, bounds.outHeight)
+                    while (maxSide / (sample * 2) >= maxDimPx) sample *= 2
+                    BitmapFactory.decodeFile(
+                        f.absolutePath,
+                        BitmapFactory.Options().apply { inSampleSize = sample },
+                    )?.asImageBitmap()
+                } else {
+                    BitmapFactory.decodeFile(f.absolutePath)?.asImageBitmap()
+                }
             }.getOrNull()
         }
-        if (loaded != null) synchronized(bitmapCache) { bitmapCache[path] = loaded }
+        if (loaded != null) synchronized(bitmapCache) { bitmapCache[key] = loaded }
         bmp = loaded
     }
     return bmp

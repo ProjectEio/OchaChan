@@ -109,6 +109,7 @@ fun WorkshopScreen(
     MochiLargeTitleScaffold(
         title = "工坊",
         subtitle = store.updates.lastSyncedAt.takeIf { it > 0L }?.let { "${formatSyncTime(it)} 更新" },
+        background = dev.ocha.ui.theme.ochaScaffoldBackground(),
         actions = {
             MochiBarIconButton(
                 onClick = { scope.launch { sync() } },
