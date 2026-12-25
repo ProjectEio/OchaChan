@@ -22,14 +22,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import dev.ocha.core.OchaBackgroundType
 import dev.ocha.core.OchaStore
@@ -138,10 +136,15 @@ fun OchaIosTheme(
     }
 
     // Override control palette so switches use calm Ocha accent (NOT neon green!)
-    val controlPalette = remember(isDark, effectiveAccent) {
+    val controlPalette = remember(isDark, effectiveAccent, hasWallpaper) {
         iosControlPalette(isDark = isDark, highContrast = false).copy(
             switchTrack = effectiveAccent,
-            inactiveTrack = if (isDark) Color(0xFF2D2E35) else Color(0xFFE2E3E7),
+            inactiveTrack = when {
+                isDark && hasWallpaper -> Color(0xFF353742)
+                isDark -> Color(0xFF2D2E35)
+                hasWallpaper -> Color(0xFFCFD3DC)
+                else -> Color(0xFFE2E3E7)
+            },
             listDivider = if (isDark) Color(0x1FFFFFFF) else Color(0x1221222A),
             listChevron = if (isDark) Color(0x48FFFFFF) else Color(0x4021222A),
             tabSelected = effectiveAccent,
@@ -244,19 +247,13 @@ fun OchaWallpaperLayer(
         if (backgroundPath != null && backgroundType != null) {
             if (backgroundType == OchaBackgroundType.IMAGE) {
                 OchaAmbientCanvas(accent = accent, isDark = isDark)
-                val blurMod = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && clampedBlur > 0.5f) {
-                    Modifier.blur(clampedBlur.dp)
-                } else {
-                    Modifier
-                }
-                val maxDim = if (clampedBlur >= 6f) 720 else 1440
-                val bitmap = dev.ocha.ui.components.rememberFileBitmap(backgroundPath, maxDimPx = maxDim)
+                val bitmap = dev.ocha.ui.components.rememberBlurredFileBitmap(backgroundPath, clampedBlur)
                 bitmap?.let {
                     Image(
                         bitmap = it,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize().then(blurMod),
+                        modifier = Modifier.fillMaxSize(),
                     )
                 }
                 Box(Modifier.fillMaxSize().background(veilColor.copy(alpha = ochaWallpaperVeilAlpha(opacity))))

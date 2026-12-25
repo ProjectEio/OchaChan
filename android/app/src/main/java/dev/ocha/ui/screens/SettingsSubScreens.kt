@@ -1,7 +1,6 @@
 package dev.ocha.ui.screens
 
 import android.app.Activity
-import android.os.Build
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -31,7 +30,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
@@ -49,7 +47,7 @@ import dev.ocha.core.parseCoverUrl
 import dev.ocha.ui.OchaPickers
 import dev.ocha.ui.components.OchaGlyph
 import dev.ocha.ui.components.formatBytes
-import dev.ocha.ui.components.rememberFileBitmap
+import dev.ocha.ui.components.rememberBlurredFileBitmap
 import dev.ocha.ui.theme.ochaWallpaperVeilAlpha
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.delay
@@ -93,11 +91,10 @@ fun BackgroundSettingsScreen(
     val scope = rememberCoroutineScope()
     val cs = MochiTheme.colorScheme
     val isDark = cs.isDark
-    // Reuse the exact same downsampled bitmap cache key as OchaWallpaperLayer (0ms instant hit!)
-    val cacheDim = if (store.backgroundBlur >= 6f) 720 else 1440
-    val bgBmp = rememberFileBitmap(
+    // Shares the exact pre-blurred bitmap cache entry with OchaWallpaperLayer (0ms hit, zero GPU blur hitch!)
+    val bgBmp = rememberBlurredFileBitmap(
         path = if (store.backgroundType == OchaBackgroundType.IMAGE) store.backgroundPath else null,
-        maxDimPx = cacheDim,
+        blurDp = store.backgroundBlur,
     )
     val hasCustom = store.backgroundPath != null
     val veilColor = if (isDark) Color(0xFF0C0D12) else Color(0xFFF4F4F7)
@@ -155,13 +152,7 @@ fun BackgroundSettingsScreen(
                             bitmap = bgBmp,
                             contentDescription = "背景预览",
                             contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .then(
-                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && store.backgroundBlur > 0.5f) {
-                                        Modifier.blur((store.backgroundBlur * 0.45f).dp)
-                                    } else Modifier,
-                                ),
+                            modifier = Modifier.fillMaxSize(),
                         )
                         if (veilAlpha > 0.01f) {
                             Box(Modifier.fillMaxSize().background(veilColor.copy(alpha = veilAlpha)))

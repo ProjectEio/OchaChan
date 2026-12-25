@@ -155,18 +155,22 @@ fun OchaApp(
             selectedContent = Color.Transparent,
             content = Color.Transparent,
         )
-        Box(Modifier.fillMaxSize()) {
-            OchaWallpaperLayer(
-                backgroundPath = store.backgroundPath,
-                backgroundType = store.backgroundType,
-                opacity = store.backgroundOpacity,
-                blurDp = store.backgroundBlur,
-                accent = store.accent.primary,
-                isDark = isDark,
-            )
+        Box(Modifier.fillMaxSize().background(ui.feice.mochi.theme.MochiTheme.colorScheme.background)) {
+            // Only keep a single root video player behind MochiNavHost; image wallpapers render
+            // cleanly per-route from the 0ms pre-blurred cache so push/pop transitions never flash gray.
+            if (store.backgroundType == dev.ocha.core.OchaBackgroundType.VIDEO && store.backgroundPath != null) {
+                OchaWallpaperLayer(
+                    backgroundPath = store.backgroundPath,
+                    backgroundType = store.backgroundType,
+                    opacity = store.backgroundOpacity,
+                    blurDp = store.backgroundBlur,
+                    accent = store.accent.primary,
+                    isDark = isDark,
+                )
+            }
             MochiNavHost(nav) { route ->
                 when {
-                    route == "home" -> {
+                    route == "home" -> OchaSubPageSurface(store, isDark, isSubPage = false) {
                         val isShelfDragging = dragBridge.isDragging && tabState.selectedIndex == 0
                         val curMaterials = ui.feice.mochi.theme.MochiTheme.materials
                         val scopedMaterials = remember(curMaterials, isShelfDragging, hasWallpaper) {
@@ -354,19 +358,22 @@ fun OchaApp(
 private fun OchaSubPageSurface(
     store: OchaStore,
     isDark: Boolean,
+    isSubPage: Boolean = true,
     content: @Composable () -> Unit,
 ) {
     Box(Modifier.fillMaxSize()) {
         if (store.backgroundPath != null && store.backgroundType != null) {
-            OchaWallpaperLayer(
-                backgroundPath = store.backgroundPath,
-                backgroundType = store.backgroundType,
-                opacity = store.backgroundOpacity,
-                blurDp = store.backgroundBlur,
-                accent = store.accent.primary,
-                isDark = isDark,
-                allowVideo = false,
-            )
+            if (store.backgroundType == dev.ocha.core.OchaBackgroundType.IMAGE || isSubPage) {
+                OchaWallpaperLayer(
+                    backgroundPath = store.backgroundPath,
+                    backgroundType = store.backgroundType,
+                    opacity = store.backgroundOpacity,
+                    blurDp = store.backgroundBlur,
+                    accent = store.accent.primary,
+                    isDark = isDark,
+                    allowVideo = false,
+                )
+            }
         }
         content()
     }

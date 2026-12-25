@@ -74,28 +74,136 @@ fun rememberFileBitmap(path: String?, maxDimPx: Int = 0): ImageBitmap? {
         val cached = synchronized(bitmapCache) { bitmapCache[key] }
         if (cached != null) { bmp = cached; return@LaunchedEffect }
         val loaded = withContext(Dispatchers.IO) {
-            runCatching {
-                val f = File(path)
-                if (!f.isFile) null
-                else if (maxDimPx > 0) {
-                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                    BitmapFactory.decodeFile(f.absolutePath, bounds)
-                    var sample = 1
-                    val maxSide = maxOf(bounds.outWidth, bounds.outHeight)
-                    while (maxSide / (sample * 2) >= maxDimPx) sample *= 2
-                    BitmapFactory.decodeFile(
-                        f.absolutePath,
-                        BitmapFactory.Options().apply { inSampleSize = sample },
-                    )?.asImageBitmap()
-                } else {
-                    BitmapFactory.decodeFile(f.absolutePath)?.asImageBitmap()
-                }
-            }.getOrNull()
+            decodeSampledBitmap(path, maxDimPx)?.asImageBitmap()
         }
         if (loaded != null) synchronized(bitmapCache) { bitmapCache[key] = loaded }
         bmp = loaded
     }
     return bmp
+}
+
+/**
+ * Decodes and pre-blurs static image wallpapers off the main thread using a fast O(W*H)
+ * 3-pass separable box blur (Gaussian approximation) and caches the result.
+ * Eliminates expensive per-frame GPU RenderEffect blur passes and navigation FBO hitches.
+ */
+@Composable
+fun rememberBlurredFileBitmap(path: String?, blurDp: Float): ImageBitmap? {
+    val bucket = blurDp.coerceIn(0f, 40f).toInt()
+    val key = if (path == null) null else "$path@blur=$bucket"
+    var bmp by remember(path) {
+        mutableStateOf(key?.let { synchronized(bitmapCache) { bitmapCache[it] } })
+    }
+    LaunchedEffect(key) {
+        if (path == null || key == null) { bmp = null; return@LaunchedEffect }
+        val cached = synchronized(bitmapCache) { bitmapCache[key] }
+        if (cached != null) { bmp = cached; return@LaunchedEffect }
+        val loaded = withContext(Dispatchers.Default) {
+            runCatching {
+                val maxDim = when {
+                    bucket <= 0 -> 1440
+                    bucket < 6 -> 540
+                    else -> 360
+                }
+                val raw = decodeSampledBitmap(path, maxDim) ?: return@runCatching null
+                if (bucket <= 0) return@runCatching raw.asImageBitmap()
+                val radius = (bucket * (minOf(raw.width, raw.height) / 360f) * 0.78f).toInt().coerceIn(1, 36)
+                val blurred = fastGaussianBlur(raw, radius)
+                raw.recycle()
+                blurred.asImageBitmap()
+            }.getOrNull()
+        }
+        if (loaded != null) {
+            synchronized(bitmapCache) { bitmapCache[key] = loaded }
+            bmp = loaded
+        }
+    }
+    return bmp
+}
+
+private fun decodeSampledBitmap(path: String, maxDimPx: Int): android.graphics.Bitmap? = runCatching {
+    val f = File(path)
+    if (!f.isFile) return null
+    if (maxDimPx <= 0) return BitmapFactory.decodeFile(f.absolutePath)
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(f.absolutePath, bounds)
+    var sample = 1
+    val maxSide = maxOf(bounds.outWidth, bounds.outHeight)
+    while (maxSide / (sample * 2) >= maxDimPx) sample *= 2
+    val decoded = BitmapFactory.decodeFile(
+        f.absolutePath,
+        BitmapFactory.Options().apply { inSampleSize = sample },
+    ) ?: return null
+    val curMax = maxOf(decoded.width, decoded.height)
+    if (curMax > maxDimPx) {
+        val factor = maxDimPx.toFloat() / curMax.toFloat()
+        val scaled = android.graphics.Bitmap.createScaledBitmap(
+            decoded,
+            (decoded.width * factor).toInt().coerceAtLeast(1),
+            (decoded.height * factor).toInt().coerceAtLeast(1),
+            true,
+        )
+        if (scaled !== decoded) decoded.recycle()
+        scaled
+    } else {
+        decoded
+    }
+}.getOrNull()
+
+private fun fastGaussianBlur(src: android.graphics.Bitmap, radius: Int): android.graphics.Bitmap {
+    val w = src.width
+    val h = src.height
+    val pixels = IntArray(w * h)
+    src.getPixels(pixels, 0, w, 0, 0, w, h)
+    val tmp = IntArray(w * h)
+    val div = radius * 2 + 1
+    val rMax = w - 1
+    val cMax = h - 1
+
+    repeat(3) {
+        // Horizontal pass
+        for (y in 0 until h) {
+            val row = y * w
+            var sr = 0
+            var sg = 0
+            var sb = 0
+            for (i in -radius..radius) {
+                val p = pixels[row + i.coerceIn(0, rMax)]
+                sr += (p ushr 16) and 0xFF
+                sg += (p ushr 8) and 0xFF
+                sb += p and 0xFF
+            }
+            for (x in 0 until w) {
+                tmp[row + x] = (0xFF shl 24) or ((sr / div) shl 16) or ((sg / div) shl 8) or (sb / div)
+                val add = pixels[row + (x + radius + 1).coerceAtMost(rMax)]
+                val sub = pixels[row + (x - radius).coerceAtLeast(0)]
+                sr += ((add ushr 16) and 0xFF) - ((sub ushr 16) and 0xFF)
+                sg += ((add ushr 8) and 0xFF) - ((sub ushr 8) and 0xFF)
+                sb += (add and 0xFF) - (sub and 0xFF)
+            }
+        }
+        // Vertical pass
+        for (x in 0 until w) {
+            var sr = 0
+            var sg = 0
+            var sb = 0
+            for (i in -radius..radius) {
+                val p = tmp[i.coerceIn(0, cMax) * w + x]
+                sr += (p ushr 16) and 0xFF
+                sg += (p ushr 8) and 0xFF
+                sb += p and 0xFF
+            }
+            for (y in 0 until h) {
+                pixels[y * w + x] = (0xFF shl 24) or ((sr / div) shl 16) or ((sg / div) shl 8) or (sb / div)
+                val add = tmp[(y + radius + 1).coerceAtMost(cMax) * w + x]
+                val sub = tmp[(y - radius).coerceAtLeast(0) * w + x]
+                sr += ((add ushr 16) and 0xFF) - ((sub ushr 16) and 0xFF)
+                sg += ((add ushr 8) and 0xFF) - ((sub ushr 8) and 0xFF)
+                sb += (add and 0xFF) - (sub and 0xFF)
+            }
+        }
+    }
+    return android.graphics.Bitmap.createBitmap(pixels, w, h, android.graphics.Bitmap.Config.ARGB_8888)
 }
 
 @Composable

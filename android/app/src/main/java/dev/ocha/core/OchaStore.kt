@@ -208,7 +208,7 @@ class OchaStore(val context: Context) {
         }
     }
 
-    private fun save() {
+    private fun save(bumpVersion: Boolean = true) {
         val state = JSONObject().apply {
             put("items", JSONArray().apply { containers.forEach { put(it.toJson()) } })
             if (groups.isNotEmpty()) put("groups", JSONArray(groups))
@@ -255,7 +255,7 @@ class OchaStore(val context: Context) {
         }
         pendingSave = false
         prefs.edit().putString(KEY_UI, state.toString()).apply()
-        version++
+        if (bumpVersion) version++
     }
 
     suspend fun startup() = withContext(Dispatchers.IO) {
@@ -355,7 +355,7 @@ class OchaStore(val context: Context) {
         if (persist) save() else pendingSave = true
     }
     fun flushPendingSave() {
-        if (pendingSave) save()
+        if (pendingSave) save(bumpVersion = false)
     }
 
     fun setMirror(id: String?) {
