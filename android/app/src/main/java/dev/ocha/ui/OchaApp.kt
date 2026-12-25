@@ -2,8 +2,30 @@ package dev.ocha.ui
 
 import android.app.Activity
 import android.net.Uri
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -25,6 +47,8 @@ import dev.ocha.ui.screens.CoverSettingsScreen
 import dev.ocha.ui.screens.GlobalPresetScreen
 import dev.ocha.ui.screens.ImporterSheet
 import dev.ocha.ui.screens.LibraryScreen
+import dev.ocha.ui.screens.ShelfDragBridge
+import dev.ocha.ui.screens.ShelfDropZone
 import dev.ocha.ui.screens.PluginSettingsScreen
 import dev.ocha.ui.screens.PluginsScreen
 import dev.ocha.ui.screens.RuntimeScreen
@@ -65,6 +89,8 @@ fun OchaApp(
     val tabState = rememberMochiTabScaffoldState()
     val importerSheet = rememberMochiSheetState()
     var showUpdateDialog by remember { mutableStateOf(false) }
+    var activeRuntime by remember { mutableStateOf<Pair<OchaContainer, StageMode>?>(null) }
+    val dragBridge = remember { ShelfDragBridge() }
 
     LaunchedEffect(Unit) {
         store.startup()
@@ -102,13 +128,19 @@ fun OchaApp(
 
     fun openRuntime(item: OchaContainer, mode: StageMode = StageMode.PLAY) {
         if (mode == StageMode.PLAY) store.markOpened(item)
-        nav.push("runtime/${item.id}/${mode.name}")
+        activeRuntime = item to mode
     }
 
     OchaIosTheme(store = store) {
         val isDark = ui.feice.mochi.theme.MochiTheme.colorScheme.isDark
         val hasWallpaper = store.backgroundPath != null && store.backgroundType != null
         val pageBg = if (hasWallpaper) Color.Transparent else ui.feice.mochi.theme.MochiDefaults.groupedBackground()
+        val normalTabColors = ui.feice.mochi.basic.MochiTabBarDefaults.colors()
+        val dragTabColors = ui.feice.mochi.basic.MochiTabBarDefaults.colors(
+            indicator = Color.Transparent,
+            selectedContent = Color.Transparent,
+            content = Color.Transparent,
+        )
         Box(Modifier.fillMaxSize()) {
             OchaWallpaperLayer(
                 backgroundPath = store.backgroundPath,
@@ -119,43 +151,58 @@ fun OchaApp(
             )
             MochiNavHost(nav) { route ->
                 when {
-                    route == "home" -> MochiTabScaffold(
-                        items = tabs,
-                        state = tabState,
-                        background = if (hasWallpaper) ui.feice.mochi.theme.MochiTheme.colorScheme.background.copy(alpha = 0.01f) else pageBg,
-                        collapseOnScroll = true,
-                        swipeBetweenTabs = true,
-                    ) { index ->
-                        when (index) {
-                            0 -> LibraryScreen(
-                                store = store,
-                                pickers = pickers,
-                                toast = toast,
-                                onImport = { importerSheet.show() },
-                                onOpen = { openRuntime(it, StageMode.PLAY) },
-                                onOpenSettings = { nav.push("container/${it.id}") },
-                                onOpenWorkshop = { tabState.select(2) },
-                            )
-                            1 -> PluginsScreen(
-                                store = store,
-                                pickers = pickers,
-                                toast = toast,
-                                onOpenPlugin = { nav.push("plugin/${it.id}") },
-                                onOpenWorkshop = { tabState.select(2) },
-                            )
-                            2 -> WorkshopScreen(
-                                store = store,
-                                toast = toast,
-                                active = tabState.selectedIndex == 2,
-                            )
-                            else -> SettingsScreen(
-                                store = store,
-                                toast = toast,
-                                onOpenBackground = { nav.push("settings/background") },
-                                onOpenCover = { nav.push("settings/cover") },
-                                onOpenPreset = { nav.push("settings/preset") },
-                                onShowUpdate = { showUpdateDialog = true },
-                            )
+                    route == "home" -> {
+                        val isShelfDragging = dragBridge.isDragging && tabState.selectedIndex == 0
+                        val curMaterials = ui.feice.mochi.theme.MochiTheme.materials
+                        val scopedMaterials = remember(curMaterials, isShelfDragging) {
+                            if (isShelfDragging) {
+                                curMaterials.copy(bar = curMaterials.bar?.copy(adaptive = false))
+                            } else {
+                                curMaterials
+                            }
+                        }
+                        ui.feice.mochi.theme.MochiMaterialsScope(scopedMaterials) {
+                            MochiTabScaffold(
+                                items = tabs,
+                                state = tabState,
+                                colors = if (isShelfDragging) dragTabColors else normalTabColors,
+                                background = if (hasWallpaper) ui.feice.mochi.theme.MochiTheme.colorScheme.background.copy(alpha = 0.01f) else pageBg,
+                                collapseOnScroll = true,
+                                swipeBetweenTabs = true,
+                            ) { index ->
+                                when (index) {
+                                    0 -> LibraryScreen(
+                                        store = store,
+                                        pickers = pickers,
+                                        toast = toast,
+                                        dragBridge = dragBridge,
+                                        onImport = { importerSheet.show() },
+                                        onOpen = { openRuntime(it, StageMode.PLAY) },
+                                        onOpenSettings = { nav.push("container/${it.id}") },
+                                        onOpenWorkshop = { tabState.select(2) },
+                                    )
+                                    1 -> PluginsScreen(
+                                        store = store,
+                                        pickers = pickers,
+                                        toast = toast,
+                                        onOpenPlugin = { nav.push("plugin/${it.id}") },
+                                        onOpenWorkshop = { tabState.select(2) },
+                                    )
+                                    2 -> WorkshopScreen(
+                                        store = store,
+                                        toast = toast,
+                                        active = tabState.selectedIndex == 2,
+                                    )
+                                    else -> SettingsScreen(
+                                        store = store,
+                                        toast = toast,
+                                        onOpenBackground = { nav.push("settings/background") },
+                                        onOpenCover = { nav.push("settings/cover") },
+                                        onOpenPreset = { nav.push("settings/preset") },
+                                        onShowUpdate = { showUpdateDialog = true },
+                                    )
+                                }
+                            }
                         }
                     }
 
@@ -221,25 +268,34 @@ fun OchaApp(
                         toast = toast,
                         onBack = { nav.pop() },
                     )
-
-                    route.startsWith("runtime/") -> {
-                        val parts = route.removePrefix("runtime/").split('/')
-                        val id = parts.getOrNull(0).orEmpty()
-                        val mode = runCatching { StageMode.valueOf(parts.getOrNull(1).orEmpty()) }.getOrDefault(StageMode.PLAY)
-                        val item = store.containers.firstOrNull { it.id == id }
-                        if (item != null) {
-                            RuntimeScreen(
-                                store = store,
-                                container = item,
-                                mode = mode,
-                                toast = toast,
-                                onExit = { nav.pop() },
-                            )
-                        } else {
-                            LaunchedEffect(Unit) { nav.pop() }
-                        }
-                    }
                 }
+            }
+
+            // Morphed bottom navigation bar during shelf drag — replaces tabs in-place with 设置 / (移出) / 删除
+            AnimatedVisibility(
+                visible = dragBridge.isDragging && nav.current == "home" && tabState.selectedIndex == 0,
+                enter = fadeIn(spring(stiffness = 600f)) + scaleIn(initialScale = 0.96f, animationSpec = spring(stiffness = 600f)),
+                exit = fadeOut(spring(stiffness = 650f)) + scaleOut(targetScale = 0.96f, animationSpec = spring(stiffness = 650f)),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .zIndex(35f)
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 24.dp, vertical = 12.dp),
+            ) {
+                BottomDragActionBar(dragBridge = dragBridge)
+            }
+
+            // Full-screen runtime sits above MochiNavHost so exiting a landscape game
+            // never plays a squished horizontal slide animation during rotation.
+            activeRuntime?.let { (item, mode) ->
+                RuntimeScreen(
+                    store = store,
+                    container = item,
+                    mode = mode,
+                    toast = toast,
+                    onExit = { activeRuntime = null },
+                )
             }
 
             ImporterSheet(
@@ -261,5 +317,86 @@ fun OchaApp(
 
             MochiToastHost(toast)
         }
+    }
+}
+
+@Composable
+private fun BottomDragActionBar(dragBridge: ShelfDragBridge) {
+    val cs = ui.feice.mochi.theme.MochiTheme.colorScheme
+    val barHeight = ui.feice.mochi.basic.MochiTabBarDefaults.behavior().height
+
+    // Renders transparently right inside the live native liquid glass MochiTabBar capsule
+    // whose own tab icons fade to transparent during drag — pure single-layer glass, zero border!
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(barHeight)
+            .padding(5.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        BottomDragSegment(
+            icon = "sliders-horizontal",
+            label = "设置",
+            hovered = dragBridge.hoveredZone == ShelfDropZone.SETTINGS,
+            activeColor = cs.primary,
+            onBounds = { dragBridge.zoneBounds[ShelfDropZone.SETTINGS] = it },
+            modifier = Modifier.weight(1f).fillMaxHeight(),
+        )
+        BottomDragSegment(
+            icon = "trash-2",
+            label = "删除",
+            hovered = dragBridge.hoveredZone == ShelfDropZone.DELETE,
+            activeColor = cs.error,
+            onBounds = { dragBridge.zoneBounds[ShelfDropZone.DELETE] = it },
+            modifier = Modifier.weight(1f).fillMaxHeight(),
+        )
+    }
+}
+
+@Composable
+private fun BottomDragSegment(
+    icon: String,
+    label: String,
+    hovered: Boolean,
+    activeColor: Color,
+    onBounds: (androidx.compose.ui.geometry.Rect) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val cs = ui.feice.mochi.theme.MochiTheme.colorScheme
+    val isDark = cs.isDark
+    val isDestructive = activeColor == cs.error
+    // Matches the native liquid-glass tab bar's soft translucent lens pill (never a harsh solid green block!)
+    val pillBg by animateColorAsState(
+        when {
+            hovered && isDestructive -> cs.error.copy(alpha = if (isDark) 0.24f else 0.12f)
+            hovered -> if (isDark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.08f)
+            else -> Color.Transparent
+        },
+        label = "dragSegBg",
+    )
+    val fg by animateColorAsState(
+        when {
+            isDestructive -> cs.error
+            hovered -> cs.primary
+            else -> cs.onSurface
+        },
+        label = "dragSegFg",
+    )
+    Row(
+        modifier = modifier
+            .onGloballyPositioned { onBounds(it.boundsInRoot()) }
+            .clip(ui.feice.mochi.shape.MochiCapsule)
+            .background(pillBg, ui.feice.mochi.shape.MochiCapsule),
+        horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        MochiLucideIcon(icon, tint = fg, size = 18.dp, optical = false)
+        ui.feice.mochi.basic.Text(
+            label,
+            style = ui.feice.mochi.theme.MochiTheme.textStyles.subhead.copy(fontWeight = FontWeight.SemiBold),
+            color = fg,
+            maxLines = 1,
+        )
     }
 }

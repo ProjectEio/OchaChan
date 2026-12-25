@@ -438,12 +438,58 @@ class OchaStore(val context: Context) {
         save()
     }
 
+    private fun pruneEmptyGroups(candidates: Set<String>) {
+        if (candidates.isEmpty()) return
+        for (grp in candidates) {
+            if (grp in groups && containers.none { it.group == grp }) {
+                groups.remove(grp)
+                if (currentGroup == grp) currentGroup = null
+            }
+        }
+    }
+
     fun moveContainersToGroup(ids: Set<String>, group: String?) {
         val target = group?.takeIf { it != UNGROUPED && it in groups }
+        val touched = mutableSetOf<String>()
         for (i in containers.indices) {
-            if (containers[i].id in ids) containers[i] = containers[i].copy(group = target)
+            if (containers[i].id in ids) {
+                containers[i].group?.let { if (it != target) touched.add(it) }
+                containers[i] = containers[i].copy(group = target)
+            }
         }
+        pruneEmptyGroups(touched)
         save()
+    }
+
+    fun reorderContainer(draggedId: String, targetId: String) {
+        if (draggedId == targetId) return
+        val fromIdx = containers.indexOfFirst { it.id == draggedId }
+        val toIdx = containers.indexOfFirst { it.id == targetId }
+        if (fromIdx < 0 || toIdx < 0 || fromIdx == toIdx) return
+        val moved = containers.removeAt(fromIdx)
+        containers.add(toIdx, moved)
+        sort = ShelfSort.CUSTOM
+        save()
+    }
+
+    fun createGroupWith(itemIds: Set<String>, preferredName: String = "新分组"): String {
+        var name = preferredName.trim().ifEmpty { "新分组" }
+        var n = 2
+        while (name in listOf(ALL, FOLDERS, UNGROUPED) || groups.any { it.equals(name, ignoreCase = true) }) {
+            name = "$preferredName $n"
+            n++
+        }
+        val touched = mutableSetOf<String>()
+        groups.add(name)
+        for (i in containers.indices) {
+            if (containers[i].id in itemIds) {
+                containers[i].group?.let { touched.add(it) }
+                containers[i] = containers[i].copy(group = name)
+            }
+        }
+        pruneEmptyGroups(touched)
+        save()
+        return name
     }
 
     // Container management
@@ -505,12 +551,14 @@ class OchaStore(val context: Context) {
         }
         withContext(Dispatchers.Main) {
             val toDiscard = containers.filter { it.id in ids }
+            val touched = toDiscard.mapNotNull { it.group }.toSet()
             toDiscard.forEach {
                 covers.discard(it.chosenCover?.path)
                 covers.discard(it.automaticCover?.path)
             }
             containers.removeAll { it.id in ids }
             pluginScopes.values.forEach { it.exceptions.removeAll(ids) }
+            pruneEmptyGroups(touched)
             save()
         }
     }
@@ -626,6 +674,7 @@ class OchaStore(val context: Context) {
             ShelfSort.RECENT -> filtered.sortedWith(compareByDescending<OchaContainer> { it.lastOpened }.thenBy { it.name })
             ShelfSort.ADDED -> filtered
             ShelfSort.NAME -> filtered.sortedBy { it.name.lowercase() }
+            ShelfSort.CUSTOM -> filtered
         }
     }
 }

@@ -219,40 +219,6 @@ fun FolderMosaic(
 }
 
 /**
- * Refined monochrome-first squircle badge (soft neutral well or subtle accent wash,
- * crisp Outline Lucide glyph — zero loud rainbow Apple-Settings blocks).
- */
-@Composable
-fun IosIconTile(
-    icon: String,
-    color: Color,
-    size: Dp = 28.dp,
-    glyphSize: Dp = 16.dp,
-    tinted: Boolean = true,
-) {
-    val corner = (size * 0.28f)
-    val shape = MochiRoundedRectangle(corner)
-    val cs = MochiTheme.colorScheme
-    val isDark = cs.isDark
-    val bgColor = if (tinted) color.copy(alpha = if (isDark) 0.16f else 0.09f) else cs.surfaceContainerHigh
-    val fgColor = if (tinted) color else cs.onSurfaceVariant
-    Box(
-        modifier = Modifier
-            .size(size)
-            .clip(shape)
-            .background(bgColor, shape),
-        contentAlignment = Alignment.Center,
-    ) {
-        MochiLucideIcon(
-            name = icon,
-            style = MochiIconStyle.Outline,
-            tint = fgColor,
-            size = glyphSize,
-        )
-    }
-}
-
-/**
  * Bare delicate Outline glyph for ultra-clean monochrome grouped lists.
  */
 @Composable

@@ -118,17 +118,35 @@ fun RuntimeScreen(
     var controlsHidden by remember { mutableStateOf(false) }
     var sidebarOpen by remember { mutableStateOf(false) }
     var showConfirmExit by remember { mutableStateOf(false) }
+    var exiting by remember { mutableStateOf(false) }
     val menuSheet = rememberMochiSheetState()
 
     val profile = container.profile
     var activePointer by remember { mutableStateOf(profile.pointer) }
     var cursorPos by remember { mutableStateOf(Offset(0.5f, 0.5f)) }
 
+    fun exitCleanly() {
+        if (exiting) return
+        exiting = true
+        val id = sessionId
+        if (id > 0L) {
+            runCatching { MainActivity.nativeSetSurface(id, null, 0, 0) }
+        }
+        activity?.let {
+            it.inRuntimeOrientation = false
+            it.restoreLauncherOrientation()
+        }
+        onExit()
+    }
+
     // Apply requested screen orientation and immersive sticky system bars
     DisposableEffect(profile.direction, fullscreen) {
         val act = activity
-        val prevOrientation = act?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         if (act != null) {
+            act.inRuntimeOrientation = true
+            act.window.attributes = act.window.attributes.apply {
+                rotationAnimation = android.view.WindowManager.LayoutParams.ROTATION_ANIMATION_CROSSFADE
+            }
             act.requestedOrientation = when (profile.direction) {
                 ScreenDirection.LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                 ScreenDirection.PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
@@ -141,9 +159,8 @@ fun RuntimeScreen(
         }
         onDispose {
             act?.let {
-                it.requestedOrientation = prevOrientation
-                val controller = WindowCompat.getInsetsController(it.window, view)
-                controller.show(WindowInsetsCompat.Type.systemBars())
+                it.inRuntimeOrientation = false
+                it.restoreLauncherOrientation()
             }
         }
     }
@@ -206,14 +223,14 @@ fun RuntimeScreen(
                                         when (notice.kind) {
                                             "message" -> toast.show(notice.value)
                                             "fullscreen" -> fullscreen = notice.value != "0"
-                                            "close_game" -> if (notice.value == "1") onExit()
+                                            "close_game" -> if (notice.value == "1") exitCleanly()
                                             "haptic" -> store.haptic(view, strong = notice.value == "3")
                                             "local_web" -> localWebEntry = notice.value
                                             "open_player" -> {
                                                 val eng = notice.engine.orEmpty()
                                                 activity?.launchPlayer(container.id, eng, notice.value) { res ->
                                                     res.onFailure { toast.show(it.message ?: "启动播放器失败") }
-                                                    onExit()
+                                                    exitCleanly()
                                                 }
                                             }
                                         }
@@ -278,7 +295,7 @@ fun RuntimeScreen(
                     },
                     modifier = Modifier.fillMaxSize(),
                 )
-            } else if (mode == StageMode.PLAY) {
+            } else if (mode == StageMode.PLAY && !exiting) {
                 AndroidView(
                     factory = { ctx ->
                         SurfaceView(ctx).apply {
@@ -361,7 +378,7 @@ fun RuntimeScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(err, color = Color(0xFFFF6B6B))
-                MochiButton(onClick = onExit, style = MochiButtonStyle.Tonal) { Text("返回") }
+                MochiButton(onClick = { exitCleanly() }, style = MochiButtonStyle.Tonal) { Text("返回") }
             }
         }
 
@@ -532,7 +549,7 @@ fun RuntimeScreen(
                     onClick = {
                         menuSheet.hide()
                         if (profile.confirmExit && mode == StageMode.PLAY) showConfirmExit = true
-                        else onExit()
+                        else exitCleanly()
                     },
                 )
             }
@@ -545,7 +562,7 @@ fun RuntimeScreen(
         title = "退出「${container.name}」？",
         actions = persistentListOf(
             MochiDialogAction("取消", MochiDialogActionRole.Cancel),
-            MochiDialogAction("退出", MochiDialogActionRole.Destructive) { onExit() },
+            MochiDialogAction("退出", MochiDialogActionRole.Destructive) { exitCleanly() },
         ),
     )
 }

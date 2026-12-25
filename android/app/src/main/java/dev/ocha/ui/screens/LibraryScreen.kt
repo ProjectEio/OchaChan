@@ -1,10 +1,15 @@
 package dev.ocha.ui.screens
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,32 +19,47 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.foundation.Canvas
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.math.roundToInt
 import dev.ocha.core.OchaContainer
 import dev.ocha.core.OchaStore
 import dev.ocha.core.ShelfSort
@@ -84,12 +104,22 @@ import ui.feice.mochi.navigation.MochiLargeTitleScaffold
 import ui.feice.mochi.shape.MochiRoundedRectangle
 import ui.feice.mochi.theme.MochiTheme
 
+enum class ShelfDropZone { SETTINGS, UNGROUP, DELETE }
+
+class ShelfDragBridge {
+    var isDragging by mutableStateOf(false)
+    var inGroup by mutableStateOf(false)
+    var hoveredZone by mutableStateOf<ShelfDropZone?>(null)
+    val zoneBounds = mutableStateMapOf<ShelfDropZone, Rect>()
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun LibraryScreen(
     store: OchaStore,
     pickers: OchaPickers,
     toast: MochiToastState,
+    dragBridge: ShelfDragBridge = remember { ShelfDragBridge() },
     onImport: () -> Unit,
     onOpen: (OchaContainer) -> Unit,
     onOpenSettings: (OchaContainer) -> Unit,
@@ -108,6 +138,221 @@ fun LibraryScreen(
     var moveMode by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<String?>(null) }
     var deleteGroupTarget by remember { mutableStateOf<String?>(null) }
+    var pendingDeleteItem by remember { mutableStateOf<OchaContainer?>(null) }
+
+    // Launcher-style drag & drop state (bottom tab bar morphs into 设置/移出/删除; 添加游戏 morphs into 新分组)
+    val density = LocalDensity.current
+    var overlayOrigin by remember { mutableStateOf(Offset.Zero) }
+    var draggingItem by remember { mutableStateOf<OchaContainer?>(null) }
+    var dragRootPos by remember { mutableStateOf(Offset.Zero) }
+    var dragGrabOffset by remember { mutableStateOf(Offset.Zero) }
+    var dragCardSize by remember { mutableStateOf(IntSize.Zero) }
+    val cardBounds = remember { mutableStateMapOf<String, Rect>() }
+    val folderBounds = remember { mutableStateMapOf<String, Rect>() }
+    var newGroupSlotBounds by remember { mutableStateOf<Rect?>(null) }
+    var hoveredNewGroupSlot by remember { mutableStateOf(false) }
+    var hoveredFolderName by remember { mutableStateOf<String?>(null) }
+    var hoverExitGroupJob by remember { mutableStateOf<Job?>(null) }
+    var hoverEnterFolderJob by remember { mutableStateOf<Job?>(null) }
+    var hoveredMergeTargetId by remember { mutableStateOf<String?>(null) }
+    var hoverMergeJob by remember { mutableStateOf<Job?>(null) }
+    var hoverCandidateId by remember { mutableStateOf<String?>(null) }
+    var lastReorderAt by remember { mutableStateOf(0L) }
+
+    fun cancelDrag() {
+        hoverMergeJob?.cancel(); hoverMergeJob = null
+        hoverExitGroupJob?.cancel(); hoverExitGroupJob = null
+        hoverEnterFolderJob?.cancel(); hoverEnterFolderJob = null
+        hoverCandidateId = null
+        hoveredMergeTargetId = null
+        hoveredNewGroupSlot = false
+        hoveredFolderName = null
+        dragBridge.hoveredZone = null
+        dragBridge.isDragging = false
+        dragBridge.zoneBounds.clear()
+        draggingItem = null
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            dragBridge.isDragging = false
+            dragBridge.hoveredZone = null
+            dragBridge.zoneBounds.clear()
+        }
+    }
+
+    fun updateHover(pos: Offset, currentDrag: OchaContainer) {
+        // 1. Bottom liquid-glass capsule (设置 / 删除)
+        val nextZone = dragBridge.zoneBounds.entries.firstOrNull { it.value.contains(pos) }?.key
+        if (nextZone != dragBridge.hoveredZone) {
+            dragBridge.hoveredZone = nextZone
+            if (nextZone != null) store.haptic(view)
+        }
+        if (nextZone != null) {
+            hoveredNewGroupSlot = false
+            hoveredFolderName = null
+            hoverExitGroupJob?.cancel(); hoverExitGroupJob = null
+            hoverEnterFolderJob?.cancel(); hoverEnterFolderJob = null
+            hoverMergeJob?.cancel(); hoverMergeJob = null
+            hoverCandidateId = null
+            hoveredMergeTargetId = null
+            return
+        }
+
+        // 2. Folder cards (when outside a group on the 分组 view): hover 420ms enters folder continuously!
+        if (store.currentGroup == null && store.section == OchaStore.FOLDERS) {
+            val hitFolder = folderBounds.entries.firstOrNull { it.value.contains(pos) }?.key
+            if (hitFolder != hoveredFolderName) {
+                hoveredFolderName = hitFolder
+                hoverEnterFolderJob?.cancel(); hoverEnterFolderJob = null
+                if (hitFolder != null && hitFolder != OchaStore.UNGROUPED) {
+                    store.haptic(view)
+                    hoverEnterFolderJob = scope.launch {
+                        delay(420)
+                        if (draggingItem?.id == currentDrag.id && hoveredFolderName == hitFolder) {
+                            store.haptic(view, strong = true)
+                            store.moveContainersToGroup(setOf(currentDrag.id), hitFolder)
+                            folderBounds.clear()
+                            cardBounds.clear()
+                            newGroupSlotBounds = null
+                            hoveredFolderName = null
+                            store.openGroup(hitFolder)
+                            dragBridge.inGroup = true
+                        }
+                    }
+                }
+            }
+            return
+        }
+
+        // 3. Right-hand 「新分组」 / 「移出分组」 slot
+        val slotHit = newGroupSlotBounds?.contains(pos) == true
+        if (slotHit != hoveredNewGroupSlot) {
+            hoveredNewGroupSlot = slotHit
+            if (slotHit) {
+                store.haptic(view)
+                // Inside a group, hovering on 「移出分组」 pops back outside WITHOUT breaking drag!
+                val curGrp = store.currentGroup
+                if (curGrp != null && curGrp != OchaStore.UNGROUPED) {
+                    hoverExitGroupJob?.cancel()
+                    hoverExitGroupJob = scope.launch {
+                        delay(420)
+                        if (draggingItem?.id == currentDrag.id && hoveredNewGroupSlot) {
+                            store.haptic(view, strong = true)
+                            cardBounds.clear()
+                            folderBounds.clear()
+                            newGroupSlotBounds = null
+                            hoveredNewGroupSlot = false
+                            store.moveContainersToGroup(setOf(currentDrag.id), null)
+                            store.exitGroup()
+                            dragBridge.inGroup = false
+                            toast.show("已移出，松手放置")
+                        }
+                    }
+                }
+            } else {
+                hoverExitGroupJob?.cancel()
+                hoverExitGroupJob = null
+            }
+        }
+        if (slotHit) {
+            hoverMergeJob?.cancel(); hoverMergeJob = null
+            hoverCandidateId = null
+            hoveredMergeTargetId = null
+            return
+        }
+
+        // 4. Other poster cards (center hold = merge into group; edge = reorder)
+        val hit = cardBounds.entries.firstOrNull { (id, rect) -> id != currentDrag.id && rect.contains(pos) }
+        if (hit == null) {
+            hoverMergeJob?.cancel(); hoverMergeJob = null
+            hoverCandidateId = null
+            hoveredMergeTargetId = null
+            return
+        }
+        val (targetId, rect) = hit
+        val relX = (pos.x - rect.left) / rect.width.coerceAtLeast(1f)
+        val relY = (pos.y - rect.top) / rect.height.coerceAtLeast(1f)
+        val inCenter = relX in 0.24f..0.76f && relY in 0.22f..0.78f && store.currentGroup == null
+        if (inCenter) {
+            if (hoverCandidateId != targetId) {
+                hoverMergeJob?.cancel()
+                hoverCandidateId = targetId
+                hoveredMergeTargetId = null
+                hoverMergeJob = scope.launch {
+                    delay(420)
+                    if (draggingItem?.id == currentDrag.id && hoverCandidateId == targetId) {
+                        hoveredMergeTargetId = targetId
+                        store.haptic(view, strong = true)
+                    }
+                }
+            }
+        } else {
+            hoverMergeJob?.cancel(); hoverMergeJob = null
+            hoverCandidateId = null
+            hoveredMergeTargetId = null
+            val now = System.currentTimeMillis()
+            if (now - lastReorderAt > 180L) {
+                lastReorderAt = now
+                store.reorderContainer(currentDrag.id, targetId)
+                store.haptic(view)
+            }
+        }
+    }
+
+    fun finishDrag() {
+        val item = draggingItem ?: return
+        val zone = dragBridge.hoveredZone
+        val dropNewGroup = hoveredNewGroupSlot
+        val dropFolder = hoveredFolderName
+        val mergeId = hoveredMergeTargetId
+        cancelDrag()
+        when {
+            zone == ShelfDropZone.SETTINGS -> {
+                store.haptic(view)
+                onOpenSettings(item)
+            }
+            zone == ShelfDropZone.UNGROUP -> {
+                store.haptic(view)
+                store.moveContainersToGroup(setOf(item.id), null)
+                toast.show("已移出分组")
+            }
+            zone == ShelfDropZone.DELETE -> {
+                store.haptic(view, strong = true)
+                pendingDeleteItem = item
+            }
+            dropFolder != null -> {
+                val target = if (dropFolder == OchaStore.UNGROUPED) null else dropFolder
+                store.moveContainersToGroup(setOf(item.id), target)
+                toast.show(if (target == null) "已移出分组" else "已移至「$target」")
+            }
+            dropNewGroup -> {
+                if (store.currentGroup != null && store.currentGroup != OchaStore.UNGROUPED) {
+                    store.moveContainersToGroup(setOf(item.id), null)
+                    store.exitGroup()
+                    toast.show("已移出分组")
+                } else {
+                    val created = store.createGroupWith(setOf(item.id))
+                    toast.show("已创建「$created」")
+                    renameTarget = created
+                }
+            }
+            mergeId != null -> {
+                val target = store.containers.firstOrNull { it.id == mergeId }
+                if (target != null) {
+                    val grp = target.group
+                    if (grp != null) {
+                        store.moveContainersToGroup(setOf(item.id), grp)
+                        toast.show("已加入「$grp」")
+                    } else {
+                        val created = store.createGroupWith(setOf(target.id, item.id))
+                        toast.show("已创建「$created」")
+                        renameTarget = created
+                    }
+                }
+            }
+        }
+    }
 
     val inGroup = store.currentGroup != null
     val title = store.currentGroup ?: "容器"
@@ -146,9 +391,70 @@ fun LibraryScreen(
                 checked = store.sort == ShelfSort.NAME,
                 icon = { MochiLucideIcon("arrow-down-a-z", tint = it, size = 19.dp) },
             ),
+            MochiItem(
+                label = "手动排序",
+                checked = store.sort == ShelfSort.CUSTOM,
+                icon = { MochiLucideIcon("grip-vertical", tint = it, size = 19.dp) },
+            ),
         )
     }
 
+    val latestItems by rememberUpdatedState(items)
+    val latestDragAllowed by rememberUpdatedState(!batchMode && !showFolders && !store.listMode && !menuExpanded)
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .onGloballyPositioned { overlayOrigin = it.positionInRoot() }
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    if (!latestDragAllowed) return@awaitEachGesture
+                    val downRoot = overlayOrigin + down.position
+                    val hitEntry = cardBounds.entries.firstOrNull { it.value.contains(downRoot) } ?: return@awaitEachGesture
+                    val hitId = hitEntry.key
+                    val hitRect = hitEntry.value
+                    val slop = viewConfiguration.touchSlop
+                    val timeoutMs = viewConfiguration.longPressTimeoutMillis
+
+                    // Wait for long press without stealing normal taps or scrolls
+                    val aborted = withTimeoutOrNull(timeoutMs) {
+                        while (true) {
+                            val ev = awaitPointerEvent(PointerEventPass.Initial)
+                            val ch = ev.changes.firstOrNull { it.id == down.id } ?: return@withTimeoutOrNull true
+                            if (!ch.pressed) return@withTimeoutOrNull true
+                            if ((ch.position - down.position).getDistance() > slop) return@withTimeoutOrNull true
+                        }
+                        @Suppress("UNREACHABLE_CODE")
+                        true
+                    }
+                    if (aborted == true) return@awaitEachGesture
+
+                    val item = latestItems.firstOrNull { it.id == hitId } ?: return@awaitEachGesture
+                    store.haptic(view, strong = true)
+                    dragGrabOffset = downRoot - hitRect.topLeft
+                    dragCardSize = IntSize(hitRect.width.toInt(), hitRect.height.toInt())
+                    dragRootPos = downRoot
+                    draggingItem = item
+                    dragBridge.inGroup = store.currentGroup != null && store.currentGroup != OchaStore.UNGROUPED
+                    dragBridge.isDragging = true
+
+                    // Unbroken root-level drag tracking — survives exitGroup(), openGroup(), and reordering!
+                    while (true) {
+                        val ev = awaitPointerEvent(PointerEventPass.Initial)
+                        val ch = ev.changes.firstOrNull { it.id == down.id }
+                        if (ch == null || !ch.pressed) {
+                            ch?.consume()
+                            finishDrag()
+                            break
+                        }
+                        ch.consume()
+                        dragRootPos = overlayOrigin + ch.position
+                        draggingItem?.let { updateHover(dragRootPos, it) }
+                    }
+                }
+            },
+    ) {
     MochiLargeTitleScaffold(
         title = if (batchMode) "已选 ${selectedIds.size}" else title,
         subtitle = subtitleText,
@@ -197,6 +503,7 @@ fun LibraryScreen(
                                 2 -> store.setShelfSort(ShelfSort.RECENT)
                                 3 -> store.setShelfSort(ShelfSort.ADDED)
                                 4 -> store.setShelfSort(ShelfSort.NAME)
+                                5 -> store.setShelfSort(ShelfSort.CUSTOM)
                             }
                         },
                         navId = "lib.more",
@@ -312,9 +619,26 @@ fun LibraryScreen(
                                 } else {
                                     store.containers.filter { it.group == grp }
                                 }
+                                val isFolderHovered = hoveredFolderName == grp
+                                val folderScale by animateFloatAsState(
+                                    if (isFolderHovered) 1.04f else 1f,
+                                    animationSpec = spring(stiffness = 460f),
+                                    label = "folderScale",
+                                )
                                 MochiListCard(
                                     modifier = Modifier
                                         .weight(1f)
+                                        .onGloballyPositioned { folderBounds[grp] = it.boundsInRoot() }
+                                        .graphicsLayer { scaleX = folderScale; scaleY = folderScale }
+                                        .then(
+                                            if (isFolderHovered) {
+                                                Modifier.border(
+                                                    1.5.dp,
+                                                    if (cs.isDark) Color.White.copy(alpha = 0.35f) else Color.Black.copy(alpha = 0.14f),
+                                                    MochiRoundedRectangle(24.dp),
+                                                )
+                                            } else Modifier,
+                                        )
                                         .combinedClickable(
                                             onClick = { store.haptic(view); store.openGroup(grp) },
                                             onLongClick = {
@@ -409,19 +733,21 @@ fun LibraryScreen(
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                         for (item in pair) {
                             val selected = item.id in selectedIds
+                            val isDragged = draggingItem?.id == item.id
+                            val isMergeTarget = hoveredMergeTargetId == item.id
                             PosterShelfCard(
                                 item = item,
                                 batchMode = batchMode,
                                 selected = selected,
+                                isDragged = isDragged,
+                                isMergeTarget = isMergeTarget,
+                                onBoundsChanged = { rect -> cardBounds[item.id] = rect },
                                 onClick = {
+                                    if (draggingItem != null) return@PosterShelfCard
                                     store.haptic(view)
                                     if (batchMode) {
                                         if (selected) selectedIds.remove(item.id) else selectedIds.add(item.id)
                                     } else onOpen(item)
-                                },
-                                onSettings = {
-                                    store.haptic(view, strong = true)
-                                    onOpenSettings(item)
                                 },
                                 modifier = Modifier.weight(1f),
                             )
@@ -429,6 +755,10 @@ fun LibraryScreen(
                         if (pair.size == 1) {
                             if (!batchMode && query.isBlank()) {
                                 AddShelfSlotCard(
+                                    isDragMode = draggingItem != null,
+                                    isRemoveFromGroup = inGroup && store.currentGroup != OchaStore.UNGROUPED,
+                                    hovered = hoveredNewGroupSlot,
+                                    onBoundsChanged = { newGroupSlotBounds = it },
                                     onClick = { store.haptic(view); onImport() },
                                     modifier = Modifier.weight(1f),
                                 )
@@ -438,8 +768,99 @@ fun LibraryScreen(
                         }
                     }
                 }
+                if (draggingItem != null && !batchMode && query.isBlank() && items.size % 2 == 0) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        AddShelfSlotCard(
+                            isDragMode = true,
+                            isRemoveFromGroup = inGroup && store.currentGroup != OchaStore.UNGROUPED,
+                            hovered = hoveredNewGroupSlot,
+                            onBoundsChanged = { newGroupSlotBounds = it },
+                            onClick = {},
+                            modifier = Modifier.weight(1f),
+                        )
+                        Spacer(Modifier.weight(1f))
+                    }
+                }
             }
         }
+    }
+
+    // Floating ghost poster card following the finger
+    val activeDrag = draggingItem
+    if (activeDrag != null) {
+        val overTarget = dragBridge.hoveredZone != null || hoveredNewGroupSlot
+        val ghostScale by animateFloatAsState(
+            if (overTarget) 0.56f else 0.90f,
+            animationSpec = spring(stiffness = 460f),
+            label = "ghostScale",
+        )
+        val ghostAlpha by animateFloatAsState(
+            if (overTarget) 0.68f else 0.98f,
+            label = "ghostAlpha",
+        )
+        val widthDp = with(density) { dragCardSize.width.toDp().coerceAtLeast(120.dp) }
+        val offsetX = (dragRootPos.x - overlayOrigin.x - dragGrabOffset.x).roundToInt()
+        val offsetY = (dragRootPos.y - overlayOrigin.y - dragGrabOffset.y).roundToInt()
+        val ghostShape = MochiRoundedRectangle(20.dp)
+        Box(
+            Modifier
+                .zIndex(20f)
+                .offset { IntOffset(offsetX, offsetY) }
+                .width(widthDp)
+                .graphicsLayer {
+                    scaleX = ghostScale
+                    scaleY = ghostScale
+                    alpha = ghostAlpha
+                },
+        ) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(0.72f)
+                    .shadow(
+                        18.dp,
+                        ghostShape,
+                        ambientColor = Color.Black.copy(alpha = 0.20f),
+                        spotColor = Color.Black.copy(alpha = 0.20f),
+                    )
+                    .clip(ghostShape),
+            ) {
+                CoverArtwork(activeDrag, Modifier.fillMaxSize(), cornerRadius = 20.dp)
+                if (hoveredMergeTargetId != null) {
+                    Box(
+                        Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 10.dp)
+                            .background(Color.Black.copy(alpha = 0.62f), ui.feice.mochi.shape.MochiCapsule)
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                    ) {
+                        Text("放入分组", style = MochiTheme.textStyles.labelSmall, color = Color.White)
+                    }
+                }
+            }
+        }
+    }
+    } // root overlay Box
+
+    // Single-item remove confirm dialog (from drag-to-delete dock)
+    pendingDeleteItem?.let { target ->
+        MochiDialog(
+            visible = true,
+            onDismissRequest = { pendingDeleteItem = null },
+            title = "移除「${target.name}」？",
+            message = "同时删除存档和导入的游戏文件，此操作无法撤销。",
+            actions = persistentListOf(
+                MochiDialogAction("取消", MochiDialogActionRole.Cancel),
+                MochiDialogAction("移除", MochiDialogActionRole.Destructive) {
+                    val id = target.id
+                    pendingDeleteItem = null
+                    scope.launch {
+                        store.removeContainers(setOf(id))
+                        toast.show("已移除")
+                    }
+                },
+            ),
+        )
     }
 
     // Remove confirm dialog
@@ -601,63 +1022,107 @@ private fun PosterShelfCard(
     item: OchaContainer,
     batchMode: Boolean,
     selected: Boolean,
+    isDragged: Boolean,
+    isMergeTarget: Boolean,
+    onBoundsChanged: (Rect) -> Unit,
     onClick: () -> Unit,
-    onSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val cs = MochiTheme.colorScheme
     val isDark = cs.isDark
     val coverShape = MochiRoundedRectangle(20.dp)
     val lastPlayed = formatRelativeTime(item.lastOpened)
+    val targetScale by animateFloatAsState(
+        if (isMergeTarget) 1.045f else 1f,
+        animationSpec = spring(stiffness = 460f),
+        label = "mergeScale",
+    )
 
     Column(
-        modifier = modifier.combinedClickable(
-            interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
-            indication = null,
-            onClick = onClick,
-            onLongClick = onSettings,
-        ),
+        modifier = modifier
+            .onGloballyPositioned { onBoundsChanged(it.boundsInRoot()) }
+            .graphicsLayer {
+                scaleX = targetScale
+                scaleY = targetScale
+            }
+            .clickable(
+                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+            ),
         verticalArrangement = Arrangement.spacedBy(9.dp),
     ) {
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .aspectRatio(0.72f)
-                .shadow(
-                    elevation = if (isDark) 10.dp else 12.dp,
-                    shape = coverShape,
-                    ambientColor = Color.Black.copy(alpha = if (isDark) 0.45f else 0.14f),
-                    spotColor = Color.Black.copy(alpha = if (isDark) 0.45f else 0.14f),
+        if (isDragged) {
+            // Clean empty slot placeholder (zero overlapping double-ghost artwork!)
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(0.72f)
+                    .clip(coverShape)
+                    .background(
+                        if (isDark) cs.surfaceContainerHigh.copy(alpha = 0.45f)
+                        else Color(0xFFE7E7EC).copy(alpha = 0.65f),
+                        coverShape,
+                    ),
+            )
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = 2.dp).alpha(0f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    item.name,
+                    style = MochiTheme.textStyles.subhead.copy(fontWeight = FontWeight.SemiBold),
+                    maxLines = 2,
                 )
-                .clip(coverShape)
-                .border(0.5.dp, cs.outlineVariant.copy(alpha = if (isDark) 0.4f else 0.6f), coverShape),
-        ) {
-            CoverArtwork(item, Modifier.fillMaxSize(), cornerRadius = 20.dp)
-            if (batchMode) {
-                Box(
-                    Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(10.dp)
-                        .size(26.dp)
-                        .background(
-                            if (selected) cs.primary else Color.Black.copy(alpha = 0.4f),
-                            CircleShape,
-                        )
-                        .border(1.5.dp, Color.White.copy(alpha = 0.85f), CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (selected) {
-                        MochiLucideIcon("check", tint = Color.White, size = 14.dp, optical = false)
+                if (lastPlayed.isNotBlank()) {
+                    Text(lastPlayed, style = MochiTheme.textStyles.footnote, maxLines = 1)
+                }
+            }
+        } else {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(0.72f)
+                    .shadow(
+                        elevation = if (isDark) 8.dp else 6.dp,
+                        shape = coverShape,
+                        ambientColor = Color.Black.copy(alpha = if (isDark) 0.35f else 0.08f),
+                        spotColor = Color.Black.copy(alpha = if (isDark) 0.35f else 0.08f),
+                    )
+                    .clip(coverShape)
+                    .then(
+                        if (isMergeTarget) {
+                            Modifier.border(2.dp, cs.primary, coverShape)
+                        } else Modifier,
+                    ),
+            ) {
+                CoverArtwork(item, Modifier.fillMaxSize(), cornerRadius = 20.dp)
+                if (isMergeTarget) {
+                    Box(Modifier.fillMaxSize().background(cs.primary.copy(alpha = 0.16f)))
+                }
+                if (batchMode) {
+                    Box(
+                        Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(10.dp)
+                            .size(26.dp)
+                            .background(
+                                if (selected) cs.primary else Color.Black.copy(alpha = 0.4f),
+                                CircleShape,
+                            )
+                            .border(1.5.dp, Color.White.copy(alpha = 0.85f), CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (selected) {
+                            MochiLucideIcon("check", tint = Color.White, size = 14.dp, optical = false)
+                        }
                     }
                 }
             }
-        }
-        Row(
-            Modifier.fillMaxWidth().padding(start = 2.dp),
-            verticalAlignment = Alignment.Top,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
                 Text(
                     item.name,
                     style = MochiTheme.textStyles.subhead.copy(fontWeight = FontWeight.SemiBold),
@@ -675,53 +1140,61 @@ private fun PosterShelfCard(
                     )
                 }
             }
-            if (!batchMode) {
-                Box(
-                    Modifier
-                        .size(28.dp)
-                        .clip(CircleShape)
-                        .clickable(onClick = onSettings),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    MochiLucideIcon(
-                        "ellipsis",
-                        tint = cs.onSurfaceVariant.copy(alpha = 0.75f),
-                        size = 16.dp,
-                        contentDescription = "设置",
-                        optical = false,
-                    )
-                }
-            }
         }
     }
 }
 
 @Composable
 private fun AddShelfSlotCard(
+    isDragMode: Boolean,
+    isRemoveFromGroup: Boolean = false,
+    hovered: Boolean,
+    onBoundsChanged: (Rect) -> Unit,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val cs = MochiTheme.colorScheme
-    val dashColor = cs.onSurfaceVariant.copy(alpha = if (cs.isDark) 0.28f else 0.22f)
     val shape = MochiRoundedRectangle(20.dp)
+    // Matches the active liquid-glass tab indicator (soft translucent tint, never flat solid green!)
+    val cardBg by animateColorAsState(
+        when {
+            isDragMode && hovered -> if (cs.isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.08f)
+            cs.isDark -> cs.surfaceContainerHigh.copy(alpha = 0.55f)
+            else -> Color(0xFFE7E7EC).copy(alpha = 0.72f)
+        },
+        label = "slotBg",
+    )
+    val badgeBg by animateColorAsState(
+        when {
+            isDragMode && hovered -> if (cs.isDark) Color.White.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.94f)
+            cs.isDark -> cs.surface.copy(alpha = 0.5f)
+            else -> Color.White.copy(alpha = 0.82f)
+        },
+        label = "slotBadge",
+    )
+    val fg by animateColorAsState(
+        if (isDragMode && hovered) cs.onSurface else cs.onSurfaceVariant,
+        label = "slotFg",
+    )
+    val iconTint by animateColorAsState(
+        if (isDragMode && hovered) cs.primary else cs.onSurfaceVariant,
+        label = "slotIcon",
+    )
+    val scale by animateFloatAsState(
+        if (isDragMode && hovered) 1.03f else 1f,
+        animationSpec = spring(stiffness = 460f),
+        label = "slotScale",
+    )
     Box(
         modifier = modifier
             .aspectRatio(0.72f)
+            .onGloballyPositioned { onBoundsChanged(it.boundsInRoot()) }
+            .graphicsLayer { scaleX = scale; scaleY = scale }
             .clip(shape)
-            .background(cs.surface.copy(alpha = if (cs.isDark) 0.35f else 0.55f), shape)
-            .clickable(onClick = onClick),
+            .background(cardBg, shape)
+            .clickable(enabled = !isDragMode, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Canvas(Modifier.fillMaxSize()) {
-            drawRoundRect(
-                color = dashColor,
-                cornerRadius = CornerRadius(20.dp.toPx(), 20.dp.toPx()),
-                style = Stroke(
-                    width = 1.2.dp.toPx(),
-                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 10f), 0f),
-                ),
-            )
-        }
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -729,15 +1202,28 @@ private fun AddShelfSlotCard(
             Box(
                 Modifier
                     .size(40.dp)
-                    .background(cs.surfaceContainerHigh.copy(alpha = 0.85f), CircleShape),
+                    .background(badgeBg, CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
-                MochiLucideIcon("plus", tint = cs.onSurfaceVariant, size = 20.dp, optical = false)
+                MochiLucideIcon(
+                    when {
+                        !isDragMode -> "plus"
+                        isRemoveFromGroup -> "folder-output"
+                        else -> "folder-plus"
+                    },
+                    tint = iconTint,
+                    size = 20.dp,
+                    optical = false,
+                )
             }
             Text(
-                "添加游戏",
+                when {
+                    !isDragMode -> "添加游戏"
+                    isRemoveFromGroup -> "移出分组"
+                    else -> "新分组"
+                },
                 style = MochiTheme.textStyles.footnote.copy(fontWeight = FontWeight.Medium),
-                color = cs.onSurfaceVariant,
+                color = fg,
             )
         }
     }

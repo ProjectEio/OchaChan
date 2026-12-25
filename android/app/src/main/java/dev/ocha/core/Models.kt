@@ -50,7 +50,8 @@ enum class BootSceneTheme(val id: String, val label: String) {
 enum class ShelfSort(val label: String) {
     RECENT("最近打开"),
     ADDED("最近添加"),
-    NAME("按名称");
+    NAME("按名称"),
+    CUSTOM("手动排序");
 
     val prefName: String get() = name.lowercase()
 
@@ -708,14 +709,6 @@ data class OchaContainer(
     val cover: CoverArt get() = chosenCover ?: automaticCover ?: CoverArt.DEFAULT
     val coverPath: String? get() = cover.path
     val entryVerified: Boolean get() = recognition["playable"] == "yes"
-
-    val importStatus: String
-        get() {
-            val engine = recognition["engine"]
-            if (engine.isNullOrEmpty() || "engine_id" !in recognition) return "未识别引擎"
-            val status = if (entryVerified) "入口已验证" else "仅索引"
-            return "$engine · $status"
-        }
 
     fun toJson(): JSONObject = JSONObject().apply {
         if (recognition.isNotEmpty()) put("recognition", JSONObject(recognition))
