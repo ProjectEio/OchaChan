@@ -44,12 +44,8 @@ import dev.ocha.core.ThemeMode
 import dev.ocha.core.findMirror
 import dev.ocha.ui.components.OchaGlyph
 import dev.ocha.ui.components.StatusPill
-import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.launch
 import ui.feice.mochi.basic.MochiBarButton
-import ui.feice.mochi.basic.MochiDialog
-import ui.feice.mochi.basic.MochiDialogAction
-import ui.feice.mochi.basic.MochiDialogActionRole
 import ui.feice.mochi.basic.MochiSheet
 import ui.feice.mochi.basic.MochiSheetContent
 import ui.feice.mochi.basic.MochiSheetHeader
@@ -84,7 +80,6 @@ fun SettingsScreen(
     val themeSheet = rememberMochiSheetState()
     val mirrorSheet = rememberMochiSheetState()
     val aboutSheet = rememberMochiSheetState()
-    var showDevConfirm by remember { mutableStateOf(false) }
     var checkingUpdate by remember { mutableStateOf(false) }
     var testingMirrors by remember { mutableStateOf(false) }
 
@@ -320,21 +315,6 @@ fun SettingsScreen(
                 leading = { OchaGlyph("globe") },
                 onClick = { mirrorSheet.show() },
             )
-            MochiListRow(
-                title = "开发者模式",
-                subtitle = "加载本地调试模块",
-                leadingStyle = MochiListLeadingStyle.Symbol,
-                leading = { OchaGlyph("terminal") },
-                trailing = {
-                    MochiSwitch(
-                        checked = store.developerMode,
-                        onCheckedChange = { next ->
-                            if (next) showDevConfirm = true
-                            else scope.launch { store.setDevMode(false) }
-                        },
-                    )
-                },
-            )
         }
 
         MochiListSection {
@@ -454,28 +434,10 @@ fun SettingsScreen(
                         toast.show("已复制版本信息")
                     },
                 )
-                if (store.developerMode) {
-                    MochiListRow(title = "界面框架", value = "Compose · mochi-ios")
-                    MochiListRow(title = "渲染材质", value = "AGSL 液态玻璃")
-                    MochiListRow(title = "核心架构", value = "Kotlin · ARM64 JNI")
-                }
             }
             Spacer(Modifier.height(4.dp))
         }
     }
-
-    MochiDialog(
-        visible = showDevConfirm,
-        onDismissRequest = { showDevConfirm = false },
-        title = "开启开发者模式？",
-        message = "允许加载未签名的本地插件。",
-        actions = persistentListOf(
-            MochiDialogAction("取消", MochiDialogActionRole.Cancel),
-            MochiDialogAction("开启", MochiDialogActionRole.Primary) {
-                scope.launch { store.setDevMode(true) }
-            },
-        ),
-    )
 }
 
 @Composable

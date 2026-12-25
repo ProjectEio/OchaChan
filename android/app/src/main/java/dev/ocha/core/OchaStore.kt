@@ -30,7 +30,6 @@ class OchaStore(val context: Context) {
         const val PREFS_NAME = "ocha.prefs"
         private const val LEGACY_PREFS = "FlutterSharedPreferences"
         private const val KEY_UI = "ocha.ui.v1"
-        private const val KEY_DEV = "ocha.developer"
         private const val KEY_MIRROR = "ocha.mirror"
         private const val KEY_BUILTIN = "ocha.builtin.installed"
         private const val KEY_THEME_MODE = "ocha.theme.mode"
@@ -74,8 +73,6 @@ class OchaStore(val context: Context) {
         private set
     var haptics by mutableStateOf(true)
         private set
-    var developerMode by mutableStateOf(false)
-        private set
     var preferredMirror by mutableStateOf<String?>(null)
         private set
     var coverApi by mutableStateOf(CoverApi.PORTRAIT)
@@ -105,14 +102,12 @@ class OchaStore(val context: Context) {
         get() = Storage(
             context = context,
             baseDir = baseDir,
-            developerMode = developerMode,
             channel = updates.channel,
             revoked = updates.revoked,
         )
 
     init {
         migrateLegacyPrefsIfNeeded()
-        developerMode = prefs.getBoolean(KEY_DEV, false)
         preferredMirror = prefs.getString(KEY_MIRROR, null)?.takeIf { it.isNotEmpty() }
         updates.preferredMirror = preferredMirror
         themeMode = ThemeMode.fromName(prefs.getString(KEY_THEME_MODE, null))
@@ -126,12 +121,11 @@ class OchaStore(val context: Context) {
     }
 
     private fun migrateLegacyPrefsIfNeeded() {
-        if (prefs.contains(KEY_UI) || prefs.contains(KEY_DEV) || prefs.contains(KEY_BUILTIN)) return
+        if (prefs.contains(KEY_UI) || prefs.contains(KEY_BUILTIN)) return
         val legacy = context.getSharedPreferences(LEGACY_PREFS, Context.MODE_PRIVATE)
         if (legacy.all.isEmpty()) return
         val edit = prefs.edit()
         legacy.getString("flutter.$KEY_UI", null)?.let { edit.putString(KEY_UI, it) }
-        if (legacy.contains("flutter.$KEY_DEV")) edit.putBoolean(KEY_DEV, legacy.getBoolean("flutter.$KEY_DEV", false))
         legacy.getString("flutter.$KEY_MIRROR", null)?.let { edit.putString(KEY_MIRROR, it) }
         if (legacy.contains("flutter.$KEY_BUILTIN")) edit.putBoolean(KEY_BUILTIN, legacy.getBoolean("flutter.$KEY_BUILTIN", false))
         edit.apply()
@@ -380,13 +374,6 @@ class OchaStore(val context: Context) {
             }
         }
         save()
-    }
-
-    suspend fun setDevMode(enabled: Boolean) {
-        if (developerMode == enabled) return
-        prefs.edit().putBoolean(KEY_DEV, enabled).apply()
-        developerMode = enabled
-        reloadPlugins()
     }
 
     fun setMirror(id: String?) {

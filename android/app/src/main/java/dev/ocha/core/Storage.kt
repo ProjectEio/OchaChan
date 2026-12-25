@@ -59,7 +59,6 @@ private val GBK_CHARSET: Charset = runCatching { Charset.forName("GBK") }.getOrD
 class Storage(
     val context: Context,
     val baseDir: File,
-    val developerMode: Boolean = false,
     val channel: Channel? = null,
     val revoked: Set<String> = emptySet(),
 ) {
@@ -75,7 +74,7 @@ class Storage(
     }
 
     private fun readManifest(id: String): PluginManifest? = try {
-        val m = PluginManifest.read(File(pluginsDir, id), allowPath = developerMode)
+        val m = PluginManifest.read(File(pluginsDir, id))
         if (m.id == id) m else null
     } catch (_: Exception) {
         null
@@ -85,7 +84,7 @@ class Storage(
         if (!validPluginId(id)) return null
         val ini = readManifest(id) ?: return null
         val receipt = File(pluginsDir, "$id/${PackageProof.RECEIPT}")
-        if (!receipt.isFile) return if (developerMode) ini else null
+        if (!receipt.isFile) return null
         return try {
             val serial = PackageProof.installedSerial(receipt, ini)
             if (serial in (channel?.revoked ?: revoked)) null else ini
@@ -130,7 +129,7 @@ class Storage(
                 if (plugin.path.isEmpty()) return@map plugin
                 try {
                     val parent = File(plugin.path).parentFile ?: return@map plugin
-                    val m = PluginManifest.read(parent, allowPath = developerMode)
+                    val m = PluginManifest.read(parent)
                     plugin.copy(
                         globalConfigIds = m.globalConfigIds,
                         containerConfigIds = m.containerConfigIds,
@@ -143,10 +142,6 @@ class Storage(
 
     fun sessionPlugins(ids: List<String>): String {
         for (id in ids) {
-            if (developerMode && !id.contains(',') && id.lowercase().endsWith(".so")) {
-                val lib = File(id)
-                if (lib.isAbsolute && lib.isFile) continue
-            }
             if (installed(id) == null) throw IllegalArgumentException("插件未安装或已停用「$id」")
         }
         return ids.joinToString(",")
@@ -184,9 +179,6 @@ class Storage(
         refreshCatalog: Boolean = true,
     ): String {
         val source = File(path)
-        if (download == null && developerMode && !path.lowercase().endsWith(".ocha")) {
-            return installDevPlugin(path, replaceExisting = replaceExisting)
-        }
         val (proof, offset) = verifyPluginFile(source, channel, download, requireChannel = requireChannel && download != null)
         if (download != null) {
             val current = installed(download.id)
@@ -201,36 +193,7 @@ class Storage(
         }
     }
 
-    fun installDevPlugin(path: String, direct: Boolean = false, replaceExisting: Boolean = false): String {
-        requireTrust(developerMode, "仅支持已签名的 .ocha 插件")
-        val file = File(path.trim())
-        if (direct || file.name.lowercase().endsWith(".so")) {
-            return installStaged(binary = true, replace = replaceExisting) { stage ->
-                require(file.isFile) { "找不到插件文件: ${file.path}" }
-                val binary = if (direct) file.canonicalFile else file.copyTo(File(stage, "module.so"), overwrite = true)
-                require(binary.name.lowercase().endsWith(".so")) { "插件文件必须是 .so 动态库" }
-                val meta = NativeBridge.callText("inspect", game = binary.absolutePath)
-                val plugin = OchaPlugin.fromCatalogRow(meta)
-                if (direct) require(plugin.path == binary.absolutePath) { "插件路径包含无效字符" }
-                val loc = if (direct) "path=${binary.absolutePath}" else "entry=module.so"
-                File(stage, "ocha.ini").writeText(
-                    "id=${plugin.id}\nkind=${plugin.kind.id}\nname=${plugin.label}\n" +
-                        "version=${plugin.version}\ndescription=${plugin.description}\nabi=$PLUGIN_ABI\n$loc\n",
-                    StandardCharsets.UTF_8,
-                )
-                plugin.id
-            }
-        }
-        return installStaged(replace = replaceExisting) { stage ->
-            extractZipOffset(file, 0L, stage, plugin = true)
-            val ini = PluginManifest.read(stage)
-            requireTrust(ini.entry.lowercase().endsWith(".so"), "插件不支持当前平台")
-            ini.id
-        }
-    }
-
     private fun installStaged(
-        binary: Boolean = false,
         replace: Boolean = false,
         refreshCatalog: Boolean = true,
         prepare: (File) -> String,
@@ -249,7 +212,7 @@ class Storage(
             try {
                 if (!stage.renameTo(dest)) throw IOException("无法写入插件目录")
                 if (!listed) saveActiveIds(ids + id)
-                if (!binary && refreshCatalog) {
+                if (refreshCatalog) {
                     NativeBridge.callText("catalog_selected", code = codeDir.absolutePath, enabled = id)
                 }
             } catch (e: Exception) {

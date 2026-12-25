@@ -211,7 +211,7 @@ fun GlobalPresetScreen(
                 val p = remember(preset) { preset.create() }
                 MochiListRow(
                     title = preset.label,
-                    subtitle = "${preset.summary} · ${p.direction.label} · ${p.ratio.label}",
+                    subtitle = "${preset.summary} · ${p.direction.label}",
                     checked = selected == preset,
                     leading = { OchaGlyph(preset.iconName, tint = if (selected == preset) store.accent.primary else MochiTheme.colorScheme.onSurfaceVariant) },
                     onClick = { selected = preset },

@@ -45,8 +45,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.Color
+import dev.ocha.core.ContainerProfile
 import dev.ocha.core.OchaContainer
 import dev.ocha.core.OchaStore
+import dev.ocha.ui.screens.ControlsEditorScreen
 import dev.ocha.ui.screens.StageMode
 import dev.ocha.ui.theme.OchaWallpaperLayer
 import dev.ocha.ui.screens.BackgroundSettingsScreen
@@ -103,6 +105,7 @@ fun OchaApp(
     val importerSheet = rememberMochiSheetState()
     var showUpdateDialog by remember { mutableStateOf(false) }
     var activeRuntime by remember { mutableStateOf<Pair<OchaContainer, StageMode>?>(null) }
+    var activeControlsEditor by remember { mutableStateOf<Pair<ContainerProfile, (ContainerProfile) -> Unit>?>(null) }
     val dragBridge = remember { ShelfDragBridge() }
 
     LaunchedEffect(Unit) {
@@ -230,7 +233,9 @@ fun OchaApp(
                                 toast = toast,
                                 onBack = { nav.pop() },
                                 onOpenStorage = { nav.push("storage/$id") },
-                                onPreview = { updated, mode -> openRuntime(updated, mode) },
+                                onEditControls = { profile, onSaved ->
+                                    activeControlsEditor = profile to onSaved
+                                },
                             )
                         } else {
                             LaunchedEffect(Unit) { nav.pop() }
@@ -256,7 +261,6 @@ fun OchaApp(
                                 plugin = plugin,
                                 toast = toast,
                                 onBack = { nav.pop() },
-                                onPreviewContainer = { item -> openRuntime(item, StageMode.PREVIEW) },
                             )
                         } else {
                             LaunchedEffect(Unit) { nav.pop() }
@@ -308,6 +312,18 @@ fun OchaApp(
                     mode = mode,
                     toast = toast,
                     onExit = { activeRuntime = null },
+                )
+            }
+
+            activeControlsEditor?.let { (profile, onSaved) ->
+                ControlsEditorScreen(
+                    store = store,
+                    initialProfile = profile,
+                    onDone = { updated ->
+                        onSaved(updated)
+                        activeControlsEditor = null
+                    },
+                    onCancel = { activeControlsEditor = null },
                 )
             }
 

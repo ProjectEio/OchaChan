@@ -52,13 +52,13 @@ class PluginManifest private constructor(val fields: Map<String, String>) {
     val containerConfigIds: Set<Int> get() = controlIds("ui_container")
 
     companion object {
-        fun read(directory: File, allowPath: Boolean = false): PluginManifest {
+        fun read(directory: File): PluginManifest {
             val file = File(directory, "ocha.ini")
             if (!file.isFile) throw IllegalArgumentException("插件包根目录缺少 ocha.ini")
-            return parse(file.readText(StandardCharsets.UTF_8), allowPath)
+            return parse(file.readText(StandardCharsets.UTF_8))
         }
 
-        fun parse(text: String, allowPath: Boolean = false): PluginManifest {
+        fun parse(text: String): PluginManifest {
             val fields = LinkedHashMap<String, String>()
             for (rawLine in text.lineSequence()) {
                 val line = rawLine.trimEnd('\r')
@@ -71,13 +71,11 @@ class PluginManifest private constructor(val fields: Map<String, String>) {
                 }
                 fields[key] = line.substring(split + 1)
             }
-            val path = fields["path"]
-            if (path == null) {
-                if (!validArchivePath(fields["entry"].orEmpty())) {
-                    throw IllegalArgumentException("插件入口路径无效")
-                }
-            } else if (!allowPath || "entry" in fields || !File(path).isAbsolute) {
+            if (fields["path"] != null) {
                 throw IllegalArgumentException("插件不能指定外部入口")
+            }
+            if (!validArchivePath(fields["entry"].orEmpty())) {
+                throw IllegalArgumentException("插件入口路径无效")
             }
             return PluginManifest(fields)
         }

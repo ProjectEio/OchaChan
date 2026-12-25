@@ -11,7 +11,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import dev.ocha.core.OchaContainer
 import dev.ocha.core.OchaPlugin
 import dev.ocha.core.OchaStore
 import dev.ocha.core.PluginKind
@@ -45,7 +44,6 @@ fun PluginSettingsScreen(
     plugin: OchaPlugin,
     toast: MochiToastState,
     onBack: () -> Unit,
-    onPreviewContainer: (OchaContainer) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val cs = MochiTheme.colorScheme
@@ -55,7 +53,6 @@ fun PluginSettingsScreen(
     val allEngines = store.available.filter { it.kind == PluginKind.ENGINES }
     val engineIdx = allEngines.indexOfFirst { it.id == plugin.id }
     val globalSaved = store.globalPluginConfig(plugin.id)
-    val enabledContainers = store.containers.filter { store.pluginEnabled(plugin.id, it.id) }
     val filteredContainers = remember(store.containers.toList(), query) {
         val q = query.trim().lowercase()
         if (q.isEmpty()) store.containers.toList()
@@ -117,9 +114,6 @@ fun PluginSettingsScreen(
                     },
                 )
             }
-            if (store.developerMode && plugin.path.isNotBlank()) {
-                MochiListRow(title = "模块路径", subtitle = plugin.path)
-            }
         }
 
         if (plugin.globalConfigIds.isNotEmpty() || plugin.containerConfigIds.isNotEmpty()) {
@@ -136,10 +130,6 @@ fun PluginSettingsScreen(
                                     minHeight = 32.dp,
                                 ) { Text("清除") }
                             }
-                        } else null,
-                        chevron = enabledContainers.isNotEmpty(),
-                        onClick = if (enabledContainers.isNotEmpty()) {
-                            { onPreviewContainer(enabledContainers.first()) }
                         } else null,
                     )
                 }

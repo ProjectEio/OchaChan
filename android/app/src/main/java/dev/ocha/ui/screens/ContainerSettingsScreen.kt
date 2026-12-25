@@ -1,25 +1,39 @@
 package dev.ocha.ui.screens
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
+import dev.ocha.core.OverlayKey
+import kotlin.math.min
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -46,7 +60,6 @@ import dev.ocha.core.PluginKind
 import dev.ocha.core.ScreenDirection
 import dev.ocha.core.SurfaceMode
 import dev.ocha.core.TouchPreset
-import dev.ocha.core.ViewRatio
 import dev.ocha.ui.OchaPickers
 import dev.ocha.ui.components.CoverArtwork
 import dev.ocha.ui.components.OchaActionButton
@@ -91,7 +104,7 @@ fun ContainerSettingsScreen(
     toast: MochiToastState,
     onBack: () -> Unit,
     onOpenStorage: () -> Unit,
-    onPreview: (OchaContainer, StageMode) -> Unit,
+    onEditControls: (ContainerProfile, (ContainerProfile) -> Unit) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val cs = MochiTheme.colorScheme
@@ -175,7 +188,7 @@ fun ContainerSettingsScreen(
                     modifier = Modifier.clickable { nameSheet.show() },
                 )
                 Text(
-                    "${draft.profile.direction.label} · ${draft.profile.ratio.label} · ${draft.group ?: OchaStore.UNGROUPED}",
+                    "${draft.profile.direction.label} · ${draft.group ?: OchaStore.UNGROUPED}",
                     style = MochiTheme.textStyles.footnote,
                     color = cs.onSurfaceVariant,
                     maxLines = 1,
@@ -187,22 +200,14 @@ fun ContainerSettingsScreen(
                 ) {
                     HeroMiniPill(
                         icon = "image",
-                        label = "封面",
+                        label = "更换封面",
                         onClick = { coverSheet.show() },
-                    )
-                    HeroMiniPill(
-                        icon = "eye",
-                        label = "预览",
-                        onClick = {
-                            store.updateContainer(draft)
-                            onPreview(draft, StageMode.PREVIEW)
-                        },
                     )
                 }
             }
         }
 
-        // Spacious 4-segment bar
+        // Balanced 4-segment bar
         MochiSegmentedControl(
             selectedIndex = tabIndex,
             onSelect = { tabIndex = it },
@@ -257,12 +262,6 @@ fun ContainerSettingsScreen(
                                 trailing = { MochiSwitch(draft.profile.recordHistory, { v -> updateProfile { it.copy(recordHistory = v) } }) },
                             )
                             MochiListRow(
-                                title = "菜单显示标题",
-                                leadingStyle = MochiListLeadingStyle.Symbol,
-                                leading = { OchaGlyph("type") },
-                                trailing = { MochiSwitch(draft.profile.showTitle, { v -> updateProfile { it.copy(showTitle = v) } }) },
-                            )
-                            MochiListRow(
                                 title = "退出前确认",
                                 leadingStyle = MochiListLeadingStyle.Symbol,
                                 leading = { OchaGlyph("shield-alert") },
@@ -287,63 +286,37 @@ fun ContainerSettingsScreen(
                             }
                         }
 
-                        // Visual Aspect Ratio Selector Chips
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            SectionCaption("画面比例")
-                            MochiListCard(Modifier.fillMaxWidth()) {
-                                Row(
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .padding(10.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    for (ratio in ViewRatio.entries) {
-                                        val selected = draft.profile.ratio == ratio
-                                        val bg by animateColorAsState(
-                                            if (selected) cs.primary.copy(alpha = if (isDark) 0.25f else 0.13f) else Color.Transparent,
-                                            label = "ratioBg",
-                                        )
-                                        val fg by animateColorAsState(
-                                            if (selected) cs.primary else cs.onSurfaceVariant,
-                                            label = "ratioFg",
-                                        )
-                                        Box(
-                                            Modifier
-                                                .weight(1f)
-                                                .height(38.dp)
-                                                .clip(MochiRoundedRectangle(11.dp))
-                                                .background(bg, MochiRoundedRectangle(11.dp))
-                                                .clickable { updateProfile { it.copy(ratio = ratio) } },
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            Text(
-                                                ratio.label,
-                                                style = MochiTheme.textStyles.footnote.copy(
-                                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                                ),
-                                                color = fg,
-                                                maxLines = 1,
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
                         MochiListSection {
-                            MochiListSliderRow(
-                                value = draft.profile.dim,
-                                onValueChange = { v -> updateProfile { it.copy(dim = v) } },
-                                valueRange = 0f..0.7f,
-                                steps = 14,
-                                title = "画面调暗",
-                                valueText = "${(draft.profile.dim * 100).roundToInt()}%",
+                            MochiListRow(
+                                title = "游戏封面",
+                                value = draft.cover.origin.label,
+                                leadingStyle = MochiListLeadingStyle.Symbol,
+                                leading = { OchaGlyph("image") },
+                                chevron = true,
+                                onClick = { coverSheet.show() },
+                            )
+                            MochiListRow(
+                                title = "菜单显示标题",
+                                leadingStyle = MochiListLeadingStyle.Symbol,
+                                leading = { OchaGlyph("type") },
+                                trailing = { MochiSwitch(draft.profile.showTitle, { v -> updateProfile { it.copy(showTitle = v) } }) },
                             )
                         }
                     }
 
                     2 -> {
-                        // Visual Touch Mode Grid
+                        val curMode = draft.profile.inputMode
+                        val hasCustom = draft.profile.customKeys.isNotEmpty()
+                        val isButtonsMode = curMode == InputMode.PRESET || curMode == InputMode.LAYOUT
+                        val segIndex = when (curMode) {
+                            InputMode.STRIP -> 1
+                            InputMode.PRESET, InputMode.LAYOUT -> 2
+                            else -> 0
+                        }
+                        val activeLayout = draft.profile.layout ?: store.touchLayout
+                        val hasCustomPos = curMode == InputMode.PRESET && activeLayout.positions[activeLayout.preset]?.isNotEmpty() == true
+
+                        // 1. Touch mode cards
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             SectionCaption("触控模式")
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -359,7 +332,7 @@ fun ContainerSettingsScreen(
                             }
                         }
 
-                        if (draft.profile.pointer == SurfaceMode.TRACKPAD) {
+                        AnimatedVisibility(visible = draft.profile.pointer == SurfaceMode.TRACKPAD) {
                             MochiListSection {
                                 MochiListSliderRow(
                                     value = draft.profile.pointerSpeed,
@@ -371,59 +344,189 @@ fun ContainerSettingsScreen(
                             }
                         }
 
-                        MochiListSection(header = "屏幕按键") {
-                            for (im in InputMode.entries) {
-                                MochiListRow(
-                                    title = im.label,
-                                    checked = draft.profile.inputMode == im,
-                                    onClick = { updateProfile { it.copy(inputMode = im) } },
-                                )
-                            }
+                        // 2. Clean 3-mode segmented switch (no dead KEYBOARD lie!)
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            SectionCaption("屏幕按键")
+                            MochiSegmentedControl(
+                                selectedIndex = segIndex,
+                                onSelect = { idx ->
+                                    val next = when (idx) {
+                                        1 -> InputMode.STRIP
+                                        2 -> if (hasCustom && curMode == InputMode.LAYOUT) InputMode.LAYOUT else InputMode.PRESET
+                                        else -> InputMode.DIRECT
+                                    }
+                                    updateProfile {
+                                        it.copy(
+                                            inputMode = next,
+                                            layout = if (next == InputMode.PRESET && it.layout == null) store.touchLayout else it.layout,
+                                        )
+                                    }
+                                },
+                                items = persistentListOf("关闭", "快捷栏", "虚拟按键"),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
                         }
 
-                        if (draft.profile.inputMode == InputMode.PRESET) {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                SectionCaption("按键预设")
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    for (tp in TouchPreset.entries) {
-                                        val active = (draft.profile.layout?.preset ?: store.touchLayout.preset) == tp
-                                        OptionTile(
-                                            icon = tp.iconName,
-                                            label = tp.label,
-                                            selected = active,
-                                            onClick = { updateProfile { it.copy(layout = (it.layout ?: store.touchLayout).select(tp)) } },
-                                            modifier = Modifier.weight(1f),
+                        // 3. Tappable Live Preview RIGHT AT TOP when buttons/shortcuts are enabled
+                        AnimatedVisibility(visible = segIndex != 0) {
+                            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                                val keysForPreview = when (curMode) {
+                                    InputMode.LAYOUT -> draft.profile.customKeys
+                                    else -> activeLayout.buttons
+                                }
+                                OverlaySchematicCard(
+                                    mode = curMode,
+                                    direction = draft.profile.direction,
+                                    keys = keysForPreview,
+                                    shortcuts = draft.profile.shortcuts,
+                                    opacity = draft.profile.opacity,
+                                    scale = draft.profile.buttonScale,
+                                    onOpenEditor = if (isButtonsMode) {
+                                        {
+                                            val snapshotProfile = draft.profile.copy(
+                                                inputMode = curMode,
+                                                layout = activeLayout,
+                                            )
+                                            onEditControls(snapshotProfile) { updated ->
+                                                draft = draft.copy(profile = updated)
+                                            }
+                                        }
+                                    } else null,
+                                )
+
+                                // Preset selector right under the live preview
+                                if (isButtonsMode) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Row(
+                                            Modifier.fillMaxWidth().padding(horizontal = 6.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(
+                                                "按键布局",
+                                                style = MochiTheme.textStyles.footnote.copy(fontWeight = FontWeight.Medium),
+                                                color = cs.onSurfaceVariant,
+                                            )
+                                            if (hasCustomPos) {
+                                                Text(
+                                                    "恢复默认位置",
+                                                    style = MochiTheme.textStyles.footnote.copy(fontWeight = FontWeight.Medium),
+                                                    color = cs.primary,
+                                                    modifier = Modifier.clickable {
+                                                        updateProfile { it.copy(layout = activeLayout.reset()) }
+                                                    },
+                                                )
+                                            }
+                                        }
+                                        val activePreset = activeLayout.preset
+                                        for (pair in TouchPreset.entries.chunked(2)) {
+                                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                for (tp in pair) {
+                                                    OptionTile(
+                                                        icon = tp.iconName,
+                                                        label = tp.label,
+                                                        selected = curMode == InputMode.PRESET && activePreset == tp,
+                                                        onClick = {
+                                                            updateProfile {
+                                                                it.copy(
+                                                                    inputMode = InputMode.PRESET,
+                                                                    layout = (it.layout ?: store.touchLayout).select(tp),
+                                                                )
+                                                            }
+                                                        },
+                                                        modifier = Modifier.weight(1f),
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        if (hasCustom) {
+                                            OptionTile(
+                                                icon = "sliders-horizontal",
+                                                label = "自定义布局",
+                                                selected = curMode == InputMode.LAYOUT,
+                                                onClick = { updateProfile { it.copy(inputMode = InputMode.LAYOUT) } },
+                                                modifier = Modifier.fillMaxWidth(),
+                                            )
+                                        }
+                                    }
+                                }
+
+                                // Toggleable shortcut chips for STRIP mode
+                                if (curMode == InputMode.STRIP) {
+                                    ShortcutPickerCard(
+                                        selected = draft.profile.shortcuts,
+                                        onToggle = { code ->
+                                            val cur = draft.profile.shortcuts.toMutableList()
+                                            if (code in cur) {
+                                                if (cur.size > 1) cur.remove(code)
+                                            } else if (cur.size < 8) {
+                                                cur.add(code)
+                                            }
+                                            updateProfile { it.copy(shortcuts = cur) }
+                                        },
+                                    )
+                                }
+
+                                // Relevant sliders + inline idle-fade chips
+                                MochiListSection(header = "外观") {
+                                    MochiListSliderRow(
+                                        value = draft.profile.opacity,
+                                        onValueChange = { v -> updateProfile { it.copy(opacity = v) } },
+                                        valueRange = 0.25f..1f,
+                                        title = "透明度",
+                                        valueText = "${(draft.profile.opacity * 100).roundToInt()}%",
+                                    )
+                                    if (isButtonsMode) {
+                                        MochiListSliderRow(
+                                            value = draft.profile.buttonScale,
+                                            onValueChange = { v -> updateProfile { it.copy(buttonScale = v) } },
+                                            valueRange = 0.65f..1.4f,
+                                            title = "按键大小",
+                                            valueText = "${(draft.profile.buttonScale * 100).roundToInt()}%",
                                         )
                                     }
                                 }
-                            }
-                        }
 
-                        MochiListSection {
-                            MochiListSliderRow(
-                                value = draft.profile.opacity,
-                                onValueChange = { v -> updateProfile { it.copy(opacity = v) } },
-                                valueRange = 0.25f..1f,
-                                title = "按键透明度",
-                                valueText = "${(draft.profile.opacity * 100).roundToInt()}%",
-                            )
-                            MochiListSliderRow(
-                                value = draft.profile.buttonScale,
-                                onValueChange = { v -> updateProfile { it.copy(buttonScale = v) } },
-                                valueRange = 0.65f..1.4f,
-                                title = "按键大小",
-                                valueText = "${(draft.profile.buttonScale * 100).roundToInt()}%",
-                            )
-                            val curDelay = draft.profile.fadeDelay
-                            MochiListRow(
-                                title = "闲置淡化",
-                                value = if (curDelay == 0) "始终显示" else "$curDelay 秒后",
-                                onClick = {
-                                    val list = ContainerProfile.fadeDelays
-                                    val next = list[(list.indexOf(curDelay) + 1) % list.size]
-                                    updateProfile { it.copy(fadeDelay = next) }
-                                },
-                            )
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    SectionCaption("闲置淡化")
+                                    MochiListCard(Modifier.fillMaxWidth()) {
+                                        Row(
+                                            Modifier.fillMaxWidth().padding(8.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            for (delay in ContainerProfile.fadeDelays) {
+                                                val selected = draft.profile.fadeDelay == delay
+                                                val bg by animateColorAsState(
+                                                    if (selected) cs.primary.copy(alpha = if (isDark) 0.25f else 0.13f) else Color.Transparent,
+                                                    label = "fadeBg",
+                                                )
+                                                val fg by animateColorAsState(
+                                                    if (selected) cs.primary else cs.onSurfaceVariant,
+                                                    label = "fadeFg",
+                                                )
+                                                Box(
+                                                    Modifier
+                                                        .weight(1f)
+                                                        .height(36.dp)
+                                                        .clip(MochiRoundedRectangle(10.dp))
+                                                        .background(bg, MochiRoundedRectangle(10.dp))
+                                                        .clickable { updateProfile { it.copy(fadeDelay = delay) } },
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    Text(
+                                                        if (delay == 0) "关闭" else "${delay}s",
+                                                        style = MochiTheme.textStyles.footnote.copy(
+                                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                                        ),
+                                                        color = fg,
+                                                        maxLines = 1,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
 
@@ -724,5 +827,216 @@ private fun OptionTile(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+    }
+}
+
+private val availableShortcuts = listOf(
+    "Escape" to "Esc",
+    "Tab" to "Tab",
+    "ControlLeft" to "Ctrl",
+    "AltLeft" to "Alt",
+    "ShiftLeft" to "Shift",
+    "Enter" to "Enter",
+    "Space" to "Space",
+    "KeyZ" to "Z",
+    "KeyX" to "X",
+    "PageUp" to "PgUp",
+    "PageDown" to "PgDn",
+    "F1" to "F1",
+    "F5" to "F5",
+)
+
+private fun shortcutLabel(code: String): String =
+    availableShortcuts.firstOrNull { it.first == code }?.second
+        ?: code.removePrefix("Key").removePrefix("ControlLeft").ifEmpty { code }
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ShortcutPickerCard(
+    selected: List<String>,
+    onToggle: (String) -> Unit,
+) {
+    val cs = MochiTheme.colorScheme
+    val isDark = cs.isDark
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "快捷键位",
+                style = MochiTheme.textStyles.footnote.copy(fontWeight = FontWeight.Medium),
+                color = cs.onSurfaceVariant,
+            )
+            Text(
+                "已选 ${selected.size} / 8",
+                style = MochiTheme.textStyles.labelSmall,
+                color = cs.onSurfaceVariant,
+            )
+        }
+        MochiListCard(Modifier.fillMaxWidth()) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                for ((code, label) in availableShortcuts) {
+                    val active = code in selected
+                    val bg by animateColorAsState(
+                        if (active) cs.primary.copy(alpha = if (isDark) 0.28f else 0.14f)
+                        else cs.surfaceContainerHigh,
+                        label = "chipBg",
+                    )
+                    val fg by animateColorAsState(
+                        if (active) cs.primary else cs.onSurfaceVariant,
+                        label = "chipFg",
+                    )
+                    Box(
+                        modifier = Modifier
+                            .height(34.dp)
+                            .clip(MochiCapsule)
+                            .background(bg, MochiCapsule)
+                            .clickable { onToggle(code) }
+                            .padding(horizontal = 14.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            label,
+                            style = MochiTheme.textStyles.footnote.copy(
+                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                            ),
+                            color = fg,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OverlaySchematicCard(
+    mode: InputMode,
+    direction: ScreenDirection,
+    keys: List<OverlayKey>,
+    shortcuts: List<String>,
+    opacity: Float,
+    scale: Float,
+    onOpenEditor: (() -> Unit)?,
+) {
+    val density = LocalDensity.current
+    val cs = MochiTheme.colorScheme
+    val isDark = cs.isDark
+    val canvasBg = if (isDark) Color(0xFF14161D) else Color(0xFF1E212B)
+    val shape = MochiRoundedRectangle(18.dp)
+    val isPortrait = direction == ScreenDirection.PORTRAIT
+    val cardAspect = if (isPortrait) 3f / 4f else 16f / 9f
+
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .then(if (isPortrait) Modifier.width(210.dp) else Modifier.fillMaxWidth())
+                .aspectRatio(cardAspect)
+                .clip(shape)
+                .background(canvasBg, shape)
+                .then(if (onOpenEditor != null) Modifier.clickable(onClick = onOpenEditor) else Modifier),
+        ) {
+            val wPx = with(density) { maxWidth.toPx() }
+            val hPx = with(density) { maxHeight.toPx() }
+            val refWidth = if (isPortrait) 390f else 820f
+            val miniFactor = (maxWidth.value / refWidth).coerceIn(0.30f, 0.62f) * scale
+
+            if (mode == InputMode.STRIP) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 12.dp, start = 10.dp, end = 10.dp)
+                        .alpha(opacity.coerceIn(0.25f, 1f)),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    for (code in shortcuts) {
+                        Box(
+                            modifier = Modifier
+                                .height(22.dp)
+                                .clip(MochiCapsule)
+                                .background(Color.White.copy(alpha = 0.16f), MochiCapsule)
+                                .border(0.5.dp, Color.White.copy(alpha = 0.28f), MochiCapsule)
+                                .padding(horizontal = 8.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                shortcutLabel(code),
+                                style = MochiTheme.textStyles.labelSmall,
+                                color = Color.White.copy(alpha = 0.92f),
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            } else {
+                for (k in keys) {
+                    if (k.hidden) continue
+                    val kwDp = (k.width * miniFactor).dp
+                    val khDp = (k.height * miniFactor).dp
+                    val kwPx = with(density) { kwDp.toPx() }
+                    val khPx = with(density) { khDp.toPx() }
+                    val x = ((wPx - kwPx) * k.x).roundToInt()
+                    val y = ((hPx - khPx) * k.y).roundToInt()
+                    val keyShape = if (k.circle) CircleShape else MochiRoundedRectangle(6.dp)
+                    Box(
+                        modifier = Modifier
+                            .offset { IntOffset(x, y) }
+                            .size(kwDp, khDp)
+                            .alpha(opacity.coerceIn(0.25f, 1f))
+                            .clip(keyShape)
+                            .background(Color.White.copy(alpha = 0.16f), keyShape)
+                            .border(0.6.dp, Color.White.copy(alpha = 0.30f), keyShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (k.pad != null) {
+                            Canvas(Modifier.fillMaxSize(0.55f)) {
+                                val cx = size.width / 2f
+                                val cy = size.height / 2f
+                                val r = min(size.width, size.height) * 0.42f
+                                val sw = 1.6.dp.toPx()
+                                drawLine(Color.White.copy(0.85f), Offset(cx, cy - r), Offset(cx, cy + r), sw, StrokeCap.Round)
+                                drawLine(Color.White.copy(0.85f), Offset(cx - r, cy), Offset(cx + r, cy), sw, StrokeCap.Round)
+                            }
+                        } else {
+                            Text(
+                                k.label,
+                                style = MochiTheme.textStyles.labelSmall,
+                                color = Color.White.copy(alpha = 0.92f),
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Crisp corner CTA pill to jump straight into full-screen interactive drag editor
+            if (onOpenEditor != null) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(10.dp)
+                        .height(28.dp)
+                        .clip(MochiCapsule)
+                        .background(Color(0x99FFFFFF), MochiCapsule)
+                        .clickable(onClick = onOpenEditor)
+                        .padding(horizontal = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    MochiLucideIcon("move", style = MochiIconStyle.Outline, tint = Color(0xFF181A22), size = 12.dp)
+                    Text(
+                        "拖动调整",
+                        style = MochiTheme.textStyles.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = Color(0xFF181A22),
+                    )
+                }
+            }
+        }
     }
 }

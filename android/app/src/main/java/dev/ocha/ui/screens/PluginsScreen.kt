@@ -30,18 +30,11 @@ import dev.ocha.ui.OchaPickers
 import dev.ocha.ui.components.EmptyStateView
 import dev.ocha.ui.components.OchaActionButton
 import dev.ocha.ui.components.OchaGlyph
-import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import ui.feice.mochi.basic.MochiBarIconButton
-import ui.feice.mochi.basic.MochiButton
-import ui.feice.mochi.basic.MochiButtonStyle
-import ui.feice.mochi.basic.MochiDialog
-import ui.feice.mochi.basic.MochiDialogAction
-import ui.feice.mochi.basic.MochiDialogActionRole
 import ui.feice.mochi.basic.MochiSearchBar
-import ui.feice.mochi.basic.MochiTextField
 import ui.feice.mochi.basic.MochiToastState
 import ui.feice.mochi.basic.Text
 import ui.feice.mochi.icons.MochiLucideIcon
@@ -67,8 +60,6 @@ fun PluginsScreen(
     val cs = MochiTheme.colorScheme
     val ios = LocalIosPalette.current
     var query by remember { mutableStateOf("") }
-    var showInstallDialog by remember { mutableStateOf(false) }
-    var devPath by remember { mutableStateOf("") }
     val expanded = remember { mutableStateMapOf(PluginKind.ENGINES to false, PluginKind.PLUGINS to false) }
 
     val filtered = remember(store.available, query) {
@@ -105,7 +96,7 @@ fun PluginsScreen(
         title = "插件",
         actions = {
             MochiBarIconButton(
-                onClick = { showInstallDialog = true },
+                onClick = { installFromPicker() },
                 navId = "plugins.add",
                 contentKey = "plus",
             ) {
@@ -252,47 +243,4 @@ fun PluginsScreen(
             }
         }
     }
-
-    MochiDialog(
-        visible = showInstallDialog,
-        onDismissRequest = { showInstallDialog = false },
-        title = "安装插件",
-        message = if (store.developerMode) "选择 .ocha、ZIP 或动态库" else "选择 .ocha 插件包",
-        actions = persistentListOf(
-            MochiDialogAction("取消", MochiDialogActionRole.Cancel),
-            MochiDialogAction("选择文件", MochiDialogActionRole.Primary) { installFromPicker() },
-        ),
-        content = if (store.developerMode) {
-            {
-                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MochiTextField(
-                        value = devPath,
-                        onValueChange = { devPath = it },
-                        placeholder = "/data/local/tmp/plugin.so",
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        MochiButton(
-                            onClick = {
-                                val target = devPath.trim()
-                                showInstallDialog = false
-                                scope.launch {
-                                    runCatching {
-                                        val id = withContext(Dispatchers.IO) {
-                                            store.storage.installDevPlugin(target, direct = true, replaceExisting = true)
-                                        }
-                                        store.reloadPlugins()
-                                        toast.show("已导入 $id")
-                                    }.onFailure { toast.show(it.message ?: "加载失败") }
-                                }
-                            },
-                            enabled = devPath.isNotBlank(),
-                            style = MochiButtonStyle.Tonal,
-                            minHeight = 36.dp,
-                        ) { Text("从路径加载") }
-                    }
-                }
-            }
-        } else null,
-    )
 }

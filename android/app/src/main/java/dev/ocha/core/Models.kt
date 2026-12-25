@@ -156,20 +156,6 @@ data class OchaPlugin(
     }
 }
 
-enum class ViewRatio(val label: String, val value: Float?) {
-    SCREEN("铺满屏幕", null),
-    WIDE("16:9", 16f / 9f),
-    CLASSIC("4:3", 4f / 3f),
-    PORTRAIT("9:16", 9f / 16f);
-
-    val prefName: String get() = name.lowercase()
-
-    companion object {
-        fun fromName(name: String?): ViewRatio =
-            entries.firstOrNull { it.prefName == name } ?: SCREEN
-    }
-}
-
 enum class ScreenDirection(val label: String) {
     AUTO("跟随系统"),
     LANDSCAPE("横屏"),
@@ -400,34 +386,34 @@ data class ButtonEdit(
 
 enum class TouchPreset(val label: String, val iconName: String, val buttons: List<OverlayKey>) {
     GAMEPAD("标准手柄", "gamepad-2", listOf(
-        OverlayKey.round("up", listOf("ArrowUp"), "上", 0.18f, 0.63f),
-        OverlayKey.round("left", listOf("ArrowLeft"), "左", 0.01f, 0.72f),
-        OverlayKey.round("right", listOf("ArrowRight"), "右", 0.35f, 0.72f),
-        OverlayKey.round("down", listOf("ArrowDown"), "下", 0.18f, 0.81f),
-        OverlayKey.round("y", listOf("GamepadY"), "Y", 0.82f, 0.63f),
-        OverlayKey.round("x", listOf("GamepadX"), "X", 0.65f, 0.72f),
-        OverlayKey.round("b", listOf("GamepadB"), "B", 0.99f, 0.72f),
-        OverlayKey.round("a", listOf("GamepadA"), "A", 0.82f, 0.81f, 54f),
+        OverlayKey.round("up", listOf("ArrowUp"), "上", 0.14f, 0.56f, 48f),
+        OverlayKey.round("left", listOf("ArrowLeft"), "左", 0.06f, 0.72f, 48f),
+        OverlayKey.round("right", listOf("ArrowRight"), "右", 0.22f, 0.72f, 48f),
+        OverlayKey.round("down", listOf("ArrowDown"), "下", 0.14f, 0.88f, 48f),
+        OverlayKey.round("y", listOf("GamepadY"), "Y", 0.86f, 0.56f, 48f),
+        OverlayKey.round("x", listOf("GamepadX"), "X", 0.78f, 0.72f, 48f),
+        OverlayKey.round("b", listOf("GamepadB"), "B", 0.94f, 0.72f, 48f),
+        OverlayKey.round("a", listOf("GamepadA"), "A", 0.86f, 0.88f, 54f),
     )),
     DESKTOP("桌面键盘", "keyboard", listOf(
-        OverlayKey.bar("key_Escape", listOf("Escape"), "Esc", 0.05f, 0.69f),
-        OverlayKey.bar("key_Tab", listOf("Tab"), "Tab", 0.35f, 0.69f),
-        OverlayKey.bar("key_ControlLeft", listOf("ControlLeft"), "Ctrl", 0.65f, 0.69f),
-        OverlayKey.bar("key_AltLeft", listOf("AltLeft"), "Alt", 0.95f, 0.69f),
-        OverlayKey.bar("key_ShiftLeft", listOf("ShiftLeft"), "Shift", 0.05f, 0.91f),
-        OverlayKey.bar("key_Space", listOf("Space"), "Space", 0.35f, 0.91f),
-        OverlayKey.bar("key_Enter", listOf("Enter"), "Enter", 0.65f, 0.91f),
-        OverlayKey.bar("key_Delete", listOf("Delete"), "Del", 0.95f, 0.91f),
+        OverlayKey.bar("key_Escape", listOf("Escape"), "Esc", 0.06f, 0.72f),
+        OverlayKey.bar("key_Tab", listOf("Tab"), "Tab", 0.20f, 0.72f),
+        OverlayKey.bar("key_ControlLeft", listOf("ControlLeft"), "Ctrl", 0.80f, 0.72f),
+        OverlayKey.bar("key_AltLeft", listOf("AltLeft"), "Alt", 0.94f, 0.72f),
+        OverlayKey.bar("key_ShiftLeft", listOf("ShiftLeft"), "Shift", 0.06f, 0.90f),
+        OverlayKey.bar("key_Space", listOf("Space"), "Space", 0.20f, 0.90f, 76f),
+        OverlayKey.bar("key_Enter", listOf("Enter"), "Enter", 0.80f, 0.90f, 72f),
+        OverlayKey.bar("key_Delete", listOf("Delete"), "Del", 0.94f, 0.90f),
     )),
     NOVEL("阅读翻页", "book-open", listOf(
-        OverlayKey.bar("auto", listOf("KeyA"), "自动", 0.04f, 0.8f, 58f),
-        OverlayKey.bar("skip", listOf("ControlLeft"), "快进", 0.29f, 0.8f, 58f),
-        OverlayKey.bar("log", listOf("PageUp"), "回看", 0.7f, 0.8f, 58f),
-        OverlayKey.bar("menu", listOf("Escape"), "返回", 0.96f, 0.8f, 58f),
+        OverlayKey.bar("auto", listOf("KeyA"), "自动", 0.06f, 0.86f, 64f),
+        OverlayKey.bar("skip", listOf("ControlLeft"), "快进", 0.20f, 0.86f, 64f),
+        OverlayKey.bar("log", listOf("PageUp"), "回看", 0.80f, 0.86f, 64f),
+        OverlayKey.bar("menu", listOf("Escape"), "返回", 0.94f, 0.86f, 64f),
     )),
     MINIMAL("极简", "circle-dot", listOf(
-        OverlayKey.round("a", listOf("GamepadA"), "A", 0.97f, 0.76f, 60f),
-        OverlayKey.round("b", listOf("GamepadB"), "B", 0.75f, 0.86f, 52f),
+        OverlayKey.round("b", listOf("GamepadB"), "B", 0.78f, 0.86f, 52f),
+        OverlayKey.round("a", listOf("GamepadA"), "A", 0.92f, 0.78f, 60f),
     ));
 
     val prefName: String get() = name.lowercase()
@@ -525,7 +511,6 @@ enum class GlobalPreset(val label: String, val summary: String, val iconName: St
         )
         GAMEPAD -> ContainerProfile(
             direction = ScreenDirection.LANDSCAPE,
-            ratio = ViewRatio.WIDE,
             inputMode = InputMode.LAYOUT,
             customKeys = listOf(
                 OverlayKey(id = "directions", label = "方向盘", x = 0.06f, y = 0.83f, width = 144f, height = 144f, circle = true, pad = "arrows"),
@@ -559,8 +544,6 @@ data class ContainerProfile(
     val confirmExit: Boolean = false,
     val showTitle: Boolean = true,
     val direction: ScreenDirection = ScreenDirection.AUTO,
-    val ratio: ViewRatio = ViewRatio.SCREEN,
-    val dim: Float = 0f,
     val haptics: Boolean? = null,
     val layout: PresetLayout? = null,
     val opacity: Float = 0.72f,
@@ -584,8 +567,6 @@ data class ContainerProfile(
         put("confirmExit", confirmExit)
         put("showTitle", showTitle)
         put("direction", direction.prefName)
-        put("ratio", ratio.prefName)
-        put("dim", dim.toDouble())
         if (haptics != null) put("haptics", haptics)
         layout?.writeTo(this)
         put("opacity", opacity.toDouble())
@@ -680,8 +661,6 @@ data class ContainerProfile(
                 confirmExit = obj.optBoolean("confirmExit", false),
                 showTitle = if (obj.has("showTitle")) obj.optBoolean("showTitle", true) else true,
                 direction = ScreenDirection.fromName(obj.optString("direction", "")),
-                ratio = ViewRatio.fromName(obj.optString("ratio", "")),
-                dim = num("dim", 0f, 0f, 0.7f),
                 haptics = if (obj.has("haptics") && !obj.isNull("haptics")) obj.optBoolean("haptics") else null,
                 layout = preset,
                 opacity = num("opacity", 0.72f, 0.25f, 1f),
@@ -747,7 +726,7 @@ data class OchaContainer(
                 accentColorArgb = argb,
                 chosenCover = cover?.let { CoverArt.manual(it) },
                 recognition = rec,
-                profile = profile.copy(ratio = ViewRatio.WIDE, direction = ScreenDirection.LANDSCAPE),
+                profile = profile.copy(direction = ScreenDirection.LANDSCAPE),
             )
         }
 
