@@ -10,14 +10,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import dev.ocha.core.OchaContainer
 import dev.ocha.core.OchaPlugin
 import dev.ocha.core.OchaStore
 import dev.ocha.core.PluginKind
 import dev.ocha.ui.components.CoverArtwork
-import dev.ocha.ui.components.IosIconTile
+import dev.ocha.ui.components.OchaGlyph
+import dev.ocha.ui.components.StatusPill
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.launch
 import ui.feice.mochi.basic.MochiButton
@@ -71,14 +71,17 @@ fun PluginSettingsScreen(
                 title = plugin.label,
                 subtitle = "${plugin.kind.label} · v${plugin.version}" +
                     (if (plugin.description.isNotBlank()) "\n${plugin.description}" else ""),
-                leadingStyle = MochiListLeadingStyle.Tile,
-                leadingSize = 42.dp,
                 leading = {
-                    IosIconTile(
+                    OchaGlyph(
                         if (plugin.kind == PluginKind.ENGINES) "cpu" else "blocks",
-                        if (plugin.kind == PluginKind.ENGINES) Color(0xFF0088FF) else Color(0xFF34C759),
-                        size = 42.dp,
-                        glyphSize = 21.dp,
+                        tint = cs.primary,
+                        size = 24.dp,
+                    )
+                },
+                trailing = {
+                    StatusPill(
+                        text = plugin.kind.label,
+                        color = cs.primary,
                     )
                 },
             )

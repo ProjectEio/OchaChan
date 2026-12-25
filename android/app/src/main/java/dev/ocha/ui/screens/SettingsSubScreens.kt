@@ -31,13 +31,12 @@ import dev.ocha.core.OchaStore
 import dev.ocha.core.Updates
 import dev.ocha.core.parseCoverUrl
 import dev.ocha.ui.OchaPickers
-import dev.ocha.ui.components.IosIconTile
+import dev.ocha.ui.components.OchaActionButton
+import dev.ocha.ui.components.OchaGlyph
 import dev.ocha.ui.components.formatBytes
 import dev.ocha.ui.components.rememberFileBitmap
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.launch
-import ui.feice.mochi.basic.MochiButton
-import ui.feice.mochi.basic.MochiButtonStyle
 import ui.feice.mochi.basic.MochiDialog
 import ui.feice.mochi.basic.MochiDialogAction
 import ui.feice.mochi.basic.MochiDialogActionRole
@@ -47,7 +46,6 @@ import ui.feice.mochi.basic.MochiTextField
 import ui.feice.mochi.basic.MochiToastState
 import ui.feice.mochi.basic.Text
 import ui.feice.mochi.icons.MochiLucideIcon
-import ui.feice.mochi.list.MochiListLeadingStyle
 import ui.feice.mochi.list.MochiListRow
 import ui.feice.mochi.list.MochiListSection
 import ui.feice.mochi.list.MochiListSliderRow
@@ -100,7 +98,7 @@ fun BackgroundSettingsScreen(
             MochiListRow(
                 title = "导入图片或视频",
                 subtitle = "图片 ≤ 24 MB · 视频 ≤ 256 MB",
-                leading = { MochiLucideIcon("image-plus", tint = cs.primary) },
+                leading = { OchaGlyph("image-plus") },
                 chevron = true,
                 onClick = {
                     pickers.pickBackground { uri ->
@@ -217,8 +215,7 @@ fun GlobalPresetScreen(
                     title = preset.label,
                     subtitle = "${preset.summary} · ${p.direction.label} · ${p.ratio.label}",
                     checked = selected == preset,
-                    leadingStyle = MochiListLeadingStyle.Tile,
-                    leading = { IosIconTile(preset.iconName, store.accent.primary) },
+                    leading = { OchaGlyph(preset.iconName, tint = if (selected == preset) store.accent.primary else MochiTheme.colorScheme.onSurfaceVariant) },
                     onClick = { selected = preset },
                 )
             }
@@ -232,16 +229,15 @@ fun GlobalPresetScreen(
             )
         }
 
-        MochiButton(
+        OchaActionButton(
+            text = "应用预设",
             onClick = {
                 store.applyGlobalPreset(selected, applyExisting)
                 toast.show("已应用全局预设")
                 onBack()
             },
             modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text("应用预设")
-        }
+        )
     }
 }
 

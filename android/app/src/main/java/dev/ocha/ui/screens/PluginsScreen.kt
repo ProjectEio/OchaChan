@@ -32,10 +32,8 @@ import dev.ocha.core.PluginKind
 import dev.ocha.core.searchPlugins
 import dev.ocha.ui.OchaPickers
 import dev.ocha.ui.components.EmptyStateView
-import dev.ocha.ui.components.IosIconTile
 import dev.ocha.ui.components.OchaActionButton
 import dev.ocha.ui.components.OchaGlyph
-import dev.ocha.ui.components.StatusPill
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -109,7 +107,6 @@ fun PluginsScreen(
 
     MochiLargeTitleScaffold(
         title = "插件",
-        subtitle = "共 $total 个已安装",
         actions = {
             MochiBarIconButton(
                 onClick = { showInstallDialog = true },
@@ -131,20 +128,19 @@ fun PluginsScreen(
         contentSpacing = 20.dp,
     ) {
         if (total > 0 && query.isBlank()) {
-            // Apple-style overview telemetry card
             MochiListCard(Modifier.fillMaxWidth()) {
                 Column(
                     Modifier.fillMaxWidth().padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Row(
                         Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.Bottom,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 Text(
                                     "$total",
@@ -154,10 +150,15 @@ fun PluginsScreen(
                                     ),
                                     color = cs.onSurface,
                                 )
-                                StatusPill("已验签", cs.primary)
+                                Text(
+                                    "已安装",
+                                    style = MochiTheme.textStyles.footnote,
+                                    color = cs.onSurfaceVariant,
+                                    modifier = Modifier.padding(bottom = 6.dp),
+                                )
                             }
                             Text(
-                                "本地运行时模块就绪，支持完全离线使用",
+                                if (totalFeatures > 0) "引擎 $totalEngines · 功能 $totalFeatures" else "$totalEngines 个引擎",
                                 style = MochiTheme.textStyles.footnote,
                                 color = cs.onSurfaceVariant,
                             )
@@ -170,24 +171,23 @@ fun PluginsScreen(
                         )
                     }
 
-                    // Stacked distribution bar
-                    val engineFrac = (totalEngines.toFloat() / total.coerceAtLeast(1)).coerceIn(0f, 1f)
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .height(8.dp)
-                            .clip(MochiCapsule)
-                            .background(cs.tertiaryContainer),
-                    ) {
-                        if (engineFrac > 0f) {
-                            Box(
-                                Modifier
-                                    .weight(engineFrac)
-                                    .fillMaxHeight()
-                                    .background(store.accent.primary, MochiCapsule),
-                            )
-                        }
-                        if (totalFeatures > 0) {
+                    if (totalFeatures > 0) {
+                        val engineFrac = (totalEngines.toFloat() / total.coerceAtLeast(1)).coerceIn(0f, 1f)
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(MochiCapsule)
+                                .background(cs.tertiaryContainer),
+                        ) {
+                            if (engineFrac > 0f) {
+                                Box(
+                                    Modifier
+                                        .weight(engineFrac)
+                                        .fillMaxHeight()
+                                        .background(store.accent.primary, MochiCapsule),
+                                )
+                            }
                             Box(
                                 Modifier
                                     .weight((1f - engineFrac).coerceAtLeast(0.02f))
@@ -195,14 +195,6 @@ fun PluginsScreen(
                                     .background(ios.green, MochiCapsule),
                             )
                         }
-                    }
-
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    ) {
-                        LegendDot(color = store.accent.primary, label = "引擎插件 $totalEngines")
-                        LegendDot(color = ios.green, label = "功能插件 $totalFeatures")
                     }
                 }
             }
@@ -218,11 +210,11 @@ fun PluginsScreen(
             )
         } else {
             val searching = query.isNotBlank()
-            MochiListSection(header = if (searching) "搜索结果 ${filtered.size}" else "模块分类") {
+            MochiListSection(header = if (searching) "搜索结果" else null) {
                 if (engines.isNotEmpty()) {
                     MochiListDisclosure(
-                        title = "引擎插件",
-                        subtitle = "${engines.size} 个",
+                        title = "引擎",
+                        subtitle = "${engines.size}",
                         leadingStyle = MochiListLeadingStyle.Symbol,
                         leading = { OchaGlyph("cpu", cs.primary) },
                         expanded = searching || expanded[PluginKind.ENGINES] == true,
@@ -232,7 +224,7 @@ fun PluginsScreen(
                             val count = store.enabledCount(p.id)
                             MochiListRow(
                                 title = p.label,
-                                subtitle = if (count > 0) "已用于 $count 个容器" else p.description.ifBlank { p.id },
+                                subtitle = (if (count > 0) "已用于 $count 个容器" else p.description).ifBlank { null },
                                 value = "v${p.version}",
                                 chevron = true,
                                 onClick = { onOpenPlugin(p) },
@@ -242,8 +234,8 @@ fun PluginsScreen(
                 }
                 if (features.isNotEmpty()) {
                     MochiListDisclosure(
-                        title = "功能插件",
-                        subtitle = "${features.size} 个",
+                        title = "功能",
+                        subtitle = "${features.size}",
                         leadingStyle = MochiListLeadingStyle.Symbol,
                         leading = { OchaGlyph("blocks", ios.green) },
                         expanded = searching || expanded[PluginKind.PLUGINS] == true,
@@ -253,7 +245,7 @@ fun PluginsScreen(
                             val count = store.enabledCount(p.id)
                             MochiListRow(
                                 title = p.label,
-                                subtitle = if (count > 0) "已用于 $count 个容器" else p.description.ifBlank { p.id },
+                                subtitle = (if (count > 0) "已用于 $count 个容器" else p.description).ifBlank { null },
                                 value = "v${p.version}",
                                 chevron = true,
                                 onClick = { onOpenPlugin(p) },
@@ -269,7 +261,7 @@ fun PluginsScreen(
         visible = showInstallDialog,
         onDismissRequest = { showInstallDialog = false },
         title = "安装插件",
-        message = if (store.developerMode) "选择 .ocha、ZIP 或动态库文件" else "选择已签名的 .ocha 插件包",
+        message = if (store.developerMode) "选择 .ocha、ZIP 或动态库" else "选择 .ocha 插件包",
         actions = persistentListOf(
             MochiDialogAction("取消", MochiDialogActionRole.Cancel),
             MochiDialogAction("选择文件", MochiDialogActionRole.Primary) { installFromPicker() },
@@ -307,16 +299,4 @@ fun PluginsScreen(
             }
         } else null,
     )
-}
-
-@Composable
-private fun LegendDot(color: Color, label: String) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Box(Modifier.size(8.dp).background(color, CircleShape))
-        Text(
-            label,
-            style = MochiTheme.textStyles.footnote.copy(fontSize = 12.5.sp),
-            color = MochiTheme.colorScheme.onSurfaceVariant,
-        )
-    }
 }

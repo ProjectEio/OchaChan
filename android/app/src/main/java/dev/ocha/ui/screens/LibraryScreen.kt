@@ -1,6 +1,8 @@
 package dev.ocha.ui.screens
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -28,7 +30,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.foundation.Canvas
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -106,16 +113,18 @@ fun LibraryScreen(
     val title = store.currentGroup ?: "容器"
     val subtitleText = when {
         batchMode -> null
-        inGroup -> "${store.sortedContainers(filterGroup = store.currentGroup).size} 个容器"
-        store.containers.isEmpty() -> "${store.available.size} 个插件就绪"
-        else -> "共 ${store.containers.size} 个容器"
+        inGroup -> "${store.sortedContainers(filterGroup = store.currentGroup).size} 部"
+        else -> null
     }
     val hasContainers = store.containers.isNotEmpty()
+    val showSearch = !batchMode && store.containers.size > 1
+    val showControls = hasContainers && query.isBlank() && !inGroup && !batchMode &&
+        (store.containers.size > 1 || store.groups.isNotEmpty())
     val items = store.sortedContainers(
         filterGroup = if (query.isNotBlank()) null else store.currentGroup,
         query = query,
     )
-    val showFolders = query.isBlank() && !inGroup && store.section == OchaStore.FOLDERS
+    val showFolders = showControls && store.section == OchaStore.FOLDERS
 
     val moreMenuItems = remember(store.sort) {
         persistentListOf(
@@ -198,18 +207,18 @@ fun LibraryScreen(
                 }
             }
         },
-        searchBar = if (!batchMode && hasContainers) {
+        searchBar = if (showSearch) {
             {
                 MochiSearchBar(
                     query = query,
                     onQueryChange = { query = it },
-                    placeholder = "搜索全部容器",
+                    placeholder = "搜索游戏",
                 )
             }
         } else null,
         contentSpacing = 18.dp,
     ) {
-        if (hasContainers && query.isBlank() && !inGroup && !batchMode) {
+        if (showControls) {
             Row(
                 Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -354,11 +363,11 @@ fun LibraryScreen(
         } else if (items.isEmpty()) {
             EmptyStateView(
                 icon = if (query.isNotBlank()) "search-x" else "gamepad-2",
-                title = if (query.isNotBlank()) "没有找到容器" else "开始你的第一款游戏",
-                subtitle = if (query.isNotBlank()) "换个关键词试试" else "导入本地 ZIP 或原始格式文件，自动识别引擎并匹配封面",
-                actionLabel = if (query.isNotBlank()) "清除搜索" else "导入首个容器",
+                title = if (query.isNotBlank()) "没有找到匹配内容" else "书架还是空的",
+                subtitle = if (query.isNotBlank()) "换个关键词试试" else "导入本地游戏包即可开始游玩",
+                actionLabel = if (query.isNotBlank()) "清除搜索" else "导入游戏",
                 onAction = { if (query.isNotBlank()) query = "" else onImport() },
-                secondaryLabel = if (query.isBlank() && !inGroup) "浏览插件工坊" else null,
+                secondaryLabel = if (query.isBlank() && !inGroup) "去工坊看看" else null,
                 onSecondary = if (query.isBlank() && !inGroup) onOpenWorkshop else null,
                 illustration = if (query.isBlank()) {
                     { LibraryEmptyIllustration(accent = store.accent.primary) }
@@ -370,11 +379,7 @@ fun LibraryScreen(
                     val selected = item.id in selectedIds
                     MochiListRow(
                         title = item.name,
-                        subtitle = listOfNotNull(
-                            item.group ?: OchaStore.UNGROUPED,
-                            item.recognition["engine"],
-                        ).joinToString(" · "),
-                        value = if (batchMode) null else formatRelativeTime(item.lastOpened),
+                        subtitle = formatRelativeTime(item.lastOpened).takeIf { it.isNotBlank() },
                         checked = batchMode && selected,
                         chevron = !batchMode,
                         leadingStyle = ui.feice.mochi.list.MochiListLeadingStyle.Tile,
@@ -397,24 +402,15 @@ fun LibraryScreen(
                     )
                 }
             }
-        } else if (items.size == 1 && !batchMode) {
-            val single = items.first()
-            FeaturedContainerCard(
-                item = single,
-                onPlay = { store.haptic(view); onOpen(single) },
-                onSettings = { store.haptic(view); onOpenSettings(single) },
-            )
         } else {
-            val useWide = items.size <= 4 && store.groups.isEmpty() && query.isBlank() && !inGroup
             val rows = items.chunked(2)
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
                 for (pair in rows) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                         for (item in pair) {
                             val selected = item.id in selectedIds
-                            ContainerGridCard(
+                            PosterShelfCard(
                                 item = item,
-                                aspect = if (useWide) 1.35f else 0.78f,
                                 batchMode = batchMode,
                                 selected = selected,
                                 onClick = {
@@ -423,7 +419,7 @@ fun LibraryScreen(
                                         if (selected) selectedIds.remove(item.id) else selectedIds.add(item.id)
                                     } else onOpen(item)
                                 },
-                                onLongClick = {
+                                onSettings = {
                                     store.haptic(view, strong = true)
                                     onOpenSettings(item)
                                 },
@@ -431,7 +427,14 @@ fun LibraryScreen(
                             )
                         }
                         if (pair.size == 1) {
-                            Spacer(Modifier.weight(1f))
+                            if (!batchMode && query.isBlank()) {
+                                AddShelfSlotCard(
+                                    onClick = { store.haptic(view); onImport() },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            } else {
+                                Spacer(Modifier.weight(1f))
+                            }
                         }
                     }
                 }
@@ -477,7 +480,8 @@ fun LibraryScreen(
                     placeholder = "新建分组名称",
                     modifier = Modifier.weight(1f),
                 )
-                MochiButton(
+                OchaActionButton(
+                    text = "添加",
                     onClick = {
                         if (store.addGroup(newGroupName)) {
                             newGroupName = ""
@@ -487,11 +491,8 @@ fun LibraryScreen(
                         }
                     },
                     enabled = newGroupName.isNotBlank(),
-                    style = MochiButtonStyle.Filled,
                     minHeight = 44.dp,
-                ) {
-                    Text("添加")
-                }
+                )
             }
 
             MochiListSection {
@@ -596,144 +597,148 @@ fun LibraryScreen(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun FeaturedContainerCard(
+private fun PosterShelfCard(
     item: OchaContainer,
-    onPlay: () -> Unit,
+    batchMode: Boolean,
+    selected: Boolean,
+    onClick: () -> Unit,
     onSettings: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val cs = MochiTheme.colorScheme
-    MochiListCard(
-        modifier = Modifier
-            .fillMaxWidth()
-            .combinedClickable(onClick = onPlay, onLongClick = onSettings),
+    val isDark = cs.isDark
+    val coverShape = MochiRoundedRectangle(20.dp)
+    val lastPlayed = formatRelativeTime(item.lastOpened)
+
+    Column(
+        modifier = modifier.combinedClickable(
+            interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+            indication = null,
+            onClick = onClick,
+            onLongClick = onSettings,
+        ),
+        verticalArrangement = Arrangement.spacedBy(9.dp),
     ) {
-        Column(Modifier.fillMaxWidth()) {
-            Box(Modifier.fillMaxWidth().aspectRatio(16f / 10f)) {
-                CoverArtwork(item, Modifier.fillMaxSize(), cornerRadius = 24.dp)
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(0.72f)
+                .shadow(
+                    elevation = if (isDark) 10.dp else 12.dp,
+                    shape = coverShape,
+                    ambientColor = Color.Black.copy(alpha = if (isDark) 0.45f else 0.14f),
+                    spotColor = Color.Black.copy(alpha = if (isDark) 0.45f else 0.14f),
+                )
+                .clip(coverShape)
+                .border(0.5.dp, cs.outlineVariant.copy(alpha = if (isDark) 0.4f else 0.6f), coverShape),
+        ) {
+            CoverArtwork(item, Modifier.fillMaxSize(), cornerRadius = 20.dp)
+            if (batchMode) {
                 Box(
                     Modifier
-                        .fillMaxSize()
+                        .align(Alignment.TopEnd)
+                        .padding(10.dp)
+                        .size(26.dp)
                         .background(
-                            androidx.compose.ui.graphics.Brush.verticalGradient(
-                                listOf(Color.Transparent, Color.Transparent, Color.Black.copy(alpha = 0.55f)),
-                            ),
-                        ),
-                )
-                item.recognition["engine"]?.let { engine ->
-                    Box(
-                        Modifier
-                            .align(Alignment.TopStart)
-                            .padding(14.dp)
-                            .background(Color.Black.copy(alpha = 0.42f), ui.feice.mochi.shape.MochiCapsule)
-                            .padding(horizontal = 10.dp, vertical = 4.dp),
-                    ) {
-                        Text(
-                            engine,
-                            style = MochiTheme.textStyles.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = Color.White,
-                            maxLines = 1,
+                            if (selected) cs.primary else Color.Black.copy(alpha = 0.4f),
+                            CircleShape,
                         )
+                        .border(1.5.dp, Color.White.copy(alpha = 0.85f), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (selected) {
+                        MochiLucideIcon("check", tint = Color.White, size = 14.dp, optical = false)
                     }
                 }
-                Text(
-                    formatRelativeTime(item.lastOpened),
-                    style = MochiTheme.textStyles.footnote,
-                    color = Color.White.copy(alpha = 0.88f),
-                    modifier = Modifier.align(Alignment.BottomStart).padding(horizontal = 16.dp, vertical = 12.dp),
-                )
             }
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        }
+        Row(
+            Modifier.fillMaxWidth().padding(start = 2.dp),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    item.name,
+                    style = MochiTheme.textStyles.subhead.copy(fontWeight = FontWeight.SemiBold),
+                    color = cs.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (lastPlayed.isNotBlank()) {
                     Text(
-                        item.name,
-                        style = MochiTheme.textStyles.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = cs.onSurface,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        if (item.entryVerified) "入口已验证" else "仅索引",
+                        lastPlayed,
                         style = MochiTheme.textStyles.footnote,
                         color = cs.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                ui.feice.mochi.basic.MochiIconButton(
-                    onClick = onSettings,
-                    style = MochiButtonStyle.Tonal,
-                    size = 40.dp,
+            }
+            if (!batchMode) {
+                Box(
+                    Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onSettings),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    MochiLucideIcon("settings-2", size = 18.dp, contentDescription = "容器设置")
+                    MochiLucideIcon(
+                        "ellipsis",
+                        tint = cs.onSurfaceVariant.copy(alpha = 0.75f),
+                        size = 16.dp,
+                        contentDescription = "设置",
+                        optical = false,
+                    )
                 }
-                OchaActionButton(
-                    text = "启动",
-                    icon = "play",
-                    onClick = onPlay,
-                    minHeight = 40.dp,
-                )
             }
         }
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ContainerGridCard(
-    item: OchaContainer,
-    aspect: Float,
-    batchMode: Boolean,
-    selected: Boolean,
+private fun AddShelfSlotCard(
     onClick: () -> Unit,
-    onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val cs = MochiTheme.colorScheme
-    MochiListCard(
-        modifier = modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick),
+    val dashColor = cs.onSurfaceVariant.copy(alpha = if (cs.isDark) 0.28f else 0.22f)
+    val shape = MochiRoundedRectangle(20.dp)
+    Box(
+        modifier = modifier
+            .aspectRatio(0.72f)
+            .clip(shape)
+            .background(cs.surface.copy(alpha = if (cs.isDark) 0.35f else 0.55f), shape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
     ) {
-        Column(Modifier.fillMaxWidth()) {
-            Box(Modifier.fillMaxWidth().aspectRatio(aspect)) {
-                CoverArtwork(item, Modifier.fillMaxSize(), cornerRadius = 22.dp)
-                if (batchMode) {
-                    Box(
-                        Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(8.dp)
-                            .size(26.dp)
-                            .background(if (selected) cs.primary else Color.Black.copy(alpha = 0.4f), CircleShape),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (selected) {
-                            MochiLucideIcon("check", tint = Color.White, size = 15.dp, optical = false)
-                        }
-                    }
-                }
+        Canvas(Modifier.fillMaxSize()) {
+            drawRoundRect(
+                color = dashColor,
+                cornerRadius = CornerRadius(20.dp.toPx(), 20.dp.toPx()),
+                style = Stroke(
+                    width = 1.2.dp.toPx(),
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 10f), 0f),
+                ),
+            )
+        }
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(
+                Modifier
+                    .size(40.dp)
+                    .background(cs.surfaceContainerHigh.copy(alpha = 0.85f), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                MochiLucideIcon("plus", tint = cs.onSurfaceVariant, size = 20.dp, optical = false)
             }
-            Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    item.name,
-                    style = MochiTheme.textStyles.body.copy(fontWeight = FontWeight.SemiBold),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    buildString {
-                        append(formatRelativeTime(item.lastOpened))
-                        item.recognition["engine"]?.let { append(" · $it") }
-                    },
-                    style = MochiTheme.textStyles.footnote,
-                    color = cs.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+            Text(
+                "添加游戏",
+                style = MochiTheme.textStyles.footnote.copy(fontWeight = FontWeight.Medium),
+                color = cs.onSurfaceVariant,
+            )
         }
     }
 }

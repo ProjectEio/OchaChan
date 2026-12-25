@@ -28,14 +28,14 @@ import dev.ocha.core.TouchPreset
 import dev.ocha.core.ViewRatio
 import dev.ocha.ui.OchaPickers
 import dev.ocha.ui.components.CoverArtwork
+import dev.ocha.ui.components.OchaActionButton
+import dev.ocha.ui.components.OchaGlyph
 import dev.ocha.ui.components.formatBytes
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import ui.feice.mochi.basic.MochiBarButton
-import ui.feice.mochi.basic.MochiButton
-import ui.feice.mochi.basic.MochiButtonStyle
 import ui.feice.mochi.basic.MochiDialog
 import ui.feice.mochi.basic.MochiDialogAction
 import ui.feice.mochi.basic.MochiDialogActionRole
@@ -48,7 +48,6 @@ import ui.feice.mochi.basic.MochiTextField
 import ui.feice.mochi.basic.MochiToastState
 import ui.feice.mochi.basic.Text
 import ui.feice.mochi.basic.rememberMochiSheetState
-import ui.feice.mochi.icons.MochiLucideIcon
 import ui.feice.mochi.list.MochiListLeadingStyle
 import ui.feice.mochi.list.MochiListRow
 import ui.feice.mochi.list.MochiListSection
@@ -123,7 +122,7 @@ fun ContainerSettingsScreen(
                 MochiListSection {
                     MochiListRow(
                         title = draft.name,
-                        subtitle = "${draft.profile.direction.label} · ${draft.profile.ratio.label}\n${draft.importStatus}",
+                        subtitle = "${draft.profile.direction.label} · ${draft.profile.ratio.label}",
                         leadingStyle = MochiListLeadingStyle.Tile,
                         leadingSize = 52.dp,
                         leading = { CoverArtwork(draft, Modifier.size(52.dp), cornerRadius = 12.dp) },
@@ -195,7 +194,7 @@ fun ContainerSettingsScreen(
                     for (m in SurfaceMode.entries) {
                         MochiListRow(
                             title = m.label,
-                            leading = { MochiLucideIcon(m.iconName, tint = cs.primary, size = 20.dp) },
+                            leading = { OchaGlyph(m.iconName, tint = if (draft.profile.pointer == m) cs.primary else cs.onSurfaceVariant, size = 19.dp) },
                             checked = draft.profile.pointer == m,
                             onClick = { updateProfile { it.copy(pointer = m) } },
                         )
@@ -225,7 +224,7 @@ fun ContainerSettingsScreen(
                             val active = (draft.profile.layout?.preset ?: store.touchLayout.preset) == tp
                             MochiListRow(
                                 title = tp.label,
-                                leading = { MochiLucideIcon(tp.iconName, tint = cs.primary, size = 20.dp) },
+                                leading = { OchaGlyph(tp.iconName, tint = if (active) cs.primary else cs.onSurfaceVariant, size = 19.dp) },
                                 checked = active,
                                 onClick = { updateProfile { it.copy(layout = (it.layout ?: store.touchLayout).select(tp)) } },
                             )
@@ -308,15 +307,16 @@ fun ContainerSettingsScreen(
             }
         }
 
-        MochiButton(
+        OchaActionButton(
+            text = "预览效果",
+            icon = "eye",
+            primary = false,
             onClick = {
                 store.updateContainer(draft)
                 onPreview(draft, StageMode.PREVIEW)
             },
             modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text("预览效果")
-        }
+        )
     }
 
     // Name edit sheet
@@ -330,11 +330,12 @@ fun ContainerSettingsScreen(
                 placeholder = "输入名称",
                 modifier = Modifier.fillMaxWidth(),
             )
-            MochiButton(
+            OchaActionButton(
+                text = "确定",
                 onClick = { draft = draft.copy(name = text.trim()); nameSheet.hide() },
                 enabled = text.isNotBlank(),
                 modifier = Modifier.fillMaxWidth(),
-            ) { Text("确定") }
+            )
         }
     }
 

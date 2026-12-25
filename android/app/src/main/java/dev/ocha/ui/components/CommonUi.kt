@@ -98,6 +98,7 @@ fun CoverArtwork(
                 bitmap = bmp,
                 contentDescription = item.name,
                 contentScale = ContentScale.Crop,
+                alignment = androidx.compose.ui.BiasAlignment(0f, -0.4f),
                 modifier = Modifier.fillMaxSize(),
             )
         } else {

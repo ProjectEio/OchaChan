@@ -108,7 +108,6 @@ fun SettingsScreen(
 
     MochiLargeTitleScaffold(
         title = "设置",
-        subtitle = "偏好与外观",
         contentSpacing = 20.dp,
     ) {
         // 1. Calm Ocha Identity Banner (matches the About sheet aesthetic)
@@ -139,7 +138,7 @@ fun SettingsScreen(
                         color = cs.onSurface,
                     )
                     Text(
-                        "v${AppInfo.displayVersion} · ${store.available.size} 个插件 · ${store.containers.size} 个容器",
+                        "v${AppInfo.displayVersion}",
                         style = MochiTheme.textStyles.footnote,
                         color = cs.onSurfaceVariant,
                     )
@@ -258,7 +257,7 @@ fun SettingsScreen(
         }
 
         // 4. Clean Monochrome Grouped Lists (bare Outline glyphs, zero rainbow boxes)
-        MochiListSection(header = "体验与内容") {
+        MochiListSection(header = "内容与外观") {
             MochiListRow(
                 title = "界面背景",
                 value = bgSummary,
@@ -293,7 +292,7 @@ fun SettingsScreen(
             )
         }
 
-        MochiListSection(header = "系统与更新") {
+        MochiListSection(header = "通用") {
             MochiListRow(
                 title = if (AppInfo.isPreview) "刷新状态" else "检查更新",
                 subtitle = store.updates.error,
@@ -323,7 +322,7 @@ fun SettingsScreen(
             )
             MochiListRow(
                 title = "开发者模式",
-                subtitle = "允许加载未签名的本地模块",
+                subtitle = "加载本地调试模块",
                 leadingStyle = MochiListLeadingStyle.Symbol,
                 leading = { OchaGlyph("terminal") },
                 trailing = {
@@ -447,17 +446,19 @@ fun SettingsScreen(
             }
             MochiListSection {
                 MochiListRow(
-                    title = "版本信息",
-                    value = "点击复制",
+                    title = "版本",
+                    value = "v${AppInfo.displayVersion}",
                     onClick = {
                         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                         cm.setPrimaryClip(ClipData.newPlainText("version", "${AppInfo.appName} v${AppInfo.displayVersion} (${AppInfo.appBuild})"))
                         toast.show("已复制版本信息")
                     },
                 )
-                MochiListRow(title = "界面框架", value = "Compose · mochi-ios")
-                MochiListRow(title = "渲染材质", value = "AGSL 液态玻璃")
-                MochiListRow(title = "核心架构", value = "Kotlin · ARM64 JNI")
+                if (store.developerMode) {
+                    MochiListRow(title = "界面框架", value = "Compose · mochi-ios")
+                    MochiListRow(title = "渲染材质", value = "AGSL 液态玻璃")
+                    MochiListRow(title = "核心架构", value = "Kotlin · ARM64 JNI")
+                }
             }
             Spacer(Modifier.height(4.dp))
         }

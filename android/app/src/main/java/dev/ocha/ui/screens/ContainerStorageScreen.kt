@@ -98,10 +98,10 @@ fun ContainerStorageScreen(
                     trailing = {
                         MochiButton(
                             onClick = { showSweepConfirm = true },
-                            style = MochiButtonStyle.Tonal,
-                            colors = ui.feice.mochi.basic.MochiButtonDefaults.colors(MochiButtonStyle.Tonal).copy(content = cs.error),
+                            style = MochiButtonStyle.Text,
+                            colors = ui.feice.mochi.basic.MochiButtonDefaults.colors(MochiButtonStyle.Text).copy(content = cs.error),
                             minHeight = 32.dp,
-                        ) { Text("清空游戏文件") }
+                        ) { Text("清空") }
                     },
                 )
             }

@@ -112,8 +112,7 @@ fun WorkshopScreen(
 
     MochiLargeTitleScaffold(
         title = "工坊",
-        subtitle = store.updates.lastSyncedAt.takeIf { it > 0L }?.let { "上次同步 ${formatSyncTime(it)}" }
-            ?: if (allListings.isNotEmpty()) "${allListings.size} 个官方插件" else "在线插件索引",
+        subtitle = store.updates.lastSyncedAt.takeIf { it > 0L }?.let { "${formatSyncTime(it)} 更新" },
         actions = {
             MochiBarIconButton(
                 onClick = { scope.launch { sync() } },
@@ -141,21 +140,21 @@ fun WorkshopScreen(
             MochiSegmentedControl(
                 selectedIndex = if (selectedKind == PluginKind.ENGINES) 0 else 1,
                 onSelect = { selectedKind = if (it == 0) PluginKind.ENGINES else PluginKind.PLUGINS },
-                items = persistentListOf("引擎插件 $engineCount", "功能插件 $pluginCount"),
+                items = persistentListOf("引擎 $engineCount", "功能 $pluginCount"),
                 modifier = Modifier.fillMaxWidth(),
             )
         }
 
         if (syncing && allListings.isEmpty()) {
             MochiListSection {
-                MochiListRow(title = "正在同步工坊索引…", loading = true)
+                MochiListRow(title = "加载中…", loading = true)
             }
         } else if (syncError != null && allListings.isEmpty()) {
             EmptyStateView(
                 icon = "cloud-off",
-                title = "工坊暂不可用",
+                title = "暂时无法连接",
                 subtitle = syncError,
-                actionLabel = "重新连接",
+                actionLabel = "重试",
                 onAction = { scope.launch { sync() } },
             )
         }

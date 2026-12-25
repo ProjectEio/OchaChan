@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import dev.ocha.core.GamePreview
 import dev.ocha.core.OchaStore
 import dev.ocha.ui.OchaPickers
+import dev.ocha.ui.components.OchaActionButton
 import dev.ocha.ui.components.formatBytes
 import dev.ocha.ui.components.rememberFileBitmap
 import kotlinx.coroutines.Dispatchers
@@ -161,7 +162,8 @@ fun ImporterSheet(
                             placeholder = "/sdcard/Download/game.zip",
                             modifier = Modifier.weight(1f),
                         )
-                        MochiButton(
+                        OchaActionButton(
+                            text = "读取",
                             onClick = {
                                 errorText = null
                                 loading = true
@@ -180,7 +182,7 @@ fun ImporterSheet(
                             },
                             enabled = manualPath.isNotBlank() && !loading,
                             minHeight = 44.dp,
-                        ) { Text("读取") }
+                        )
                     }
                 }
 
@@ -257,13 +259,15 @@ fun ImporterSheet(
                 }
 
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    MochiButton(
+                    OchaActionButton(
+                        text = "重选",
+                        primary = false,
                         onClick = { reset() },
-                        style = MochiButtonStyle.Tonal,
                         enabled = !importing,
                         modifier = Modifier.weight(1f),
-                    ) { Text("重选") }
-                    MochiButton(
+                    )
+                    OchaActionButton(
+                        text = if (importing) "导入中…" else "确认导入",
                         onClick = {
                             errorText = null
                             importing = true
@@ -293,7 +297,7 @@ fun ImporterSheet(
                         },
                         enabled = !importing,
                         modifier = Modifier.weight(1f),
-                    ) { Text(if (importing) "导入中…" else "确认导入") }
+                    )
                 }
             }
 
