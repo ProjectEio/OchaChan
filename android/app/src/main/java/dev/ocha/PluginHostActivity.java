@@ -63,8 +63,12 @@ public final class PluginHostActivity extends Activity {
     private boolean isTrustedPlugin(File pluginDir) {
         File proof = new File(pluginDir, ".ocha-proof");
         if (proof.isFile()) return true;
-        SharedPreferences prefs = getSharedPreferences("FlutterSharedPreferences", MODE_PRIVATE);
-        return prefs.getBoolean("flutter.ocha.developer", false);
+        SharedPreferences prefs = getSharedPreferences("ocha.prefs", MODE_PRIVATE);
+        if (prefs.contains("ocha.developer")) {
+            return prefs.getBoolean("ocha.developer", false);
+        }
+        SharedPreferences legacy = getSharedPreferences("FlutterSharedPreferences", MODE_PRIVATE);
+        return legacy.getBoolean("flutter.ocha.developer", false);
     }
 
     // Android 14+ (API 34) requires dynamically loaded dex files to be read-only.

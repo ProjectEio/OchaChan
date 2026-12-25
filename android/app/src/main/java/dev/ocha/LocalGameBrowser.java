@@ -11,7 +11,7 @@ import java.util.*;
 import java.util.function.Consumer;
 
 /** One origin per installation. Only the exported document's directory is served. */
-final class LocalGameBrowser extends WebView {
+public final class LocalGameBrowser extends WebView {
     private static final String POLICY =
         "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; "
         + "style-src 'self' 'unsafe-inline' data:; worker-src blob:; object-src 'none'; "
@@ -26,7 +26,7 @@ final class LocalGameBrowser extends WebView {
     private final Uri startPage;
     Runnable onFirstFrame;
 
-    LocalGameBrowser(Context context, String game, String entry, Consumer<String> error) throws IOException {
+    public LocalGameBrowser(Context context, String game, String entry, Consumer<String> error) throws IOException {
         this(context, game, entry, error, false);
     }
 
@@ -90,7 +90,7 @@ final class LocalGameBrowser extends WebView {
         });
     }
 
-    void start() { loadUrl(startPage.toString()); }
+    public void start() { loadUrl(startPage.toString()); }
 
     private boolean local(Uri uri) {
         return "https".equals(uri.getScheme()) && startPage.getEncodedAuthority().equals(uri.getEncodedAuthority());
