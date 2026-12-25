@@ -55,7 +55,6 @@ import dev.ocha.ui.screens.BackgroundSettingsScreen
 import dev.ocha.ui.screens.ContainerSettingsScreen
 import dev.ocha.ui.screens.ContainerStorageScreen
 import dev.ocha.ui.screens.CoverSettingsScreen
-import dev.ocha.ui.screens.GlobalPresetScreen
 import dev.ocha.ui.screens.ImporterSheet
 import dev.ocha.ui.screens.LibraryScreen
 import dev.ocha.ui.screens.ShelfDragBridge
@@ -162,6 +161,7 @@ fun OchaApp(
                 backgroundPath = store.backgroundPath,
                 backgroundType = store.backgroundType,
                 opacity = store.backgroundOpacity,
+                blurDp = store.backgroundBlur,
                 accent = store.accent.primary,
                 isDark = isDark,
             )
@@ -214,7 +214,6 @@ fun OchaApp(
                                         toast = toast,
                                         onOpenBackground = { nav.push("settings/background") },
                                         onOpenCover = { nav.push("settings/cover") },
-                                        onOpenPreset = { nav.push("settings/preset") },
                                         onShowUpdate = { showUpdateDialog = true },
                                     )
                                 }
@@ -275,12 +274,6 @@ fun OchaApp(
                     )
 
                     route == "settings/cover" -> CoverSettingsScreen(
-                        store = store,
-                        toast = toast,
-                        onBack = { nav.pop() },
-                    )
-
-                    route == "settings/preset" -> GlobalPresetScreen(
                         store = store,
                         toast = toast,
                         onBack = { nav.pop() },

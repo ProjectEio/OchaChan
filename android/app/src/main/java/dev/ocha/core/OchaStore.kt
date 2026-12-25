@@ -79,8 +79,6 @@ class OchaStore(val context: Context) {
         private set
     var customCoverUrl by mutableStateOf("")
         private set
-    var globalPreset by mutableStateOf(GlobalPreset.TOUCH)
-        private set
     var touchLayout by mutableStateOf(PresetLayout())
         private set
     var touchOpacity by mutableFloatStateOf(0.72f)
@@ -89,7 +87,9 @@ class OchaStore(val context: Context) {
         private set
     var backgroundType by mutableStateOf<OchaBackgroundType?>(null)
         private set
-    var backgroundOpacity by mutableFloatStateOf(0.34f)
+    var backgroundOpacity by mutableFloatStateOf(0.45f)
+        private set
+    var backgroundBlur by mutableFloatStateOf(18f)
         private set
 
     var version by mutableStateOf(0)
@@ -158,17 +158,17 @@ class OchaStore(val context: Context) {
         }
         state.optString("sort", "").takeIf { it.isNotEmpty() }?.let { sort = ShelfSort.fromName(it) }
         listMode = state.optBoolean("list", false)
-        if (state.has("haptics")) haptics = state.optBoolean("haptics", true)
         accent = OchaAccentPreset.fromName(state.optString("accent", ""))
         coverApi = CoverApi.fromName(state.optString("coverApi", ""))
         customCoverUrl = state.optString("customCoverUrl", "")
-        globalPreset = GlobalPreset.fromName(state.optString("globalPreset", ""))
         state.optString("backgroundPath", "").takeIf { it.isNotEmpty() }?.let { p ->
             backgroundPath = p
             backgroundType = OchaBackgroundType.fromName(state.optString("backgroundType", ""))
         }
         val bgOp = state.optDouble("backgroundOpacity", Double.NaN)
-        if (bgOp.isFinite()) backgroundOpacity = bgOp.toFloat().coerceIn(0.08f, 0.9f)
+        if (bgOp.isFinite()) backgroundOpacity = bgOp.toFloat().coerceIn(0.1f, 1f)
+        val bgBlur = state.optDouble("backgroundBlur", Double.NaN)
+        if (bgBlur.isFinite()) backgroundBlur = bgBlur.toFloat().coerceIn(0f, 40f)
         val preset = TouchPreset.fromName(state.optString("preset", ""))
         touchLayout = PresetLayout.fromJson(preset, state.optJSONObject("positions"))
         val tOp = state.optDouble("opacity", Double.NaN)
@@ -252,13 +252,12 @@ class OchaStore(val context: Context) {
             put("accent", accent.prefName)
             put("coverApi", coverApi.prefName)
             put("customCoverUrl", customCoverUrl)
-            put("haptics", haptics)
-            put("globalPreset", globalPreset.prefName)
             if (backgroundPath != null) {
                 put("backgroundPath", backgroundPath)
                 put("backgroundType", (backgroundType ?: OchaBackgroundType.IMAGE).prefName)
             }
             put("backgroundOpacity", backgroundOpacity.toDouble())
+            put("backgroundBlur", backgroundBlur.toDouble())
             touchLayout.writeTo(this)
             put("opacity", touchOpacity.toDouble())
         }
@@ -342,7 +341,6 @@ class OchaStore(val context: Context) {
         pureBlackDark = enabled
         prefs.edit().putBoolean(KEY_PURE_BLACK, enabled).apply()
     }
-    fun setHapticsEnabled(v: Boolean) { haptics = v; save() }
     fun setCoverSettings(api: CoverApi, customUrl: String = customCoverUrl) {
         coverApi = api
         customCoverUrl = customUrl
@@ -356,7 +354,11 @@ class OchaStore(val context: Context) {
         if (old != null && old != path) backgrounds.discard(old)
     }
     fun setGlobalBgOpacity(value: Float) {
-        backgroundOpacity = value.coerceIn(0.08f, 0.9f)
+        backgroundOpacity = value.coerceIn(0.1f, 1f)
+        save()
+    }
+    fun setGlobalBgBlur(value: Float) {
+        backgroundBlur = value.coerceIn(0f, 40f)
         save()
     }
     fun setGlobalTouchOpacity(value: Float) {
@@ -364,17 +366,7 @@ class OchaStore(val context: Context) {
         save()
     }
     fun setGlobalTouchLayout(layout: PresetLayout) { touchLayout = layout; save() }
-    fun applyGlobalPreset(preset: GlobalPreset, applyExisting: Boolean) {
-        globalPreset = preset
-        if (applyExisting) {
-            val baseProfile = preset.create()
-            for (i in containers.indices) {
-                val c = containers[i]
-                containers[i] = c.copy(profile = baseProfile.copy(pluginConfig = c.profile.pluginConfig))
-            }
-        }
-        save()
-    }
+    fun saveContainers() = save()
 
     fun setMirror(id: String?) {
         val norm = id?.takeIf { it.isNotEmpty() }
@@ -493,7 +485,7 @@ class OchaStore(val context: Context) {
             ).also { containers[existingIdx] = it }
         } else {
             val grp = currentGroup?.takeIf { it != UNGROUPED && it in groups }
-            OchaContainer.fromImport(game, accent.primary, coverPath, globalPreset.create())
+            OchaContainer.fromImport(game, accent.primary, coverPath)
                 .copy(group = grp)
                 .also { containers.add(0, it) }
         }

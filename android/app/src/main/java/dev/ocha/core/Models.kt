@@ -493,43 +493,6 @@ data class PresetLayout(
     }
 }
 
-enum class GlobalPreset(val label: String, val summary: String, val iconName: String) {
-    DESKTOP("桌面键盘", "触控板 · 快捷键", "keyboard"),
-    GAMEPAD("横屏手柄", "八向方向盘 · ABXY", "gamepad-2"),
-    TOUCH("竖屏触控", "隐藏虚拟按键", "hand"),
-    STILL("静态展示", "静止 · 无按键", "image");
-
-    val prefName: String get() = name.lowercase()
-
-    fun create(): ContainerProfile = when (this) {
-        DESKTOP -> ContainerProfile(
-            direction = ScreenDirection.LANDSCAPE,
-            inputMode = InputMode.STRIP,
-            layout = PresetLayout(TouchPreset.DESKTOP),
-            pointer = SurfaceMode.TRACKPAD,
-            confirmExit = true,
-        )
-        GAMEPAD -> ContainerProfile(
-            direction = ScreenDirection.LANDSCAPE,
-            inputMode = InputMode.LAYOUT,
-            customKeys = listOf(
-                OverlayKey(id = "directions", label = "方向盘", x = 0.06f, y = 0.83f, width = 144f, height = 144f, circle = true, pad = "arrows"),
-                OverlayKey.round("a", listOf("GamepadA"), "A", 0.89f, 0.94f, 52f),
-                OverlayKey.round("b", listOf("GamepadB"), "B", 0.975f, 0.76f, 50f),
-                OverlayKey.round("x", listOf("GamepadX"), "X", 0.805f, 0.76f, 50f),
-                OverlayKey.round("y", listOf("GamepadY"), "Y", 0.89f, 0.58f, 50f),
-            ),
-        )
-        TOUCH -> ContainerProfile(direction = ScreenDirection.PORTRAIT)
-        STILL -> ContainerProfile(showTitle = false, haptics = false)
-    }
-
-    companion object {
-        fun fromName(name: String?): GlobalPreset =
-            entries.firstOrNull { it.prefName == name } ?: TOUCH
-    }
-}
-
 data class ContainerProfile(
     val inputMode: InputMode = InputMode.DIRECT,
     val pointer: SurfaceMode = SurfaceMode.TOUCH,

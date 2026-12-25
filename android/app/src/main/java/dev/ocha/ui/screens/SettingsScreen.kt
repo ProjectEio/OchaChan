@@ -4,6 +4,8 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -14,11 +16,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -49,7 +54,6 @@ import ui.feice.mochi.basic.MochiBarButton
 import ui.feice.mochi.basic.MochiSheet
 import ui.feice.mochi.basic.MochiSheetContent
 import ui.feice.mochi.basic.MochiSheetHeader
-import ui.feice.mochi.basic.MochiSwitch
 import ui.feice.mochi.basic.MochiToastState
 import ui.feice.mochi.basic.Text
 import ui.feice.mochi.basic.rememberMochiSheetState
@@ -69,7 +73,6 @@ fun SettingsScreen(
     toast: MochiToastState,
     onOpenBackground: () -> Unit,
     onOpenCover: () -> Unit,
-    onOpenPreset: () -> Unit,
     onShowUpdate: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -187,7 +190,8 @@ fun SettingsScreen(
             }
         }
 
-        // 3. Dedicated calm Ocha Accent Palette strip
+        // 3. Tactile spring-expanding Ocha Accent Bar (zero flat distant circles!)
+        val isDark = cs.isDark
         MochiListCard(Modifier.fillMaxWidth()) {
             Column(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
@@ -205,46 +209,54 @@ fun SettingsScreen(
                     )
                     Text(
                         store.accent.label,
-                        style = MochiTheme.textStyles.footnote,
-                        color = cs.onSurfaceVariant,
+                        style = MochiTheme.textStyles.footnote.copy(fontWeight = FontWeight.SemiBold),
+                        color = store.accent.primary,
                     )
                 }
                 Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    Modifier.fillMaxWidth().height(52.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     for (preset in OchaAccentPreset.entries) {
                         val selected = store.accent == preset
-                        val ring by animateColorAsState(
-                            if (selected) preset.primary else Color.Transparent,
-                            label = "swatchRing",
+                        val tileWeight by animateFloatAsState(
+                            targetValue = if (selected) 1.65f else 1f,
+                            animationSpec = spring(dampingRatio = 0.72f, stiffness = 460f),
+                            label = "accentWeight",
                         )
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier.clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                            ) {
-                                store.haptic(view)
-                                store.setAccentPreset(preset)
-                            },
+                        val shape = MochiRoundedRectangle(14.dp)
+                        Box(
+                            modifier = Modifier
+                                .weight(tileWeight)
+                                .fillMaxHeight()
+                                .clip(shape)
+                                .background(
+                                    Brush.linearGradient(
+                                        listOf(
+                                            lerp(preset.primary, Color.White, if (selected) 0.16f else 0.06f),
+                                            preset.primary,
+                                            if (isDark) preset.deep else lerp(preset.primary, Color.Black, 0.08f),
+                                        ),
+                                    ),
+                                    shape,
+                                )
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                ) {
+                                    store.haptic(view)
+                                    store.setAccentPreset(preset)
+                                },
+                            contentAlignment = Alignment.Center,
                         ) {
-                            Box(
-                                Modifier
-                                    .size(38.dp)
-                                    .border(1.75.dp, ring, CircleShape)
-                                    .padding(3.5.dp)
-                                    .background(preset.primary, CircleShape),
-                            )
-                            Text(
-                                preset.label,
-                                style = MochiTheme.textStyles.labelSmall.copy(
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                    fontSize = 11.5.sp,
-                                ),
-                                color = if (selected) cs.onSurface else cs.onSurfaceVariant,
-                            )
+                            if (selected) {
+                                MochiLucideIcon(
+                                    name = "check",
+                                    style = MochiIconStyle.Outline,
+                                    tint = Color.White,
+                                    size = 19.dp,
+                                )
+                            }
                         }
                     }
                 }
@@ -268,22 +280,6 @@ fun SettingsScreen(
                 leadingStyle = MochiListLeadingStyle.Symbol,
                 leading = { OchaGlyph("sparkles") },
                 onClick = onOpenCover,
-            )
-            MochiListRow(
-                title = "全局预设",
-                value = store.globalPreset.label,
-                chevron = true,
-                leadingStyle = MochiListLeadingStyle.Symbol,
-                leading = { OchaGlyph("sliders-horizontal") },
-                onClick = onOpenPreset,
-            )
-            MochiListRow(
-                title = "触感反馈",
-                leadingStyle = MochiListLeadingStyle.Symbol,
-                leading = { OchaGlyph("activity") },
-                trailing = {
-                    MochiSwitch(checked = store.haptics, onCheckedChange = { store.setHapticsEnabled(it) })
-                },
             )
         }
 

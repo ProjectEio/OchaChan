@@ -3,12 +3,14 @@ package dev.ocha.ui.theme
 import android.graphics.BitmapFactory
 import android.media.MediaPlayer
 import android.net.Uri
+import android.os.Build
 import android.view.Gravity
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.widget.FrameLayout
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,6 +23,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -28,6 +31,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import dev.ocha.core.OchaBackgroundType
 import dev.ocha.core.OchaStore
@@ -179,13 +183,21 @@ fun OchaWallpaperLayer(
     backgroundPath: String?,
     backgroundType: OchaBackgroundType?,
     opacity: Float,
+    blurDp: Float = 18f,
     accent: Color,
     isDark: Boolean,
     modifier: Modifier = Modifier,
 ) {
+    val clampedOpacity = opacity.coerceIn(0.1f, 1f)
+    val clampedBlur = blurDp.coerceIn(0f, 40f)
     Box(modifier.fillMaxSize()) {
         OchaAmbientCanvas(accent = accent, isDark = isDark)
         if (backgroundPath != null && backgroundType != null) {
+            val blurMod = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && clampedBlur > 0.5f) {
+                Modifier.blur(clampedBlur.dp)
+            } else {
+                Modifier
+            }
             if (backgroundType == OchaBackgroundType.IMAGE) {
                 var bitmap by remember(backgroundPath) { mutableStateOf<ImageBitmap?>(null) }
                 LaunchedEffect(backgroundPath) {
@@ -201,19 +213,23 @@ fun OchaWallpaperLayer(
                         bitmap = it,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
-                        alpha = opacity.coerceIn(0.08f, 0.9f),
-                        modifier = Modifier.fillMaxSize(),
+                        alpha = clampedOpacity,
+                        modifier = Modifier.fillMaxSize().then(blurMod),
                     )
                 }
             } else {
-                VideoBackground(path = backgroundPath, opacity = opacity.coerceIn(0.08f, 0.9f))
+                VideoBackground(path = backgroundPath, opacity = clampedOpacity, blurDp = clampedBlur)
             }
+            // Adaptive soft veil ensures crisp typography regardless of wallpaper brightness
+            val veilColor = if (isDark) Color(0xFF0E0F14) else Color(0xFFF6F6F9)
+            val veilAlpha = ((1f - clampedOpacity) * 0.55f + 0.16f).coerceIn(0.12f, 0.72f)
+            Box(Modifier.fillMaxSize().background(veilColor.copy(alpha = veilAlpha)))
         }
     }
 }
 
 @Composable
-private fun VideoBackground(path: String, opacity: Float) {
+private fun VideoBackground(path: String, opacity: Float, blurDp: Float = 0f) {
     var player by remember { mutableStateOf<MediaPlayer?>(null) }
     DisposableEffect(path) {
         onDispose {
@@ -255,7 +271,17 @@ private fun VideoBackground(path: String, opacity: Float) {
                 addView(sv)
             }
         },
-        update = { it.alpha = opacity },
+        update = {
+            it.alpha = opacity
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                if (blurDp > 0.5f) {
+                    val px = blurDp * it.resources.displayMetrics.density
+                    it.setRenderEffect(android.graphics.RenderEffect.createBlurEffect(px, px, android.graphics.Shader.TileMode.CLAMP))
+                } else {
+                    it.setRenderEffect(null)
+                }
+            }
+        },
         modifier = Modifier.fillMaxSize(),
     )
 }
