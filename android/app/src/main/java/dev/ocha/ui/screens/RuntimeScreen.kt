@@ -73,6 +73,7 @@ import dev.ocha.core.OverlayKey
 import dev.ocha.core.ScreenDirection
 import dev.ocha.core.SurfaceMode
 import dev.ocha.ui.components.BootSceneBackdrop
+import dev.ocha.ui.components.OchaSwitch
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -90,7 +91,6 @@ import ui.feice.mochi.basic.MochiSheet
 import ui.feice.mochi.basic.MochiSheetContent
 import ui.feice.mochi.basic.MochiSheetHeader
 import ui.feice.mochi.basic.MochiSlider
-import ui.feice.mochi.basic.MochiSwitch
 import ui.feice.mochi.basic.MochiToastState
 import ui.feice.mochi.basic.Text
 import ui.feice.mochi.basic.rememberMochiSheetState
@@ -548,7 +548,7 @@ fun RuntimeScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Text(ctrl.label, color = Color.White)
-                                    MochiSwitch(
+                                    OchaSwitch(
                                         checked = ctrl.value != 0,
                                         onCheckedChange = { on ->
                                             val next = if (on) 1 else 0

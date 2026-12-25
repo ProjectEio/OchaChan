@@ -65,7 +65,7 @@ fun ochaScaffoldBackground(): Color =
     }
 
 fun ochaWallpaperVeilAlpha(opacity: Float): Float =
-    ((1f - opacity.coerceIn(0.1f, 1f)) * 0.62f + 0.16f).coerceIn(0.16f, 0.84f)
+    ((1f - opacity.coerceIn(0.1f, 1f)) * 0.68f + 0.10f).coerceIn(0.10f, 0.84f)
 
 /**
  * Bespoke Ocha Chan design system built on mochi-compose's AGSL liquid glass engine
@@ -89,11 +89,11 @@ fun OchaIosTheme(
     // Soft washi-pearl light canvas & deep plum-obsidian dark canvas matching ocha_app_icon
     val hasWallpaper = store.backgroundPath != null && store.backgroundType != null
     val lightCanvas = Color(0xFFF3F3F5)
-    val lightCard = if (hasWallpaper) Color(0xCCFFFFFF) else Color(0xFFFCFCFD)
+    val lightCard = if (hasWallpaper) Color(0xA6FFFFFF) else Color(0xFFFCFCFD)
     val darkCanvas = if (store.pureBlackDark) Color(0xFF0A0A0D) else Color(0xFF141418)
     val darkCard = when {
-        hasWallpaper && store.pureBlackDark -> Color(0xC2131419)
-        hasWallpaper -> Color(0xC21A1C24)
+        hasWallpaper && store.pureBlackDark -> Color(0xA0101116)
+        hasWallpaper -> Color(0xA0161822)
         store.pureBlackDark -> Color(0xFF17171B)
         else -> Color(0xFF1E1E24)
     }

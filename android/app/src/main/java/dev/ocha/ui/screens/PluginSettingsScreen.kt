@@ -16,6 +16,7 @@ import dev.ocha.core.OchaStore
 import dev.ocha.core.PluginKind
 import dev.ocha.ui.components.CoverArtwork
 import dev.ocha.ui.components.OchaGlyph
+import dev.ocha.ui.components.OchaSwitch
 import dev.ocha.ui.components.StatusPill
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.launch
@@ -26,7 +27,6 @@ import ui.feice.mochi.basic.MochiDialogAction
 import ui.feice.mochi.basic.MochiDialogActionRole
 import ui.feice.mochi.basic.MochiIconButton
 import ui.feice.mochi.basic.MochiSearchBar
-import ui.feice.mochi.basic.MochiSwitch
 import ui.feice.mochi.basic.MochiToastState
 import ui.feice.mochi.basic.Text
 import ui.feice.mochi.icons.MochiLucideIcon
@@ -163,7 +163,7 @@ fun PluginSettingsScreen(
                         leadingSize = 32.dp,
                         leading = { CoverArtwork(c, Modifier.size(32.dp), cornerRadius = 8.dp) },
                         trailing = {
-                            MochiSwitch(
+                            OchaSwitch(
                                 checked = isOn,
                                 onCheckedChange = { store.setPluginEnabled(plugin.id, c.id, it) },
                             )

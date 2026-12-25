@@ -3,14 +3,10 @@ package dev.ocha.ui.screens
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,7 +26,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
@@ -44,16 +42,20 @@ import dev.ocha.core.OchaStore
 import dev.ocha.core.ThemeMode
 import dev.ocha.core.findMirror
 import dev.ocha.ui.components.OchaGlyph
+import dev.ocha.ui.components.OchaSwitch
 import dev.ocha.ui.components.StatusPill
+import dev.ocha.ui.components.rememberFileBitmap
+import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.launch
 import ui.feice.mochi.basic.MochiBarButton
+import ui.feice.mochi.basic.MochiSegmentedControl
 import ui.feice.mochi.basic.MochiSheet
 import ui.feice.mochi.basic.MochiSheetContent
 import ui.feice.mochi.basic.MochiSheetHeader
-import ui.feice.mochi.basic.MochiSwitch
 import ui.feice.mochi.basic.MochiToastState
 import ui.feice.mochi.basic.Text
 import ui.feice.mochi.basic.rememberMochiSheetState
+import ui.feice.mochi.icons.MochiIconStyle
 import ui.feice.mochi.icons.MochiLucideIcon
 import ui.feice.mochi.list.MochiListCard
 import ui.feice.mochi.list.MochiListLeadingStyle
@@ -75,13 +77,18 @@ fun SettingsScreen(
     val view = LocalView.current
     val scope = rememberCoroutineScope()
     val cs = MochiTheme.colorScheme
+    val isDark = cs.isDark
 
-    val themeSheet = rememberMochiSheetState()
+    val accentSheet = rememberMochiSheetState()
     val mirrorSheet = rememberMochiSheetState()
     val aboutSheet = rememberMochiSheetState()
     var checkingUpdate by remember { mutableStateOf(false) }
     var testingMirrors by remember { mutableStateOf(false) }
 
+    val bgThumb = rememberFileBitmap(
+        path = if (store.backgroundType == OchaBackgroundType.IMAGE) store.backgroundPath else null,
+        maxDimPx = 128,
+    )
     val bgSummary = when (store.backgroundType) {
         OchaBackgroundType.IMAGE -> "自定义图片"
         OchaBackgroundType.VIDEO -> "动态视频"
@@ -105,7 +112,7 @@ fun SettingsScreen(
         background = dev.ocha.ui.theme.ochaScaffoldBackground(),
         contentSpacing = 20.dp,
     ) {
-        // 1. Calm Ocha Identity Banner
+        // 1. Unified native MochiListCard identity banner
         MochiListCard(
             modifier = Modifier
                 .fillMaxWidth()
@@ -126,7 +133,7 @@ fun SettingsScreen(
                         .clip(MochiRoundedRectangle(14.dp))
                         .border(0.5.dp, cs.outlineVariant, MochiRoundedRectangle(14.dp)),
                 )
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
                         AppInfo.appName,
                         style = MochiTheme.textStyles.titleMedium.copy(fontWeight = FontWeight.SemiBold),
@@ -147,37 +154,94 @@ fun SettingsScreen(
             }
         }
 
-        // 2. Unified Appearance & Visuals Section (refined inline jewel swatches + clean rows)
+        // 2. Native MochiSegmentedControl for Appearance Mode (100% unified with 工坊 & 游戏设置!)
+        MochiSegmentedControl(
+            selectedIndex = ThemeMode.entries.indexOf(store.themeMode).coerceAtLeast(0),
+            onSelect = { idx ->
+                store.haptic(view)
+                store.setAppThemeMode(ThemeMode.entries[idx])
+            },
+            items = persistentListOf("跟随系统", "浅色", "深色"),
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        // 3. Appearance Section — 100% calm, native MochiListSection rows (zero noisy color blocks)
         MochiListSection(header = "外观") {
             MochiListRow(
-                title = "外观模式",
-                value = store.themeMode.label,
-                chevron = true,
-                leadingStyle = MochiListLeadingStyle.Symbol,
-                leading = { OchaGlyph("sun-moon") },
-                onClick = { store.haptic(view); themeSheet.show() },
-            )
-            MochiListRow(
                 title = "主题色调",
-                subtitle = store.accent.label,
                 leadingStyle = MochiListLeadingStyle.Symbol,
                 leading = { OchaGlyph("palette") },
                 trailing = {
-                    AccentSwatchRow(
-                        selected = store.accent,
-                        onSelect = { preset ->
-                            store.haptic(view)
-                            store.setAccentPreset(preset)
-                        },
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Box(
+                            Modifier
+                                .size(12.dp)
+                                .background(store.accent.primary, CircleShape),
+                        )
+                        Text(
+                            store.accent.label,
+                            style = MochiTheme.textStyles.subhead,
+                            color = cs.onSurfaceVariant,
+                        )
+                    }
                 },
+                chevron = true,
+                onClick = { store.haptic(view); accentSheet.show() },
             )
             MochiListRow(
                 title = "界面背景",
-                value = bgSummary,
-                chevron = true,
                 leadingStyle = MochiListLeadingStyle.Symbol,
                 leading = { OchaGlyph("image") },
+                trailing = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        val thumbShape = MochiRoundedRectangle(7.dp)
+                        Box(
+                            Modifier
+                                .size(24.dp)
+                                .clip(thumbShape)
+                                .border(0.5.dp, cs.outlineVariant, thumbShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            when {
+                                bgThumb != null -> Image(
+                                    bitmap = bgThumb,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.matchParentSize(),
+                                )
+                                store.backgroundType == OchaBackgroundType.VIDEO -> Box(
+                                    Modifier
+                                        .matchParentSize()
+                                        .background(Brush.linearGradient(listOf(cs.primary, store.accent.deep))),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    MochiLucideIcon("film", style = MochiIconStyle.Outline, tint = Color.White, size = 12.dp)
+                                }
+                                else -> Box(
+                                    Modifier
+                                        .matchParentSize()
+                                        .background(
+                                            Brush.linearGradient(
+                                                listOf(cs.primary.copy(alpha = 0.35f), Color(0xFFC88A92).copy(alpha = 0.25f)),
+                                            ),
+                                        ),
+                                )
+                            }
+                        }
+                        Text(
+                            bgSummary,
+                            style = MochiTheme.textStyles.subhead,
+                            color = cs.onSurfaceVariant,
+                        )
+                    }
+                },
+                chevron = true,
                 onClick = onOpenBackground,
             )
             MochiListRow(
@@ -190,14 +254,14 @@ fun SettingsScreen(
             )
         }
 
-        // 3. Visual Effects (clean native frosted switches matching the list aesthetic)
-        MochiListSection(header = "显示效果") {
+        // 4. Visual Effects Section — liquid-glass magnifying OchaSwitch
+        MochiListSection(header = "显示") {
             MochiListRow(
                 title = "液态玻璃",
                 leadingStyle = MochiListLeadingStyle.Symbol,
                 leading = { OchaGlyph("layers") },
                 trailing = {
-                    MochiSwitch(
+                    OchaSwitch(
                         checked = store.glassEnabled,
                         onCheckedChange = { store.haptic(view); store.setLiquidGlass(it) },
                     )
@@ -208,7 +272,7 @@ fun SettingsScreen(
                 leadingStyle = MochiListLeadingStyle.Symbol,
                 leading = { OchaGlyph("contrast") },
                 trailing = {
-                    MochiSwitch(
+                    OchaSwitch(
                         checked = store.blurEnabled,
                         onCheckedChange = { store.haptic(view); store.setScrollEdgeBlur(it) },
                     )
@@ -219,7 +283,7 @@ fun SettingsScreen(
                 leadingStyle = MochiListLeadingStyle.Symbol,
                 leading = { OchaGlyph("moon") },
                 trailing = {
-                    MochiSwitch(
+                    OchaSwitch(
                         checked = store.pureBlackDark,
                         onCheckedChange = { store.haptic(view); store.setPureBlack(it) },
                     )
@@ -227,11 +291,18 @@ fun SettingsScreen(
             )
         }
 
-        // 4. General Section
+        // 5. General Section
         MochiListSection(header = "通用") {
             MochiListRow(
+                title = "下载镜像",
+                value = mirrorSummary,
+                chevron = true,
+                leadingStyle = MochiListLeadingStyle.Symbol,
+                leading = { OchaGlyph("globe") },
+                onClick = { mirrorSheet.show() },
+            )
+            MochiListRow(
                 title = if (AppInfo.isPreview) "刷新状态" else "检查更新",
-                subtitle = store.updates.error,
                 value = if (checkingUpdate) null else "v${AppInfo.displayVersion}",
                 loading = checkingUpdate,
                 chevron = !checkingUpdate,
@@ -249,16 +320,7 @@ fun SettingsScreen(
                 },
             )
             MochiListRow(
-                title = "下载镜像",
-                value = mirrorSummary,
-                chevron = true,
-                leadingStyle = MochiListLeadingStyle.Symbol,
-                leading = { OchaGlyph("globe") },
-                onClick = { mirrorSheet.show() },
-            )
-            MochiListRow(
                 title = "关于 ${AppInfo.appName}",
-                value = "v${AppInfo.displayVersion}",
                 chevron = true,
                 leadingStyle = MochiListLeadingStyle.Symbol,
                 leading = { OchaGlyph("info") },
@@ -267,16 +329,33 @@ fun SettingsScreen(
         }
     }
 
-    // Appearance mode sheet
-    MochiSheet(state = themeSheet) {
-        MochiSheetHeader(title = "外观模式")
+    // Accent color picker sheet (clean, native, zero home-screen clutter)
+    MochiSheet(state = accentSheet) {
+        MochiSheetHeader(title = "主题色调")
         MochiSheetContent {
             MochiListSection {
-                for (mode in ThemeMode.entries) {
+                for (preset in OchaAccentPreset.entries) {
                     MochiListRow(
-                        title = mode.label,
-                        checked = store.themeMode == mode,
-                        onClick = { store.setAppThemeMode(mode); themeSheet.hide() },
+                        title = preset.label,
+                        leadingStyle = MochiListLeadingStyle.Symbol,
+                        leading = {
+                            Box(
+                                Modifier
+                                    .size(18.dp)
+                                    .background(preset.primary, CircleShape)
+                                    .border(
+                                        0.75.dp,
+                                        Color.White.copy(alpha = if (isDark) 0.25f else 0.7f),
+                                        CircleShape,
+                                    ),
+                            )
+                        },
+                        checked = store.accent == preset,
+                        onClick = {
+                            store.haptic(view)
+                            store.setAccentPreset(preset)
+                            accentSheet.hide()
+                        },
                     )
                 }
             }
@@ -374,51 +453,6 @@ fun SettingsScreen(
                 )
             }
             Spacer(Modifier.height(4.dp))
-        }
-    }
-}
-
-/**
- * Refined inline jewel color swatches with a spring halo ring on the active accent.
- */
-@Composable
-private fun AccentSwatchRow(
-    selected: OchaAccentPreset,
-    onSelect: (OchaAccentPreset) -> Unit,
-) {
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        for (preset in OchaAccentPreset.entries) {
-            val active = preset == selected
-            val ringColor by animateColorAsState(
-                if (active) preset.primary else Color.Transparent,
-                animationSpec = spring(stiffness = 500f),
-                label = "swatchRing",
-            )
-            val innerSize by animateDpAsState(
-                if (active) 16.dp else 20.dp,
-                animationSpec = spring(dampingRatio = 0.72f, stiffness = 500f),
-                label = "swatchInner",
-            )
-            Box(
-                modifier = Modifier
-                    .size(26.dp)
-                    .border(1.75.dp, ringColor, CircleShape)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                    ) { onSelect(preset) },
-                contentAlignment = Alignment.Center,
-            ) {
-                Box(
-                    Modifier
-                        .size(innerSize)
-                        .clip(CircleShape)
-                        .background(preset.primary, CircleShape),
-                )
-            }
         }
     }
 }

@@ -65,22 +65,26 @@ import dev.ocha.ui.screens.SettingsScreen
 import dev.ocha.ui.screens.WorkshopScreen
 import dev.ocha.ui.screens.AppUpdateDialog
 import dev.ocha.ui.theme.OchaIosTheme
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import com.kyant.backdrop.drawBackdrop
+import com.kyant.backdrop.effects.lens
+import com.kyant.backdrop.highlight.Highlight
+import com.kyant.backdrop.shadow.InnerShadow
+import com.kyant.backdrop.shadow.Shadow
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.launch
 import ui.feice.mochi.basic.MochiTabItem
 import ui.feice.mochi.basic.MochiToastHost
 import ui.feice.mochi.basic.rememberMochiSheetState
 import ui.feice.mochi.basic.rememberMochiToastState
-import ui.feice.mochi.effect.glass.MochiGlassCapsule
-import ui.feice.mochi.effect.glass.rememberMochiBackdrop
-import ui.feice.mochi.theme.MochiGlass
-import ui.feice.mochi.theme.MochiGlassStyle
 import ui.feice.mochi.icons.MochiIconStyle
 import ui.feice.mochi.icons.MochiLucideIcon
 import ui.feice.mochi.navigation.MochiNavHost
 import ui.feice.mochi.navigation.MochiTabScaffold
 import ui.feice.mochi.navigation.rememberMochiNavigator
 import ui.feice.mochi.navigation.rememberMochiTabScaffoldState
+import ui.feice.mochi.shape.MochiCapsule
 
 class OchaPickers(
     val pickGame: (onPicked: (Uri) -> Unit) -> Unit,
@@ -362,11 +366,13 @@ private fun OchaSubPageSurface(
     content: @Composable () -> Unit,
 ) {
     Box(Modifier.fillMaxSize()) {
-        if (store.backgroundPath != null && store.backgroundType != null) {
-            if (store.backgroundType == dev.ocha.core.OchaBackgroundType.IMAGE || isSubPage) {
+        val bgPath = store.backgroundPath
+        val bgType = store.backgroundType
+        if (bgPath != null && bgType != null) {
+            if (bgType == dev.ocha.core.OchaBackgroundType.IMAGE || isSubPage) {
                 OchaWallpaperLayer(
-                    backgroundPath = store.backgroundPath,
-                    backgroundType = store.backgroundType,
+                    backgroundPath = bgPath,
+                    backgroundType = bgType,
                     opacity = store.backgroundOpacity,
                     blurDp = store.backgroundBlur,
                     accent = store.accent.primary,
@@ -374,6 +380,8 @@ private fun OchaSubPageSurface(
                     allowVideo = false,
                 )
             }
+        } else {
+            dev.ocha.ui.theme.OchaAmbientCanvas(accent = store.accent.primary, isDark = isDark)
         }
         content()
     }
@@ -383,45 +391,31 @@ private fun OchaSubPageSurface(
 private fun BottomDragActionBar(dragBridge: ShelfDragBridge) {
     val cs = ui.feice.mochi.theme.MochiTheme.colorScheme
     val isDark = cs.isDark
+    val glassOn = ui.feice.mochi.theme.MochiTheme.materials.anyGlass
     val barHeight = ui.feice.mochi.basic.MochiTabBarDefaults.behavior().height
     val hovered = dragBridge.hoveredZone
     val lensActive = hovered == ShelfDropZone.SETTINGS || hovered == ShelfDropZone.DELETE
-    val pageBg = ui.feice.mochi.theme.MochiDefaults.groupedBackground()
 
-    // Track exact bar origin so the real liquid-glass lens follows the finger 1:1 across the bar!
+    // Real optical backdrop capturing the 设置 / 删除 bar so the sliding lens genuinely refracts & magnifies them!
+    val barBackdrop = rememberLayerBackdrop()
     var barLeftRoot by remember { mutableStateOf(0f) }
-    val lensBackdrop = rememberMochiBackdrop(pageBg)
     val lensPosX = remember { Animatable(0f) }
     var lastTargetX by remember { mutableStateOf(0f) }
 
-    val lensAlpha by animateFloatAsState(
+    val lensProgress by animateFloatAsState(
         targetValue = if (lensActive) 1f else 0f,
-        animationSpec = spring(stiffness = 520f),
-        label = "lensAlpha",
-    )
-    // Lift and magnify cleanly like pressing & dragging the native MochiGlassTabBar lens
-    val lensScale by animateFloatAsState(
-        targetValue = if (lensActive) 1.08f else 0.88f,
-        animationSpec = spring(dampingRatio = 0.65f, stiffness = 460f),
-        label = "lensScale",
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 480f),
+        label = "lensProgress",
     )
     val lensTint by animateColorAsState(
-        targetValue = if (hovered == ShelfDropZone.DELETE) {
-            cs.error.copy(alpha = if (isDark) 0.22f else 0.14f)
-        } else {
-            Color.Unspecified
+        targetValue = when {
+            hovered == ShelfDropZone.DELETE -> cs.error.copy(alpha = if (isDark) 0.24f else 0.14f)
+            isDark -> Color.White.copy(alpha = 0.08f)
+            else -> Color.White.copy(alpha = 0.14f)
         },
-        animationSpec = spring(stiffness = 460f),
+        animationSpec = spring(stiffness = 480f),
         label = "lensTint",
     )
-
-    val glassMaterial = remember(isDark, lensTint) {
-        MochiGlass(
-            style = MochiGlassStyle.Regular,
-            tint = if (lensTint == Color.Unspecified) null else lensTint,
-            adaptive = false,
-        )
-    }
 
     BoxWithConstraints(
         modifier = Modifier
@@ -439,7 +433,7 @@ private fun BottomDragActionBar(dragBridge: ShelfDragBridge) {
             if (!lensActive || maxLensOffset <= 0f) return@LaunchedEffect
             val rawX = (dragBridge.pointerRootX - barLeftRoot - segWidthPx / 2f)
                 .coerceIn(0f, maxLensOffset)
-            if (lensAlpha < 0.05f && abs(lastTargetX - rawX) > 12f) {
+            if (lensProgress < 0.05f && abs(lastTargetX - rawX) > 12f) {
                 lensPosX.snapTo(rawX)
             } else {
                 lensPosX.animateTo(
@@ -450,28 +444,11 @@ private fun BottomDragActionBar(dragBridge: ShelfDragBridge) {
             lastTargetX = rawX
         }
 
-        // True AGSL liquid-glass dragging lens capsule — tracks finger 1:1 with jelly velocity stretch!
-        // Placed BELOW the crisp labels so text stays razor-sharp while the glass refracts cleanly underneath!
-        if (lensAlpha > 0.01f) {
-            val stretch = (1f + abs(lensPosX.velocity) * 0.00018f).coerceAtMost(1.12f)
-            MochiGlassCapsule(
-                backdrop = lensBackdrop,
-                material = glassMaterial,
-                modifier = Modifier
-                    .offset { IntOffset(lensPosX.value.roundToInt(), 0) }
-                    .width(segWidth)
-                    .fillMaxHeight()
-                    .graphicsLayer {
-                        alpha = lensAlpha
-                        scaleX = lensScale * stretch
-                        scaleY = (lensScale + 0.06f) / (1f + (stretch - 1f) * 0.45f)
-                    },
-            ) {}
-        }
-
-        // Razor-sharp labels on top of the sliding liquid-glass lens
+        // 1. Labels layer recorded into barBackdrop so the lens ON TOP genuinely refracts & magnifies them!
         Row(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .layerBackdrop(barBackdrop),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             BottomDragSegment(
@@ -489,6 +466,46 @@ private fun BottomDragActionBar(dragBridge: ShelfDragBridge) {
                 isDestructive = true,
                 onBounds = { dragBridge.zoneBounds[ShelfDropZone.DELETE] = it },
                 modifier = Modifier.weight(1f).fillMaxHeight(),
+            )
+        }
+
+        // 2. Real optical liquid-glass magnifying lens floating ON TOP of 设置 / 删除 (matching MochiGlassTabBar!)
+        if (lensProgress > 0.01f) {
+            val stretch = (1f + abs(lensPosX.velocity) * 0.00016f).coerceAtMost(1.10f)
+            val scaleXVal = (0.90f + 0.18f * lensProgress) * stretch
+            val scaleYVal = (0.90f + 0.22f * lensProgress) / (1f + (stretch - 1f) * 0.45f)
+            val lensMod = if (glassOn) {
+                Modifier.drawBackdrop(
+                    backdrop = barBackdrop,
+                    shape = { MochiCapsule },
+                    effects = {
+                        val p = lensProgress
+                        lens(
+                            refractionHeight = (12.dp.toPx() * p).coerceAtLeast(0.5f),
+                            refractionAmount = (24.dp.toPx() * p).coerceAtLeast(0.5f),
+                            depthEffect = true,
+                            chromaticAberration = true,
+                        )
+                    },
+                    highlight = { Highlight.Default.copy(alpha = lensProgress) },
+                    shadow = { Shadow.Default.copy(alpha = lensProgress) },
+                    innerShadow = { InnerShadow.Default.copy(alpha = lensProgress * 0.75f) },
+                    onDrawSurface = { drawRect(lensTint) },
+                )
+            } else {
+                Modifier.background(lensTint, MochiCapsule)
+            }
+            Box(
+                modifier = Modifier
+                    .offset { IntOffset(lensPosX.value.roundToInt(), 0) }
+                    .width(segWidth)
+                    .fillMaxHeight()
+                    .graphicsLayer {
+                        alpha = lensProgress
+                        scaleX = scaleXVal
+                        scaleY = scaleYVal
+                    }
+                    .then(lensMod),
             )
         }
     }

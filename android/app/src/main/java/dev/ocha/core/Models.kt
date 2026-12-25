@@ -14,11 +14,11 @@ object AppInfo {
 }
 
 enum class OchaAccentPreset(val label: String, val primary: Color, val deep: Color) {
-    MIST("雾蓝", Color(0xFF547284), Color(0xFF3E5766)),
-    MATCHA("暮茶", Color(0xFF476B5E), Color(0xFF335046)),
-    PLUM("灰紫", Color(0xFF695E80), Color(0xFF4F4663)),
-    CLAY("陶赭", Color(0xFF9C6955), Color(0xFF7A5040)),
-    SAKURA("枯樱", Color(0xFFA66B77), Color(0xFF83505B));
+    MIST("雾蓝", Color(0xFF4F748C), Color(0xFF39566A)),
+    MATCHA("青茶", Color(0xFF447A68), Color(0xFF305B4D)),
+    PLUM("藤紫", Color(0xFF6E6396), Color(0xFF534975)),
+    CLAY("琥珀", Color(0xFFB07452), Color(0xFF8A583C)),
+    SAKURA("绯樱", Color(0xFFB86B7D), Color(0xFF8F5060));
 
     val prefName: String get() = name.lowercase()
 

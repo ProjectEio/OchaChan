@@ -54,7 +54,7 @@ import dev.ocha.core.InputMode
 import dev.ocha.core.OchaStore
 import dev.ocha.core.OverlayKey
 import dev.ocha.core.ScreenDirection
-import ui.feice.mochi.basic.MochiSlider
+import dev.ocha.ui.components.OchaGlassSlider
 import ui.feice.mochi.basic.Text
 import ui.feice.mochi.icons.MochiIconStyle
 import ui.feice.mochi.icons.MochiLucideIcon
@@ -330,7 +330,7 @@ fun ControlsEditorScreen(
                 ) {
                     Text("大小 ${(scale * 100).roundToInt()}%", style = MochiTheme.textStyles.labelSmall, color = Color.White.copy(0.85f))
                     Box(Modifier.width(120.dp)) {
-                        MochiSlider(
+                        OchaGlassSlider(
                             value = scale,
                             onValueChange = { scale = it },
                             valueRange = 0.65f..1.4f,
@@ -343,7 +343,7 @@ fun ControlsEditorScreen(
                 ) {
                     Text("透明 ${(opacity * 100).roundToInt()}%", style = MochiTheme.textStyles.labelSmall, color = Color.White.copy(0.85f))
                     Box(Modifier.width(120.dp)) {
-                        MochiSlider(
+                        OchaGlassSlider(
                             value = opacity,
                             onValueChange = { opacity = it },
                             valueRange = 0.25f..1f,

@@ -45,6 +45,7 @@ import dev.ocha.core.OchaStore
 import dev.ocha.core.Updates
 import dev.ocha.core.parseCoverUrl
 import dev.ocha.ui.OchaPickers
+import dev.ocha.ui.components.OchaGlassSliderRow
 import dev.ocha.ui.components.OchaGlyph
 import dev.ocha.ui.components.formatBytes
 import dev.ocha.ui.components.rememberBlurredFileBitmap
@@ -66,7 +67,6 @@ import ui.feice.mochi.list.MochiListCard
 import ui.feice.mochi.list.MochiListLeadingStyle
 import ui.feice.mochi.list.MochiListRow
 import ui.feice.mochi.list.MochiListSection
-import ui.feice.mochi.list.MochiListSliderRow
 import ui.feice.mochi.navigation.MochiBackButton
 import ui.feice.mochi.navigation.MochiCompactTitleScaffold
 import ui.feice.mochi.shape.MochiCapsule
@@ -319,14 +319,14 @@ fun BackgroundSettingsScreen(
             }
 
             MochiListSection {
-                MochiListSliderRow(
+                OchaGlassSliderRow(
                     value = store.backgroundOpacity,
                     onValueChange = { store.setGlobalBgOpacity(it, persist = false) },
                     valueRange = 0.1f..1f,
                     title = "背景浓度",
                     valueText = "${(store.backgroundOpacity * 100).roundToInt()}%",
                 )
-                MochiListSliderRow(
+                OchaGlassSliderRow(
                     value = store.backgroundBlur,
                     onValueChange = { store.setGlobalBgBlur(it, persist = false) },
                     valueRange = 0f..40f,

@@ -63,7 +63,9 @@ import dev.ocha.core.TouchPreset
 import dev.ocha.ui.OchaPickers
 import dev.ocha.ui.components.CoverArtwork
 import dev.ocha.ui.components.OchaActionButton
+import dev.ocha.ui.components.OchaGlassSliderRow
 import dev.ocha.ui.components.OchaGlyph
+import dev.ocha.ui.components.OchaSwitch
 import dev.ocha.ui.components.formatBytes
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.Dispatchers
@@ -77,7 +79,6 @@ import ui.feice.mochi.basic.MochiSegmentedControl
 import ui.feice.mochi.basic.MochiSheet
 import ui.feice.mochi.basic.MochiSheetContent
 import ui.feice.mochi.basic.MochiSheetHeader
-import ui.feice.mochi.basic.MochiSwitch
 import ui.feice.mochi.basic.MochiTextField
 import ui.feice.mochi.basic.MochiToastState
 import ui.feice.mochi.basic.Text
@@ -88,7 +89,6 @@ import ui.feice.mochi.list.MochiListCard
 import ui.feice.mochi.list.MochiListLeadingStyle
 import ui.feice.mochi.list.MochiListRow
 import ui.feice.mochi.list.MochiListSection
-import ui.feice.mochi.list.MochiListSliderRow
 import ui.feice.mochi.navigation.MochiBackButton
 import ui.feice.mochi.navigation.MochiCompactTitleScaffold
 import ui.feice.mochi.shape.MochiCapsule
@@ -260,13 +260,13 @@ fun ContainerSettingsScreen(
                                 title = "记录打开时间",
                                 leadingStyle = MochiListLeadingStyle.Symbol,
                                 leading = { OchaGlyph("clock") },
-                                trailing = { MochiSwitch(draft.profile.recordHistory, { v -> updateProfile { it.copy(recordHistory = v) } }) },
+                                trailing = { OchaSwitch(draft.profile.recordHistory, { v -> updateProfile { it.copy(recordHistory = v) } }) },
                             )
                             MochiListRow(
                                 title = "退出前确认",
                                 leadingStyle = MochiListLeadingStyle.Symbol,
                                 leading = { OchaGlyph("shield-alert") },
-                                trailing = { MochiSwitch(draft.profile.confirmExit, { v -> updateProfile { it.copy(confirmExit = v) } }) },
+                                trailing = { OchaSwitch(draft.profile.confirmExit, { v -> updateProfile { it.copy(confirmExit = v) } }) },
                             )
                         }
                     }
@@ -300,7 +300,7 @@ fun ContainerSettingsScreen(
                                 title = "菜单显示标题",
                                 leadingStyle = MochiListLeadingStyle.Symbol,
                                 leading = { OchaGlyph("type") },
-                                trailing = { MochiSwitch(draft.profile.showTitle, { v -> updateProfile { it.copy(showTitle = v) } }) },
+                                trailing = { OchaSwitch(draft.profile.showTitle, { v -> updateProfile { it.copy(showTitle = v) } }) },
                             )
                         }
                     }
@@ -335,7 +335,7 @@ fun ContainerSettingsScreen(
 
                         AnimatedVisibility(visible = draft.profile.pointer == SurfaceMode.TRACKPAD) {
                             MochiListSection {
-                                MochiListSliderRow(
+                                OchaGlassSliderRow(
                                     value = draft.profile.pointerSpeed,
                                     onValueChange = { v -> updateProfile { it.copy(pointerSpeed = v) } },
                                     valueRange = 0.5f..2.5f,
@@ -470,7 +470,7 @@ fun ContainerSettingsScreen(
 
                                 // Relevant sliders + inline idle-fade chips
                                 MochiListSection(header = "外观") {
-                                    MochiListSliderRow(
+                                    OchaGlassSliderRow(
                                         value = draft.profile.opacity,
                                         onValueChange = { v -> updateProfile { it.copy(opacity = v) } },
                                         valueRange = 0.25f..1f,
@@ -478,7 +478,7 @@ fun ContainerSettingsScreen(
                                         valueText = "${(draft.profile.opacity * 100).roundToInt()}%",
                                     )
                                     if (isButtonsMode) {
-                                        MochiListSliderRow(
+                                        OchaGlassSliderRow(
                                             value = draft.profile.buttonScale,
                                             onValueChange = { v -> updateProfile { it.copy(buttonScale = v) } },
                                             valueRange = 0.65f..1.4f,
@@ -554,7 +554,7 @@ fun ContainerSettingsScreen(
                                         title = p.label,
                                         subtitle = "v${p.version}",
                                         trailing = {
-                                            MochiSwitch(on, { store.setPluginEnabled(p.id, draft.id, it) })
+                                            OchaSwitch(on, { store.setPluginEnabled(p.id, draft.id, it) })
                                         },
                                     )
                                 }
