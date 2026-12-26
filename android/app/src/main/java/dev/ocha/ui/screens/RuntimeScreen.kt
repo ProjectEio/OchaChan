@@ -93,6 +93,9 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
@@ -219,16 +222,17 @@ fun RuntimeScreen(
     var cursorY by remember { mutableFloatStateOf(0.5f) }
     var cursorPressed by remember { mutableStateOf(false) }
     var cursorClickToken by remember { mutableIntStateOf(0) }
+    var cursorClickType by remember { mutableIntStateOf(0) } // 0=Left, 1=Right, 2=Middle
     var lastCursorMoveAt by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var cursorIdle by remember { mutableStateOf(false) }
 
-    var pluginButtonsVisible by remember { mutableStateOf(profile.pluginButtonsVisible) }
-    var draftPluginPositions by remember { mutableStateOf(profile.pluginButtonPositions) }
-    var draftHiddenButtons by remember { mutableStateOf(profile.hiddenPluginButtons) }
+    // Draft state for in-game Liquid-Glass Layout & Mapping Editor
+    var draftKeys by remember { mutableStateOf<List<OverlayKey>>(emptyList()) }
+    var draftBindings by remember { mutableStateOf(profile.bindings) }
+    var draftOpacity by remember { mutableFloatStateOf(profile.opacity) }
+    var draftScale by remember { mutableFloatStateOf(profile.buttonScale) }
+    var draftMouseBar by remember { mutableStateOf(profile.mouseBarVisible) }
 
-    val pluginButtons = remember(panel) {
-        panel?.items?.filter { it.kind == NativeBridge.ControlKind.BUTTON }.orEmpty()
-    }
     val activeEngine = store.engineFor(container.id)
     val engineFillCtrl = panel?.items?.firstOrNull { it.id == ENGINE_FILL_MODE_CONTROL_ID }
     val engineControlsFill = engineFillCtrl != null ||
@@ -248,10 +252,11 @@ fun RuntimeScreen(
     val latestEngineControlsFill by rememberUpdatedState(engineControlsFill)
     val latestEngineFillStretch by rememberUpdatedState(engineFillStretch)
 
-    val hasOverlayControls = profile.inputMode == InputMode.LAYOUT ||
+    val hasOverlayControls = (profile.inputMode == InputMode.LAYOUT && profile.customKeys.isNotEmpty()) ||
         profile.inputMode == InputMode.PRESET ||
         (profile.inputMode == InputMode.STRIP && profile.shortcuts.isNotEmpty())
-    val anyOnScreenButtons = (hasOverlayControls && !controlsHidden) || (pluginButtons.isNotEmpty() && pluginButtonsVisible)
+    val anyOnScreenButtons = (hasOverlayControls && !controlsHidden) ||
+        (activePointer != SurfaceMode.TOUCH && profile.mouseBarVisible && !controlsHidden)
 
     // Pure neutral dark palette for in-game HUD & plugin controls (zero muddy blue-slate tints)
     val runtimeDarkScheme = remember(store.accent) {
@@ -354,25 +359,6 @@ fun RuntimeScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    fun sendKey(code: String, down: Boolean) {
-        val id = latestSessionId
-        if (id <= 0L) return
-        val phase = if (down) NativeBridge.Phase.DOWN else NativeBridge.Phase.UP
-        NativeBridge.nativeSubmit(
-            id,
-            NativeBridge.Event.INPUT,
-            phase,
-            NativeBridge.Device.KEY,
-            0,
-            0,
-            0,
-            code,
-            0f,
-            0f,
-            NativeBridge.REQ_POST,
-        )
-    }
-
     fun sendControl(controlId: Int, value: Int, isConfig: Boolean = false, phase: Int = NativeBridge.Phase.UP) {
         val id = latestSessionId
         val p = panel ?: return
@@ -404,7 +390,7 @@ fun RuntimeScreen(
             )) != 0
     }
 
-    fun submitPointerEvent(type: Int, phase: Int, nx: Float, ny: Float) {
+    fun submitPointerEvent(type: Int, phase: Int, nx: Float, ny: Float, code: String? = null) {
         val id = latestSessionId
         if (id <= 0L) return
         NativeBridge.nativeSubmit(
@@ -415,11 +401,115 @@ fun RuntimeScreen(
             0,
             0,
             0,
-            null,
+            code,
             nx.coerceIn(0f, 1f),
             ny.coerceIn(0f, 1f),
             NativeBridge.REQ_POST,
         )
+    }
+
+    fun sendMouseButton(code: String, down: Boolean) {
+        lastTouchAt = System.currentTimeMillis()
+        lastCursorMoveAt = lastTouchAt
+        val phase = if (down) NativeBridge.Phase.DOWN else NativeBridge.Phase.UP
+        when (code) {
+            CODE_MOUSE_LEFT -> {
+                cursorPressed = down
+                if (!down) {
+                    cursorClickType = 0
+                    cursorClickToken++
+                }
+                submitPointerEvent(
+                    if (down) NativeBridge.Event.DOWN else NativeBridge.Event.TOUCH,
+                    phase,
+                    cursorX,
+                    cursorY,
+                )
+                submitPointerEvent(NativeBridge.Event.INPUT, phase, cursorX, cursorY, CODE_MOUSE_LEFT)
+            }
+            CODE_MOUSE_RIGHT -> {
+                if (!down) {
+                    cursorClickType = 1
+                    cursorClickToken++
+                }
+                submitPointerEvent(NativeBridge.Event.INPUT, phase, cursorX, cursorY, CODE_MOUSE_RIGHT)
+            }
+            CODE_MOUSE_MIDDLE -> {
+                if (!down) {
+                    cursorClickType = 2
+                    cursorClickToken++
+                }
+                submitPointerEvent(NativeBridge.Event.INPUT, phase, cursorX, cursorY, CODE_MOUSE_MIDDLE)
+            }
+        }
+    }
+
+    fun sendKey(code: String, down: Boolean) {
+        val id = latestSessionId
+        if (id <= 0L) return
+        if (code == CODE_MOUSE_LEFT || code == CODE_MOUSE_RIGHT || code == CODE_MOUSE_MIDDLE) {
+            sendMouseButton(code, down)
+            return
+        }
+        if (code.startsWith("action:")) {
+            val actId = code.substringAfterLast(':').toIntOrNull() ?: return
+            sendControl(actId, if (down) 1 else 0, phase = if (down) NativeBridge.Phase.DOWN else NativeBridge.Phase.UP)
+            return
+        }
+        val phase = if (down) NativeBridge.Phase.DOWN else NativeBridge.Phase.UP
+        val device = if (code.startsWith("Gamepad")) NativeBridge.Device.GAMEPAD else NativeBridge.Device.KEY
+        NativeBridge.nativeSubmit(
+            id,
+            NativeBridge.Event.INPUT,
+            phase,
+            device,
+            0,
+            0,
+            0,
+            code,
+            0f,
+            0f,
+            NativeBridge.REQ_POST,
+        )
+    }
+
+    fun dispatchPhysicalKey(code: String, down: Boolean) {
+        val remapped = profile.bindings[code]
+        if (remapped != null && remapped.isNotEmpty()) {
+            remapped.forEach { sendKey(it, down) }
+        } else {
+            sendKey(code, down)
+        }
+    }
+
+    fun openLayoutEditor() {
+        val currentKeys = when (profile.inputMode) {
+            InputMode.LAYOUT -> profile.customKeys
+            InputMode.PRESET -> (profile.layout ?: store.touchLayout).buttons
+            else -> emptyList()
+        }
+        draftKeys = currentKeys
+        draftBindings = profile.bindings
+        draftOpacity = profile.opacity
+        draftScale = profile.buttonScale
+        draftMouseBar = profile.mouseBarVisible
+        menuOpen = false
+        layoutEditing = true
+    }
+
+    fun commitLayoutEditor() {
+        layoutEditing = false
+        if (draftKeys.isNotEmpty()) controlsHidden = false
+        store.updateContainerProfile(container.id) {
+            it.copy(
+                inputMode = if (draftKeys.isNotEmpty()) InputMode.LAYOUT else InputMode.DIRECT,
+                customKeys = draftKeys,
+                bindings = draftBindings,
+                opacity = draftOpacity,
+                buttonScale = draftScale,
+                mouseBarVisible = draftMouseBar,
+            )
+        }
     }
 
     LaunchedEffect(sessionId, surfaceState, requestedSurfaceSize) {
@@ -618,16 +708,7 @@ fun RuntimeScreen(
 
     BackHandler {
         when {
-            layoutEditing -> {
-                layoutEditing = false
-                store.updateContainerProfile(container.id) {
-                    it.copy(
-                        pluginButtonsVisible = pluginButtonsVisible,
-                        pluginButtonPositions = draftPluginPositions,
-                        hiddenPluginButtons = draftHiddenButtons,
-                    )
-                }
-            }
+            layoutEditing -> layoutEditing = false
             showConfirmExit -> showConfirmExit = false
             menuOpen -> menuOpen = false
             isModal && sessionId > 0L -> {
@@ -649,7 +730,8 @@ fun RuntimeScreen(
         }
     }
 
-    // Trackpad gesture layer spans the ENTIRE screen (including pillarbox black bars!) when activePointer == TRACKPAD
+    // Trackpad gesture layer spans the ENTIRE screen (including margins!) when activePointer == TRACKPAD.
+    // Supports: 1-finger move/tap (Left), double-tap-drag (Left drag), 2-finger tap (Right), 3-finger tap (Middle).
     val trackpadModifier = if (localWebEntry == null && activePointer == SurfaceMode.TRACKPAD) {
         Modifier.pointerInput(Unit) {
             awaitPointerEventScope {
@@ -660,6 +742,7 @@ fun RuntimeScreen(
                 var lastTapAt = 0L
                 var moved = false
                 var dragging = false
+                var maxFingers = 0
                 val slop = viewConfiguration.touchSlop
 
                 while (true) {
@@ -667,38 +750,59 @@ fun RuntimeScreen(
                     if (latestMenuOpen || latestLayoutEditing || latestSessionId <= 0L || !acceptsPointerEvents()) continue
                     if (ev.changes.any { it.isConsumed }) continue
 
+                    val pressedChanges = ev.changes.filter { it.pressed }
+                    if (pressedChanges.size > maxFingers) maxFingers = pressedChanges.size
+
                     if (activeId == null) {
-                        val down = ev.changes.firstOrNull { it.pressed } ?: continue
+                        val down = pressedChanges.firstOrNull() ?: continue
                         activeId = down.id.value
                         downPos = down.position
                         prevPos = down.position
                         downAt = System.currentTimeMillis()
                         moved = false
+                        maxFingers = pressedChanges.size
                         // Double-tap-and-hold enters mouse drag mode (just like laptop / UU远程 trackpad)
-                        dragging = (downAt - lastTapAt) < 260L
+                        dragging = maxFingers == 1 && (downAt - lastTapAt) < 260L
                         lastCursorMoveAt = downAt
                         if (dragging) {
-                            cursorPressed = true
-                            submitPointerEvent(NativeBridge.Event.DOWN, NativeBridge.Phase.DOWN, cursorX, cursorY)
+                            sendMouseButton(CODE_MOUSE_LEFT, true)
                         }
-                        down.consume()
-                    } else {
-                        val change = ev.changes.firstOrNull { it.id.value == activeId }
-                        if (change == null || !change.pressed) {
-                            val now = System.currentTimeMillis()
-                            if (dragging) {
-                                cursorPressed = false
-                                submitPointerEvent(NativeBridge.Event.TOUCH, NativeBridge.Phase.UP, cursorX, cursorY)
-                            } else if (!moved && (now - downAt) < 280L) {
-                                lastTapAt = now
-                                cursorClickToken++
-                                submitPointerEvent(NativeBridge.Event.DOWN, NativeBridge.Phase.DOWN, cursorX, cursorY)
-                                submitPointerEvent(NativeBridge.Event.TOUCH, NativeBridge.Phase.UP, cursorX, cursorY)
+                        ev.changes.forEach { it.consume() }
+                    } else if (pressedChanges.isEmpty()) {
+                        val now = System.currentTimeMillis()
+                        if (dragging) {
+                            sendMouseButton(CODE_MOUSE_LEFT, false)
+                        } else if (!moved && (now - downAt) < 280L) {
+                            when {
+                                maxFingers >= 3 -> {
+                                    sendMouseButton(CODE_MOUSE_MIDDLE, true)
+                                    sendMouseButton(CODE_MOUSE_MIDDLE, false)
+                                }
+                                maxFingers == 2 -> {
+                                    sendMouseButton(CODE_MOUSE_RIGHT, true)
+                                    sendMouseButton(CODE_MOUSE_RIGHT, false)
+                                }
+                                else -> {
+                                    lastTapAt = now
+                                    sendMouseButton(CODE_MOUSE_LEFT, true)
+                                    sendMouseButton(CODE_MOUSE_LEFT, false)
+                                }
                             }
-                            activeId = null
+                        }
+                        activeId = null
+                        dragging = false
+                        maxFingers = 0
+                        ev.changes.forEach { it.consume() }
+                    } else {
+                        if (maxFingers > 1 && dragging) {
+                            sendMouseButton(CODE_MOUSE_LEFT, false)
                             dragging = false
-                            change?.consume()
-                        } else {
+                        }
+                        val change = pressedChanges.firstOrNull { it.id.value == activeId } ?: pressedChanges.first()
+                        if (change.id.value != activeId) {
+                            activeId = change.id.value
+                            prevPos = change.position
+                        } else if (maxFingers == 1) {
                             val delta = change.position - prevPos
                             prevPos = change.position
                             if (delta != Offset.Zero && size.width > 0 && size.height > 0) {
@@ -713,8 +817,8 @@ fun RuntimeScreen(
                                 lastCursorMoveAt = System.currentTimeMillis()
                                 submitPointerEvent(NativeBridge.Event.INPUT, NativeBridge.Phase.MOVE, cursorX, cursorY)
                             }
-                            change.consume()
                         }
+                        ev.changes.forEach { it.consume() }
                     }
                 }
             }
@@ -727,6 +831,21 @@ fun RuntimeScreen(
         Modifier
             .fillMaxSize()
             .background(Color.Black)
+            .onPreviewKeyEvent { keyEv ->
+                if (latestLayoutEditing || latestMenuOpen || latestSessionId <= 0L) return@onPreviewKeyEvent false
+                val code = androidKeyCodeToOchaCode(keyEv.nativeKeyEvent.keyCode) ?: return@onPreviewKeyEvent false
+                when (keyEv.type) {
+                    KeyEventType.KeyDown -> {
+                        if (keyEv.nativeKeyEvent.repeatCount == 0) dispatchPhysicalKey(code, true)
+                        true
+                    }
+                    KeyEventType.KeyUp -> {
+                        dispatchPhysicalKey(code, false)
+                        true
+                    }
+                    else -> false
+                }
+            }
             .pointerInput(Unit) {
                 awaitPointerEventScope {
                     while (true) {
@@ -798,6 +917,8 @@ fun RuntimeScreen(
                         var lastNx = 0.5f
                         var lastNy = 0.5f
                         var activeSurface: Surface? = null
+                        var mouseMaxPointers = 0
+                        var mouseDownAt = 0L
 
                         fun mapNormalized(rawX: Float, rawY: Float, vw: Int, vh: Int): Pair<Float, Float> {
                             val fw = vw.toFloat().coerceAtLeast(1f)
@@ -870,6 +991,8 @@ fun RuntimeScreen(
                                     when (ev.actionMasked) {
                                         MotionEvent.ACTION_DOWN -> {
                                             activePointerId = ev.getPointerId(0)
+                                            mouseMaxPointers = 1
+                                            mouseDownAt = System.currentTimeMillis()
                                             val (nx, ny) = mapNormalized(ev.x, ev.y, v.width, v.height)
                                             lastNx = nx
                                             lastNy = ny
@@ -877,10 +1000,22 @@ fun RuntimeScreen(
                                                 cursorX = lastNx
                                                 cursorY = lastNy
                                                 cursorPressed = true
-                                                lastCursorMoveAt = System.currentTimeMillis()
+                                                lastCursorMoveAt = mouseDownAt
                                                 submitPointerEvent(NativeBridge.Event.INPUT, NativeBridge.Phase.MOVE, lastNx, lastNy)
+                                                submitPointerEvent(NativeBridge.Event.INPUT, NativeBridge.Phase.DOWN, lastNx, lastNy, CODE_MOUSE_LEFT)
                                             }
                                             submitPointerEvent(NativeBridge.Event.DOWN, NativeBridge.Phase.DOWN, lastNx, lastNy)
+                                        }
+                                        MotionEvent.ACTION_POINTER_DOWN -> {
+                                            if (isMouse) {
+                                                if (ev.pointerCount > mouseMaxPointers) mouseMaxPointers = ev.pointerCount
+                                                if (activePointerId != MotionEvent.INVALID_POINTER_ID) {
+                                                    cursorPressed = false
+                                                    submitPointerEvent(NativeBridge.Event.CANCEL, NativeBridge.Phase.CANCEL, lastNx, lastNy)
+                                                    submitPointerEvent(NativeBridge.Event.INPUT, NativeBridge.Phase.CANCEL, lastNx, lastNy, CODE_MOUSE_LEFT)
+                                                    activePointerId = MotionEvent.INVALID_POINTER_ID
+                                                }
+                                            }
                                         }
                                         MotionEvent.ACTION_MOVE -> {
                                             val idx = ev.findPointerIndex(activePointerId)
@@ -906,25 +1041,41 @@ fun RuntimeScreen(
                                                     cursorX = lastNx
                                                     cursorY = lastNy
                                                     cursorPressed = false
+                                                    cursorClickType = 0
                                                     cursorClickToken++
+                                                    submitPointerEvent(NativeBridge.Event.INPUT, NativeBridge.Phase.UP, lastNx, lastNy, CODE_MOUSE_LEFT)
                                                 }
                                                 submitPointerEvent(NativeBridge.Event.TOUCH, NativeBridge.Phase.UP, lastNx, lastNy)
                                                 activePointerId = MotionEvent.INVALID_POINTER_ID
                                             }
                                         }
                                         MotionEvent.ACTION_UP -> {
-                                            val idx = ev.findPointerIndex(activePointerId).takeIf { it >= 0 } ?: ev.actionIndex
-                                            val (nx, ny) = mapNormalized(ev.getX(idx), ev.getY(idx), v.width, v.height)
-                                            lastNx = nx
-                                            lastNy = ny
-                                            if (isMouse) {
-                                                cursorX = lastNx
-                                                cursorY = lastNy
-                                                cursorPressed = false
-                                                cursorClickToken++
+                                            if (isMouse && mouseMaxPointers >= 2) {
+                                                val dt = System.currentTimeMillis() - mouseDownAt
+                                                if (dt < 320L) {
+                                                    val btnCode = if (mouseMaxPointers >= 3) CODE_MOUSE_MIDDLE else CODE_MOUSE_RIGHT
+                                                    sendMouseButton(btnCode, true)
+                                                    sendMouseButton(btnCode, false)
+                                                }
+                                                mouseMaxPointers = 0
+                                                activePointerId = MotionEvent.INVALID_POINTER_ID
+                                            } else if (activePointerId != MotionEvent.INVALID_POINTER_ID) {
+                                                val idx = ev.findPointerIndex(activePointerId).takeIf { it >= 0 } ?: ev.actionIndex
+                                                val (nx, ny) = mapNormalized(ev.getX(idx), ev.getY(idx), v.width, v.height)
+                                                lastNx = nx
+                                                lastNy = ny
+                                                if (isMouse) {
+                                                    cursorX = lastNx
+                                                    cursorY = lastNy
+                                                    cursorPressed = false
+                                                    cursorClickType = 0
+                                                    cursorClickToken++
+                                                    submitPointerEvent(NativeBridge.Event.INPUT, NativeBridge.Phase.UP, lastNx, lastNy, CODE_MOUSE_LEFT)
+                                                }
+                                                submitPointerEvent(NativeBridge.Event.TOUCH, NativeBridge.Phase.UP, lastNx, lastNy)
+                                                activePointerId = MotionEvent.INVALID_POINTER_ID
                                             }
-                                            submitPointerEvent(NativeBridge.Event.TOUCH, NativeBridge.Phase.UP, lastNx, lastNy)
-                                            activePointerId = MotionEvent.INVALID_POINTER_ID
+                                            mouseMaxPointers = 0
                                         }
                                         MotionEvent.ACTION_CANCEL -> {
                                             if (activePointerId != MotionEvent.INVALID_POINTER_ID) {
@@ -932,6 +1083,7 @@ fun RuntimeScreen(
                                                 submitPointerEvent(NativeBridge.Event.CANCEL, NativeBridge.Phase.CANCEL, lastNx, lastNy)
                                                 activePointerId = MotionEvent.INVALID_POINTER_ID
                                             }
+                                            mouseMaxPointers = 0
                                         }
                                     }
                                     true
@@ -990,6 +1142,7 @@ fun RuntimeScreen(
                         normY = cursorY,
                         pressed = cursorPressed,
                         clickToken = cursorClickToken,
+                        clickType = cursorClickType,
                         dimmed = activePointer == SurfaceMode.MOUSE && cursorIdle,
                     )
                 }
@@ -1140,7 +1293,7 @@ fun RuntimeScreen(
             }
         }
 
-        if (!controlsHidden && hasOverlayControls) {
+        if (!controlsHidden && !layoutEditing && hasOverlayControls) {
             val keysToDraw = when (profile.inputMode) {
                 InputMode.LAYOUT -> profile.customKeys
                 InputMode.PRESET -> (profile.layout ?: store.touchLayout).buttons
@@ -1196,25 +1349,6 @@ fun RuntimeScreen(
             }
         }
 
-        // Plugin-declared action buttons mapped directly onto the screen (draggable in layoutEditing mode)
-        if (pluginButtons.isNotEmpty() && (pluginButtonsVisible || layoutEditing)) {
-            PluginButtonsLayer(
-                buttons = pluginButtons,
-                positions = draftPluginPositions,
-                hiddenIds = draftHiddenButtons,
-                editing = layoutEditing,
-                opacity = if (layoutEditing) 0.96f else effectiveOpacity,
-                scale = profile.buttonScale,
-                onPress = { id, down ->
-                    lastTouchAt = System.currentTimeMillis()
-                    sendControl(id, if (down) 1 else 0, phase = if (down) NativeBridge.Phase.DOWN else NativeBridge.Phase.UP)
-                },
-                onMove = { buttonId, nextPos ->
-                    draftPluginPositions = draftPluginPositions + (buttonId to nextPos)
-                },
-            )
-        }
-
         // Close live gameBackdrop layer before HUD overlay
         }
 
@@ -1224,39 +1358,34 @@ fun RuntimeScreen(
             LocalOchaBackdrop provides gameBackdrop,
             LocalInGlassOverlay provides true,
         ) {
-            if (layoutEditing) {
-                PluginLayoutEditorBar(
+            if (localWebEntry == null && activePointer != SurfaceMode.TOUCH && profile.mouseBarVisible &&
+                !controlsHidden && !layoutEditing && !menuOpen
+            ) {
+                MouseQuickClickDock(
                     backdrop = gameBackdrop,
-                    buttons = pluginButtons,
-                    hiddenIds = draftHiddenButtons,
-                    onToggleButton = { btnId ->
-                        draftHiddenButtons = if (btnId in draftHiddenButtons) {
-                            draftHiddenButtons - btnId
-                        } else {
-                            draftHiddenButtons + btnId
-                        }
-                    },
-                    onReset = {
-                        draftPluginPositions = emptyMap()
-                        draftHiddenButtons = emptySet()
-                    },
-                    onDone = {
-                        layoutEditing = false
-                        pluginButtonsVisible = true
-                        store.updateContainerProfile(container.id) {
-                            it.copy(
-                                pluginButtonsVisible = true,
-                                pluginButtonPositions = draftPluginPositions,
-                                hiddenPluginButtons = draftHiddenButtons,
-                            )
-                        }
-                    },
+                    opacity = effectiveOpacity,
+                    onMouseButton = { code, down -> sendMouseButton(code, down) },
                 )
             }
 
-            val initConfigIds = remember(panel?.plugin, store.available) {
-                val pid = panel?.plugin ?: return@remember emptySet()
-                store.available.firstOrNull { it.id == pid }?.configs?.map { it.id }?.toSet().orEmpty()
+            if (layoutEditing) {
+                InGameLayoutEditor(
+                    backdrop = gameBackdrop,
+                    isLandscape = isLandscape,
+                    keys = draftKeys,
+                    bindings = draftBindings,
+                    opacity = draftOpacity,
+                    scale = draftScale,
+                    mouseBarVisible = draftMouseBar,
+                    actions = panel?.actions.orEmpty(),
+                    onKeysChange = { draftKeys = it },
+                    onBindingsChange = { draftBindings = it },
+                    onOpacityChange = { draftOpacity = it },
+                    onScaleChange = { draftScale = it },
+                    onMouseBarVisibleChange = { draftMouseBar = it },
+                    onCancel = { layoutEditing = false },
+                    onDone = { commitLayoutEditor() },
+                )
             }
 
             RuntimeHudDock(
@@ -1264,10 +1393,8 @@ fun RuntimeScreen(
                 isLandscape = isLandscape,
                 backdrop = gameBackdrop,
                 activePointer = activePointer,
-                hasButtons = hasOverlayControls || (pluginButtons.isNotEmpty() && pluginButtonsVisible),
+                hasButtons = hasOverlayControls || (activePointer != SurfaceMode.TOUCH && profile.mouseBarVisible),
                 buttonsShown = anyOnScreenButtons,
-                panel = panel,
-                initConfigIds = initConfigIds,
                 confirmingExit = showConfirmExit,
                 onDismiss = {
                     showConfirmExit = false
@@ -1276,40 +1403,13 @@ fun RuntimeScreen(
                 onSelectPointer = { next ->
                     activePointer = next
                     lastCursorMoveAt = System.currentTimeMillis()
+                    store.updateContainerProfile(container.id) { it.copy(pointer = next) }
                 },
                 onToggleButtons = {
-                    if (pluginButtons.isNotEmpty() && pluginButtonsVisible) {
-                        pluginButtonsVisible = false
-                        store.updateContainerProfile(container.id) { it.copy(pluginButtonsVisible = false) }
-                    }
-                    if (hasOverlayControls) {
-                        controlsHidden = !controlsHidden
-                    }
+                    controlsHidden = !controlsHidden
                 },
                 onEnterLayout = {
-                    menuOpen = false
-                    pluginButtonsVisible = true
-                    layoutEditing = true
-                },
-                onControlButton = { id ->
-                    sendControl(id, 1, phase = NativeBridge.Phase.DOWN)
-                    sendControl(id, 0, phase = NativeBridge.Phase.UP)
-                },
-                onControlConfig = { pluginId, controlId, value ->
-                    sendControl(controlId, value, isConfig = true)
-                    panel = panel?.let { cur ->
-                        if (cur.plugin == pluginId) {
-                            cur.copy(items = cur.items.map { if (it.id == controlId) it.copy(value = value) else it })
-                        } else cur
-                    }
-                    val meta = store.available.firstOrNull { it.id == pluginId }
-                    val inGlobal = meta?.globalConfigs?.any { it.id == controlId } == true
-                    val inContainer = meta?.containerConfigs?.any { it.id == controlId } == true
-                    if (inGlobal && !inContainer) {
-                        store.setGlobalPluginConfig(pluginId, controlId, value)
-                    } else {
-                        store.setContainerPluginConfig(container, pluginId, controlId, value)
-                    }
+                    openLayoutEditor()
                 },
                 onExitRequest = {
                     if (profile.confirmExit) showConfirmExit = true
@@ -1328,8 +1428,10 @@ private fun MouseCursorOverlay(
     normY: Float,
     pressed: Boolean,
     clickToken: Int,
+    clickType: Int,
     dimmed: Boolean,
 ) {
+    val cs = OchaTheme.colorScheme
     val rippleProgress = remember { Animatable(1f) }
     LaunchedEffect(clickToken) {
         if (clickToken > 0) {
@@ -1355,13 +1457,18 @@ private fun MouseCursorOverlay(
 
         val rp = rippleProgress.value
         if (rp < 0.99f) {
-            val radius = (2.dp.toPx() + 12.dp.toPx() * rp)
-            val ringAlpha = (1f - rp) * 0.55f
+            val radius = (2.dp.toPx() + 13.dp.toPx() * rp)
+            val ringAlpha = (1f - rp) * 0.65f
+            val ringColor = when (clickType) {
+                1 -> cs.primary
+                2 -> Color(0xFF64D2FF)
+                else -> Color.White
+            }
             drawCircle(
-                color = Color.White.copy(alpha = ringAlpha),
+                color = ringColor.copy(alpha = ringAlpha),
                 radius = radius,
                 center = Offset(cx, cy),
-                style = Stroke(width = 1.25.dp.toPx()),
+                style = Stroke(width = 1.4.dp.toPx()),
             )
         }
 
@@ -1392,7 +1499,6 @@ private fun MouseCursorOverlay(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RuntimeHudDock(
     visible: Boolean,
@@ -1401,30 +1507,17 @@ private fun RuntimeHudDock(
     activePointer: SurfaceMode,
     hasButtons: Boolean,
     buttonsShown: Boolean,
-    panel: NativeBridge.PluginPanel?,
-    initConfigIds: Set<Int>,
     confirmingExit: Boolean,
     onDismiss: () -> Unit,
     onSelectPointer: (SurfaceMode) -> Unit,
     onToggleButtons: () -> Unit,
     onEnterLayout: () -> Unit,
-    onControlButton: (Int) -> Unit,
-    onControlConfig: (String, Int, Int) -> Unit,
     onExitRequest: () -> Unit,
     onCancelExit: () -> Unit,
     onConfirmExit: () -> Unit,
 ) {
     val cs = OchaTheme.colorScheme
     val glassOn = OchaTheme.glass.glassEnabled
-    var panelTrayOpen by remember { mutableStateOf(false) }
-    val inGameItems = remember(panel, initConfigIds) {
-        panel?.items?.filter { it.kind == NativeBridge.ControlKind.BUTTON || it.id !in initConfigIds }.orEmpty()
-    }
-    val hasDynamicUi = inGameItems.isNotEmpty()
-
-    LaunchedEffect(visible) {
-        if (!visible) panelTrayOpen = false
-    }
 
     AnimatedVisibility(
         visible = visible,
@@ -1562,16 +1655,14 @@ private fun RuntimeHudDock(
                                 )
                             }
 
-                            if (hasDynamicUi) {
-                                LiquidGlassActionOrb(
-                                    backdrop = backdrop,
-                                    glassOn = glassOn,
-                                    icon = "sliders-horizontal",
-                                    tint = if (panelTrayOpen) cs.primary else Color.White.copy(alpha = 0.88f),
-                                    contentDescription = "控制",
-                                    onClick = { panelTrayOpen = !panelTrayOpen },
-                                )
-                            }
+                            LiquidGlassActionOrb(
+                                backdrop = backdrop,
+                                glassOn = glassOn,
+                                icon = "sliders-horizontal",
+                                tint = Color.White.copy(alpha = 0.92f),
+                                contentDescription = "布局调整",
+                                onClick = onEnterLayout,
+                            )
 
                             LiquidGlassActionOrb(
                                 backdrop = backdrop,
@@ -1582,400 +1673,6 @@ private fun RuntimeHudDock(
                                 onClick = onExitRequest,
                             )
                         }
-                    }
-                }
-
-                // Engine-dynamically-registered UI panel (ocha_ui): renders all declared controls cleanly
-                // and lets the user pin/arrange declared action buttons onto the live screen.
-                AnimatedVisibility(
-                    visible = panelTrayOpen && hasDynamicUi && !confirmingExit,
-                    enter = expandVertically(spring(dampingRatio = 0.82f, stiffness = 420f)) + fadeIn(tween(150)),
-                    exit = shrinkVertically(tween(150)) + fadeOut(tween(100)),
-                ) {
-                    val activePanel = panel ?: return@AnimatedVisibility
-                    val buttons = inGameItems.filter { it.kind == NativeBridge.ControlKind.BUTTON }
-                    val configs = inGameItems.filter { it.kind != NativeBridge.ControlKind.BUTTON }
-                    val trayShape = OchaRoundedRectangle(24.dp)
-                    val trayMod = if (glassOn) {
-                        Modifier.drawBackdrop(
-                            backdrop = backdrop,
-                            shape = { trayShape },
-                            effects = {
-                                vibrancy()
-                                blur(18f.dp.toPx())
-                                lens(16f.dp.toPx(), 24f.dp.toPx(), depthEffect = true)
-                            },
-                            highlight = { Highlight.Default },
-                            shadow = { Shadow(radius = 22.dp, color = Color.Black.copy(alpha = 0.36f)) },
-                            innerShadow = { InnerShadow(radius = 5.dp, alpha = 0.30f) },
-                            onDrawSurface = { drawRect(Color(0x78161820)) },
-                        )
-                    } else {
-                        Modifier
-                            .shadow(18.dp, trayShape, ambientColor = Color.Black.copy(0.45f), spotColor = Color.Black.copy(0.45f))
-                            .clip(trayShape)
-                            .background(Color(0xE61C1C1E), trayShape)
-                            .border(0.5.dp, Color.White.copy(alpha = 0.14f), trayShape)
-                    }
-                    Column(
-                        modifier = Modifier
-                            .widthIn(min = 276.dp, max = 356.dp)
-                            .heightIn(max = if (isLandscape) 220.dp else 300.dp)
-                            .then(trayMod)
-                            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
-                    ) {
-                        if (buttons.isNotEmpty()) {
-                            FlowRow(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                for (btn in buttons) {
-                                    val interaction = remember { MutableInteractionSource() }
-                                    Box(
-                                        modifier = Modifier
-                                            .height(34.dp)
-                                            .ochaPressScale(interaction, pressedScale = 0.93f)
-                                            .clip(OchaCapsule)
-                                            .background(Color.White.copy(alpha = 0.11f), OchaCapsule)
-                                            .clickable(interactionSource = interaction, indication = null) {
-                                                onControlButton(btn.id)
-                                            }
-                                            .padding(horizontal = 14.dp),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        OchaText(
-                                            text = btn.label,
-                                            style = OchaTheme.textStyles.footnote.copy(fontWeight = FontWeight.Medium),
-                                            color = Color.White.copy(alpha = 0.94f),
-                                            maxLines = 1,
-                                        )
-                                    }
-                                }
-                                val editInteraction = remember { MutableInteractionSource() }
-                                Box(
-                                    modifier = Modifier
-                                        .height(34.dp)
-                                        .ochaPressScale(editInteraction, pressedScale = 0.93f)
-                                        .clip(OchaCapsule)
-                                        .background(cs.primary.copy(alpha = 0.22f), OchaCapsule)
-                                        .clickable(interactionSource = editInteraction, indication = null) {
-                                            panelTrayOpen = false
-                                            onEnterLayout()
-                                        }
-                                        .padding(horizontal = 14.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    OchaText(
-                                        text = "编排到屏幕",
-                                        style = OchaTheme.textStyles.footnote.copy(fontWeight = FontWeight.SemiBold),
-                                        color = cs.primary,
-                                        maxLines = 1,
-                                    )
-                                }
-                            }
-                        }
-
-                        if (buttons.isNotEmpty() && configs.isNotEmpty()) {
-                            Box(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .height(0.5.dp)
-                                    .background(Color.White.copy(alpha = 0.12f)),
-                            )
-                        }
-
-                        for (ctrl in configs) {
-                            when (ctrl.kind) {
-                                NativeBridge.ControlKind.TOGGLE -> {
-                                    Row(
-                                        Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        OchaText(ctrl.label, style = OchaTheme.textStyles.body, color = cs.onSurface)
-                                        OchaSwitch(
-                                            checked = ctrl.value != 0,
-                                            onCheckedChange = { on ->
-                                                onControlConfig(activePanel.plugin, ctrl.id, if (on) 1 else 0)
-                                            },
-                                        )
-                                    }
-                                }
-                                NativeBridge.ControlKind.SLIDER -> {
-                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Row(
-                                            Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            OchaText(ctrl.label, style = OchaTheme.textStyles.body, color = cs.onSurface)
-                                            OchaText(
-                                                ctrl.value.toString(),
-                                                style = OchaTheme.textStyles.subhead.copy(fontFeatureSettings = "tnum"),
-                                                color = cs.onSurfaceVariant,
-                                            )
-                                        }
-                                        val step = ctrl.step.coerceAtLeast(1)
-                                        val minF = ctrl.min.toFloat()
-                                        val maxF = ctrl.max.coerceAtLeast(ctrl.min + 1).toFloat()
-                                        OchaGlassSlider(
-                                            value = ctrl.value.toFloat().coerceIn(minF, maxF),
-                                            onValueChange = { v ->
-                                                val snapped = (((v - ctrl.min) / step).roundToInt() * step + ctrl.min)
-                                                    .coerceIn(ctrl.min, ctrl.max)
-                                                if (snapped != ctrl.value) {
-                                                    onControlConfig(activePanel.plugin, ctrl.id, snapped)
-                                                }
-                                            },
-                                            valueRange = minF..maxF,
-                                        )
-                                    }
-                                }
-                                NativeBridge.ControlKind.SELECT -> {
-                                    if (ctrl.options.isNotEmpty()) {
-                                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            OchaText(ctrl.label, style = OchaTheme.textStyles.body, color = cs.onSurface)
-                                            OchaSegmentedControl(
-                                                selectedIndex = ctrl.value.coerceIn(0, ctrl.options.lastIndex),
-                                                onSelect = { idx ->
-                                                    onControlConfig(activePanel.plugin, ctrl.id, idx)
-                                                },
-                                                items = ctrl.options,
-                                                modifier = Modifier.fillMaxWidth(),
-                                            )
-                                        }
-                                    }
-                                }
-                                NativeBridge.ControlKind.BUTTON -> Unit
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-/**
- * Pure generic default placement for engine-declared ocha_button actions (zero hardcoded game/label assumptions):
- * arranges buttons cleanly along the bottom edge until the user drags them in layout edit mode.
- */
-private fun defaultPluginButtonPosition(
-    ctrl: NativeBridge.PluginControl,
-    allButtons: List<NativeBridge.PluginControl>,
-): PointNorm {
-    val idx = allButtons.indexOfFirst { it.buttonId == ctrl.buttonId }.coerceAtLeast(0)
-    val perRow = min(allButtons.size, 5).coerceAtLeast(1)
-    val row = idx / perRow
-    val col = idx % perRow
-    val rowCount = min(perRow, allButtons.size - row * perRow).coerceAtLeast(1)
-    val span = (0.18f * (rowCount - 1)).coerceAtMost(0.76f)
-    val startX = 0.5f - span / 2f
-    val x = if (rowCount > 1) startX + col * (span / (rowCount - 1)) else 0.5f
-    val y = (0.88f - row * 0.14f).coerceIn(0.14f, 0.90f)
-    return PointNorm(x.coerceIn(0.08f, 0.92f), y)
-}
-
-@Composable
-private fun PluginButtonsLayer(
-    buttons: List<NativeBridge.PluginControl>,
-    positions: Map<String, PointNorm>,
-    hiddenIds: Set<String>,
-    editing: Boolean,
-    opacity: Float,
-    scale: Float,
-    onPress: (Int, Boolean) -> Unit,
-    onMove: (String, PointNorm) -> Unit,
-) {
-    val density = LocalDensity.current
-    val cs = OchaTheme.colorScheme
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        if (editing) {
-            Canvas(Modifier.fillMaxSize()) {
-                val guide = Color.White.copy(alpha = 0.08f)
-                val centerGuide = Color.White.copy(alpha = 0.16f)
-                val sw = 1.dp.toPx()
-                for (i in 1..3) {
-                    val x = size.width * (i / 4f)
-                    drawLine(if (i == 2) centerGuide else guide, Offset(x, 0f), Offset(x, size.height), sw)
-                    val y = size.height * (i / 4f)
-                    drawLine(if (i == 2) centerGuide else guide, Offset(0f, y), Offset(size.width, y), sw)
-                }
-            }
-        }
-
-        val areaW = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
-        val areaH = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
-
-        for (ctrl in buttons) {
-            if (ctrl.buttonId in hiddenIds) continue
-            val isRound = ctrl.label.length <= 2
-            val baseW = if (isRound) 50f else (ctrl.label.length * 14f + 26f).coerceIn(64f, 128f)
-            val baseH = if (isRound) 50f else 40f
-            val kw = with(density) { (baseW * scale).dp.toPx() }
-            val kh = with(density) { (baseH * scale).dp.toPx() }
-            val pos = positions[ctrl.buttonId] ?: defaultPluginButtonPosition(ctrl, buttons)
-            val x = ((areaW - kw) * pos.x).roundToInt()
-            val y = ((areaH - kh) * pos.y).roundToInt()
-            var pressed by remember(ctrl.buttonId) { mutableStateOf(false) }
-            val pressScale by animateFloatAsState(
-                targetValue = if (pressed) 0.92f else 1f,
-                animationSpec = spring(stiffness = 700f),
-                label = "pluginBtnPress",
-            )
-            val shape = if (isRound) CircleShape else OchaCapsule
-
-            val latestPos by rememberUpdatedState(pos)
-            val latestOnMove by rememberUpdatedState(onMove)
-
-            Box(
-                modifier = Modifier
-                    .offset { IntOffset(x, y) }
-                    .size((baseW * scale).dp, (baseH * scale).dp)
-                    .graphicsLayer {
-                        scaleX = pressScale
-                        scaleY = pressScale
-                    }
-                    .alpha(opacity.coerceIn(0.25f, 1f))
-                    .clip(shape)
-                    .background(
-                        when {
-                            editing -> cs.primary.copy(alpha = 0.24f)
-                            pressed -> Color(0x88FFFFFF)
-                            else -> Color(0x4A14161D)
-                        },
-                        shape,
-                    )
-                    .border(
-                        width = if (editing || pressed) 1.dp else 0.6.dp,
-                        color = if (editing) cs.primary.copy(alpha = 0.80f) else Color.White.copy(alpha = if (pressed) 0.65f else 0.24f),
-                        shape = shape,
-                    )
-                    .pointerInput(ctrl.buttonId, editing, areaW, areaH, kw, kh) {
-                        if (editing) {
-                            detectDragGestures(
-                                onDragStart = { pressed = true },
-                                onDragEnd = { pressed = false },
-                                onDragCancel = { pressed = false },
-                            ) { change, dragAmount ->
-                                change.consume()
-                                val denomW = (areaW - kw).coerceAtLeast(1f)
-                                val denomH = (areaH - kh).coerceAtLeast(1f)
-                                val cur = latestPos
-                                val nx = (cur.x + dragAmount.x / denomW).coerceIn(0f, 1f)
-                                val ny = (cur.y + dragAmount.y / denomH).coerceIn(0f, 1f)
-                                latestOnMove(ctrl.buttonId, PointNorm(nx, ny))
-                            }
-                        } else {
-                            detectTapGestures(
-                                onPress = {
-                                    pressed = true
-                                    onPress(ctrl.id, true)
-                                    tryAwaitRelease()
-                                    pressed = false
-                                    onPress(ctrl.id, false)
-                                },
-                            )
-                        }
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
-                OchaText(
-                    text = ctrl.label,
-                    style = OchaTheme.textStyles.footnote.copy(fontWeight = FontWeight.SemiBold),
-                    color = if (pressed && !editing) Color(0xFF141720) else Color.White.copy(alpha = 0.94f),
-                    maxLines = 1,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun PluginLayoutEditorBar(
-    backdrop: Backdrop,
-    buttons: List<NativeBridge.PluginControl>,
-    hiddenIds: Set<String>,
-    onToggleButton: (String) -> Unit,
-    onReset: () -> Unit,
-    onDone: () -> Unit,
-) {
-    val cs = OchaTheme.colorScheme
-    val glassOn = OchaTheme.glass.glassEnabled
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .displayCutoutPadding()
-            .statusBarsPadding()
-            .padding(top = 14.dp, start = 14.dp, end = 14.dp),
-        contentAlignment = Alignment.TopCenter,
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                LiquidGlassActionPill(
-                    backdrop = backdrop,
-                    glassOn = glassOn,
-                    label = "重置",
-                    tint = Color.White.copy(alpha = 0.85f),
-                    onClick = onReset,
-                )
-                LiquidGlassActionPill(
-                    backdrop = backdrop,
-                    glassOn = glassOn,
-                    label = "完成布局",
-                    tint = cs.primary,
-                    bold = true,
-                    onClick = onDone,
-                )
-            }
-
-            // Toggle visibility of every plugin-declared button cleanly
-            Row(
-                modifier = Modifier
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                for (ctrl in buttons) {
-                    val shown = ctrl.buttonId !in hiddenIds
-                    val interaction = remember { MutableInteractionSource() }
-                    Box(
-                        modifier = Modifier
-                            .height(32.dp)
-                            .ochaPressScale(interaction, pressedScale = 0.93f)
-                            .clip(OchaCapsule)
-                            .background(
-                                if (shown) cs.primary.copy(alpha = 0.26f) else Color(0x66161820),
-                                OchaCapsule,
-                            )
-                            .border(
-                                0.6.dp,
-                                if (shown) cs.primary.copy(alpha = 0.60f) else Color.White.copy(alpha = 0.16f),
-                                OchaCapsule,
-                            )
-                            .clickable(interactionSource = interaction, indication = null) {
-                                onToggleButton(ctrl.buttonId)
-                            }
-                            .padding(horizontal = 12.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        OchaText(
-                            text = ctrl.label,
-                            style = OchaTheme.textStyles.labelSmall.copy(fontWeight = FontWeight.Medium),
-                            color = if (shown) Color.White else Color.White.copy(alpha = 0.55f),
-                            maxLines = 1,
-                        )
                     }
                 }
             }
@@ -2411,6 +2108,7 @@ private fun OverlayControlsLayer(
     onKey: (String, Boolean) -> Unit,
 ) {
     val density = LocalDensity.current
+    val cs = OchaTheme.colorScheme
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val areaW = with(density) { maxWidth.toPx() }
         val areaH = with(density) { maxHeight.toPx() }
@@ -2421,12 +2119,13 @@ private fun OverlayControlsLayer(
             val x = ((areaW - kw) * k.x).roundToInt()
             val y = ((areaH - kh) * k.y).roundToInt()
             var pressed by remember(k.id) { mutableStateOf(false) }
+            var stickOffset by remember(k.id) { mutableStateOf(Offset.Zero) }
             val pressScale by animateFloatAsState(
-                targetValue = if (pressed) 0.92f else 1f,
+                targetValue = if (pressed && k.pad == null) 0.92f else 1f,
                 animationSpec = spring(stiffness = 700f),
                 label = "keyPress",
             )
-            val shape = if (k.circle) CircleShape else OchaRoundedRectangle(14.dp)
+            val shape = if (k.circle || k.pad != null) CircleShape else OchaRoundedRectangle(14.dp)
             Box(
                 modifier = Modifier
                     .offset { IntOffset(x, y) }
@@ -2438,15 +2137,16 @@ private fun OverlayControlsLayer(
                     .alpha(opacity.coerceIn(0.25f, 1f))
                     .clip(shape)
                     .background(
-                        if (pressed) Color(0x88FFFFFF) else Color(0x4214161D),
+                        if (pressed && k.pad == null) Color(0x88FFFFFF) else Color(0x4214161D),
                         shape,
                     )
                     .border(
                         width = if (pressed) 1.dp else 0.6.dp,
-                        color = Color.White.copy(alpha = if (pressed) 0.6f else 0.24f),
+                        color = if (pressed && k.pad != null) cs.primary.copy(alpha = 0.72f)
+                        else Color.White.copy(alpha = if (pressed) 0.6f else 0.24f),
                         shape = shape,
                     )
-                    .pointerInput(k.id, k.pad, k.keys) {
+                    .pointerInput(k.id, k.pad, k.keys, k.directions) {
                         val padMapping = k.pad
                         if (padMapping == null) {
                             detectTapGestures(
@@ -2465,15 +2165,22 @@ private fun OverlayControlsLayer(
                                     val ev = awaitPointerEvent()
                                     val down = ev.changes.firstOrNull { it.pressed }
                                     val nextDirs = if (down != null && size.width > 0 && size.height > 0) {
-                                        val dx = (down.position.x - size.width / 2f) / (size.width / 2f)
-                                        val dy = (down.position.y - size.height / 2f) / (size.height / 2f)
+                                        val rx = (size.width / 2f).coerceAtLeast(1f)
+                                        val ry = (size.height / 2f).coerceAtLeast(1f)
+                                        val dx = (down.position.x - rx) / rx
+                                        val dy = (down.position.y - ry) / ry
+                                        val dist = hypot(dx, dy).coerceAtLeast(1f)
+                                        stickOffset = Offset(dx / dist, dy / dist)
                                         buildSet {
-                                            if (dy < -0.28f) addAll(k.directions["up"] ?: listOf(dev.ocha.core.PadDirection.UP.code(padMapping)))
-                                            if (dy > 0.28f) addAll(k.directions["down"] ?: listOf(dev.ocha.core.PadDirection.DOWN.code(padMapping)))
-                                            if (dx < -0.28f) addAll(k.directions["left"] ?: listOf(dev.ocha.core.PadDirection.LEFT.code(padMapping)))
-                                            if (dx > 0.28f) addAll(k.directions["right"] ?: listOf(dev.ocha.core.PadDirection.RIGHT.code(padMapping)))
+                                            if (dy < -0.26f) addAll(k.directions["up"] ?: listOf(dev.ocha.core.PadDirection.UP.code(padMapping)))
+                                            if (dy > 0.26f) addAll(k.directions["down"] ?: listOf(dev.ocha.core.PadDirection.DOWN.code(padMapping)))
+                                            if (dx < -0.26f) addAll(k.directions["left"] ?: listOf(dev.ocha.core.PadDirection.LEFT.code(padMapping)))
+                                            if (dx > 0.26f) addAll(k.directions["right"] ?: listOf(dev.ocha.core.PadDirection.RIGHT.code(padMapping)))
                                         }
-                                    } else emptySet()
+                                    } else {
+                                        stickOffset = Offset.Zero
+                                        emptySet()
+                                    }
                                     pressed = down != null
                                     for (code in activeDirs - nextDirs) onKey(code, false)
                                     for (code in nextDirs - activeDirs) onKey(code, true)
@@ -2486,15 +2193,28 @@ private fun OverlayControlsLayer(
                 contentAlignment = Alignment.Center,
             ) {
                 if (k.pad != null) {
-                    Canvas(Modifier.fillMaxSize(0.56f)) {
+                    Canvas(Modifier.fillMaxSize()) {
                         val cx = size.width / 2f
                         val cy = size.height / 2f
-                        val r = min(size.width, size.height) * 0.42f
-                        val stroke = 2.2.dp.toPx()
-                        val col = Color.White.copy(alpha = 0.85f)
-                        drawLine(col, Offset(cx, cy - r), Offset(cx, cy + r), stroke, StrokeCap.Round)
-                        drawLine(col, Offset(cx - r, cy), Offset(cx + r, cy), stroke, StrokeCap.Round)
-                        drawCircle(col, radius = 3.dp.toPx(), center = Offset(cx, cy))
+                        val outerR = min(size.width, size.height) * 0.42f
+                        val stroke = 1.6.dp.toPx()
+                        val guideCol = Color.White.copy(alpha = 0.28f)
+                        drawLine(guideCol, Offset(cx, cy - outerR * 0.72f), Offset(cx, cy + outerR * 0.72f), stroke, StrokeCap.Round)
+                        drawLine(guideCol, Offset(cx - outerR * 0.72f, cy), Offset(cx + outerR * 0.72f, cy), stroke, StrokeCap.Round)
+                        val maxTravel = outerR * 0.56f
+                        val nubCenter = Offset(cx + stickOffset.x * maxTravel, cy + stickOffset.y * maxTravel)
+                        val nubR = outerR * 0.44f
+                        drawCircle(
+                            color = if (pressed) cs.primary.copy(alpha = 0.52f) else Color.White.copy(alpha = 0.28f),
+                            radius = nubR,
+                            center = nubCenter,
+                        )
+                        drawCircle(
+                            color = Color.White.copy(alpha = if (pressed) 0.90f else 0.55f),
+                            radius = nubR,
+                            center = nubCenter,
+                            style = Stroke(width = 1.2.dp.toPx()),
+                        )
                     }
                 } else {
                     OchaText(

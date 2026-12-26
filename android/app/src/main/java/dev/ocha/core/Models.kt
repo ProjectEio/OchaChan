@@ -197,14 +197,18 @@ enum class SurfaceMode(val label: String, val iconName: String) {
     }
 }
 
-enum class PadDirection(val label: String, val arrow: String, val wasd: String) {
-    UP("上", "ArrowUp", "KeyW"),
-    RIGHT("右", "ArrowRight", "KeyD"),
-    DOWN("下", "ArrowDown", "KeyS"),
-    LEFT("左", "ArrowLeft", "KeyA");
+enum class PadDirection(val label: String, val arrow: String, val wasd: String, val gamepad: String) {
+    UP("上", "ArrowUp", "KeyW", "GamepadUp"),
+    RIGHT("右", "ArrowRight", "KeyD", "GamepadRight"),
+    DOWN("下", "ArrowDown", "KeyS", "GamepadDown"),
+    LEFT("左", "ArrowLeft", "KeyA", "GamepadLeft");
 
     val prefName: String get() = name.lowercase()
-    fun code(mapping: String): String = if (mapping == "wasd") wasd else arrow
+    fun code(mapping: String): String = when (mapping) {
+        "wasd" -> wasd
+        "gamepad" -> gamepad
+        else -> arrow
+    }
 }
 
 data class PointNorm(val x: Float, val y: Float)
@@ -285,13 +289,33 @@ data class OverlayKey(
         fun bar(id: String, keys: List<String>, label: String, x: Float, y: Float, width: Float = 68f) =
             OverlayKey(id = id, label = label, keys = keys, x = x, y = y, width = width, height = 40f)
 
+        fun stick(
+            id: String,
+            pad: String,
+            label: String,
+            x: Float,
+            y: Float,
+            diameter: Float = 124f,
+            directions: Map<String, List<String>> = emptyMap(),
+        ) = OverlayKey(
+            id = id,
+            label = label,
+            x = x,
+            y = y,
+            width = diameter,
+            height = diameter,
+            circle = true,
+            pad = pad,
+            directions = directions,
+        )
+
         fun fromJson(obj: JSONObject): OverlayKey? {
             val id = obj.optString("id", "")
             if (!ButtonId.validLocal(id)) return null
             val label = obj.optString("label", "").trim()
             if (label.isEmpty() || label.length > InputSpec.MAX_LABEL) return null
             val pad = if (obj.has("pad") && !obj.isNull("pad")) obj.optString("pad") else null
-            if (pad != null && pad != "arrows" && pad != "wasd") return null
+            if (pad != null && pad != "arrows" && pad != "wasd" && pad != "gamepad" && pad != "custom") return null
             val shape = obj.optString("shape", "rect")
             val x = obj.optDouble("x", Double.NaN).toFloat()
             val y = obj.optDouble("y", Double.NaN).toFloat()
@@ -480,6 +504,7 @@ data class ContainerProfile(
     val confirmExit: Boolean = false,
     val showTitle: Boolean = true,
     val direction: ScreenDirection = ScreenDirection.AUTO,
+    val mouseBarVisible: Boolean = true,
     val pluginButtonsVisible: Boolean = false,
     val pluginButtonPositions: Map<String, PointNorm> = emptyMap(),
     val hiddenPluginButtons: Set<String> = emptySet(),
@@ -505,6 +530,7 @@ data class ContainerProfile(
         put("confirmExit", confirmExit)
         put("showTitle", showTitle)
         put("direction", direction.prefName)
+        if (!mouseBarVisible) put("mouseBarVisible", false)
         if (pluginButtonsVisible) put("pluginButtonsVisible", true)
         if (pluginButtonPositions.isNotEmpty()) {
             put("pluginButtonPositions", JSONObject().apply {
@@ -630,6 +656,7 @@ data class ContainerProfile(
                 confirmExit = obj.optBoolean("confirmExit", false),
                 showTitle = if (obj.has("showTitle")) obj.optBoolean("showTitle", true) else true,
                 direction = ScreenDirection.fromName(obj.optString("direction", "")),
+                mouseBarVisible = if (obj.has("mouseBarVisible")) obj.optBoolean("mouseBarVisible", true) else true,
                 pluginButtonsVisible = obj.optBoolean("pluginButtonsVisible", false),
                 pluginButtonPositions = pluginButtonPositions,
                 hiddenPluginButtons = hiddenPluginButtons,
