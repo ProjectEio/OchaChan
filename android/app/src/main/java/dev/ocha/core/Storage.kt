@@ -219,7 +219,11 @@ class Storage(
         }
     }
 
-    fun installBuiltinBundle(zipPath: File, onError: (String, Throwable) -> Unit = { _, _ -> }): Int {
+    fun installBuiltinBundle(
+        zipPath: File,
+        upgradeExisting: Boolean = false,
+        onError: (String, Throwable) -> Unit = { _, _ -> },
+    ): Int {
         if (!zipPath.isFile) return 0
         val stage = Files.createTempDirectory(baseDir.toPath(), ".builtin-").toFile()
         var installed = 0
@@ -230,13 +234,18 @@ class Storage(
                     .sortedBy { it.name }
                 for (entry in entries) {
                     val id = entry.name.removeSuffix(".ocha")
-                    if (readManifest(id) != null) continue
+                    if (!upgradeExisting && readManifest(id) != null) continue
                     val target = File(stage, entry.name)
                     try {
                         zf.getInputStream(entry).use { input ->
                             FileOutputStream(target).use { output -> input.copyTo(output, 128 * 1024) }
                         }
-                        installPluginFile(target.absolutePath, requireChannel = false, refreshCatalog = false)
+                        installPluginFile(
+                            target.absolutePath,
+                            requireChannel = false,
+                            replaceExisting = upgradeExisting,
+                            refreshCatalog = false,
+                        )
                         installed++
                     } catch (e: Exception) {
                         onError(id, e)

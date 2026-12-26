@@ -10,7 +10,7 @@ import java.nio.file.Files
 import java.security.MessageDigest
 import java.util.Base64
 
-const val RELEASE_PUBLIC_KEY = "dIAwBb5esWzxvdAqkLEhyhQ3P8BH3XsWwwp3W2FPO7c="
+const val RELEASE_PUBLIC_KEY = "VRjk1O+VY+tlf2KMtZ1LDhb308+5SQUvny7u+37CXvw="
 
 fun epochSeconds(): Long = System.currentTimeMillis() / 1000L
 

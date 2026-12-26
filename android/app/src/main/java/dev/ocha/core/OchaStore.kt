@@ -10,6 +10,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import dev.ocha.NativeBridge
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -33,6 +34,7 @@ class OchaStore(val context: Context) {
         private const val KEY_UI = "ocha.ui.v1"
         private const val KEY_MIRROR = "ocha.mirror"
         private const val KEY_BUILTIN = "ocha.builtin.installed"
+        private const val KEY_BUILTIN_DIGEST = "ocha.builtin.digest"
         private const val KEY_THEME_MODE = "ocha.theme.mode"
         private const val KEY_GLASS = "ocha.glass"
         private const val KEY_BLUR = "ocha.blur"
@@ -102,6 +104,7 @@ class OchaStore(val context: Context) {
     private var pendingSave = false
     private val pluginScopes = mutableMapOf<String, PluginScope>()
     private val globalPluginConfig = mutableMapOf<String, MutableMap<Int, Int>>()
+    private val pluginSchemas = mutableMapOf<String, List<NativeBridge.PluginControl>>()
 
     init {
         migrateLegacyPrefsIfNeeded()
@@ -186,6 +189,42 @@ class OchaStore(val context: Context) {
             }
         }
 
+        state.optJSONObject("pluginSchemas")?.let { schemas ->
+            val pKeys = schemas.keys()
+            while (pKeys.hasNext()) {
+                val p = pKeys.next()
+                if (!validPluginId(p)) continue
+                val arr = schemas.optJSONArray(p) ?: continue
+                val list = mutableListOf<NativeBridge.PluginControl>()
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optInt("id", 0)
+                    val kindName = obj.optString("kind", "")
+                    val kind = NativeBridge.ControlKind.entries.firstOrNull { it.name == kindName }
+                    val label = obj.optString("label", "")
+                    if (id <= 0 || kind == null || kind == NativeBridge.ControlKind.BUTTON || label.isEmpty()) continue
+                    val opts = mutableListOf<String>()
+                    obj.optJSONArray("options")?.let { oa ->
+                        for (j in 0 until oa.length()) opts.add(oa.optString(j, ""))
+                    }
+                    list.add(
+                        NativeBridge.PluginControl(
+                            plugin = p,
+                            id = id,
+                            kind = kind,
+                            label = label,
+                            value = obj.optInt("value", 0),
+                            min = obj.optInt("min", 0),
+                            max = obj.optInt("max", 1),
+                            step = obj.optInt("step", 1).coerceAtLeast(1),
+                            options = opts,
+                        ),
+                    )
+                }
+                if (list.isNotEmpty()) pluginSchemas[p] = list
+            }
+        }
+
         state.optJSONObject("pluginScopes")?.let { scopes ->
             val autoSet = mutableSetOf<String>()
             state.optJSONArray("includeNew")?.let { arr ->
@@ -242,6 +281,33 @@ class OchaStore(val context: Context) {
                 if (gObj.length() > 0) put("globalPluginConfig", gObj)
             }
 
+            if (pluginSchemas.isNotEmpty()) {
+                val sObj = JSONObject()
+                for ((p, controls) in pluginSchemas) {
+                    if (controls.isEmpty()) continue
+                    sObj.put(
+                        p,
+                        JSONArray().apply {
+                            for (c in controls) {
+                                put(
+                                    JSONObject().apply {
+                                        put("id", c.id)
+                                        put("kind", c.kind.name)
+                                        put("label", c.label)
+                                        put("value", c.value)
+                                        put("min", c.min)
+                                        put("max", c.max)
+                                        put("step", c.step)
+                                        if (c.options.isNotEmpty()) put("options", JSONArray(c.options))
+                                    },
+                                )
+                            }
+                        },
+                    )
+                }
+                if (sObj.length() > 0) put("pluginSchemas", sObj)
+            }
+
             put("sort", sort.prefName)
             put("list", listMode)
             put("accent", accent.prefName)
@@ -275,24 +341,37 @@ class OchaStore(val context: Context) {
     }
 
     suspend fun installBuiltinPluginsIfNeeded(): Int = withContext(Dispatchers.IO) {
-        val already = prefs.getBoolean(KEY_BUILTIN, false)
         val hasPlugins = File(storage.pluginsDir, "active.txt").isFile
-        if (already && hasPlugins) return@withContext 0
+        val digest = try {
+            val md = java.security.MessageDigest.getInstance("SHA-256")
+            context.assets.open("builtin_plugins.zip").use { input ->
+                val buf = ByteArray(256 * 1024)
+                while (true) {
+                    val n = input.read(buf)
+                    if (n <= 0) break
+                    md.update(buf, 0, n)
+                }
+            }
+            md.digest().joinToString("") { "%02x".format(it) }
+        } catch (_: java.io.FileNotFoundException) {
+            android.util.Log.w("Ocha", "builtin_plugins.zip not found in assets")
+            return@withContext 0
+        }
+        val prevDigest = prefs.getString(KEY_BUILTIN_DIGEST, null)
+        if (hasPlugins && prevDigest == digest) return@withContext 0
         val temp = File(context.cacheDir, "builtin_plugins.zip")
         try {
-            try {
-                context.assets.open("builtin_plugins.zip").use { input ->
-                    FileOutputStream(temp).use { out -> input.copyTo(out, 256 * 1024) }
-                }
-            } catch (_: java.io.FileNotFoundException) {
-                android.util.Log.w("Ocha", "builtin_plugins.zip not found in assets")
-                return@withContext 0
+            context.assets.open("builtin_plugins.zip").use { input ->
+                FileOutputStream(temp).use { out -> input.copyTo(out, 256 * 1024) }
             }
-            val count = storage.installBuiltinBundle(temp) { id, err ->
+            val count = storage.installBuiltinBundle(temp, upgradeExisting = true) { id, err ->
                 android.util.Log.w("Ocha", "Builtin plugin $id skipped: ${err.message}")
             }
-            android.util.Log.i("Ocha", "installed $count builtin plugins")
-            prefs.edit().putBoolean(KEY_BUILTIN, true).apply()
+            android.util.Log.i("Ocha", "installed/updated $count builtin plugins (digest=${digest.take(12)})")
+            prefs.edit()
+                .putBoolean(KEY_BUILTIN, true)
+                .putString(KEY_BUILTIN_DIGEST, digest)
+                .apply()
             if (count > 0 || !hasPlugins) reloadPlugins()
             count
         } finally {
@@ -590,9 +669,43 @@ class OchaStore(val context: Context) {
         withContext(Dispatchers.Main) {
             available = available.filterNot { it.id == id }
             pluginScopes.remove(id)
+            globalPluginConfig.remove(id)
+            pluginSchemas.remove(id)
             pluginRevision++
             save()
         }
+    }
+
+    fun pluginSchema(pluginId: String): List<NativeBridge.PluginControl> {
+        @Suppress("UNUSED_EXPRESSION")
+        pluginRevision
+        return pluginSchemas[pluginId] ?: emptyList()
+    }
+
+    fun recordPluginSchema(pluginId: String, items: List<NativeBridge.PluginControl>) {
+        if (!validPluginId(pluginId)) return
+        val incoming = items.filter { it.kind != NativeBridge.ControlKind.BUTTON && it.id > 0 && it.label.isNotEmpty() }
+        if (incoming.isEmpty()) return
+        val existing = pluginSchemas[pluginId].orEmpty()
+        val merged = LinkedHashMap<Int, NativeBridge.PluginControl>()
+        for (c in existing) merged[c.id] = c
+        for (c in incoming) {
+            val prev = merged[c.id]
+            merged[c.id] = if (prev != null) {
+                c.copy(plugin = pluginId, value = prev.value)
+            } else {
+                c.copy(plugin = pluginId)
+            }
+        }
+        val next = merged.values.toList()
+        val same = existing.size == next.size && existing.zip(next).all { (a, b) ->
+            a.id == b.id && a.kind == b.kind && a.label == b.label &&
+                a.min == b.min && a.max == b.max && a.step == b.step && a.options == b.options
+        }
+        if (same) return
+        pluginSchemas[pluginId] = next
+        pluginRevision++
+        save(bumpVersion = false)
     }
 
     fun globalPluginConfig(pluginId: String): Map<Int, Int> {
@@ -601,11 +714,30 @@ class OchaStore(val context: Context) {
         return globalPluginConfig[pluginId]?.toMap() ?: emptyMap()
     }
 
+    fun setGlobalPluginConfig(pluginId: String, id: Int, value: Int) {
+        if (!validPluginId(pluginId) || id <= 0) return
+        val map = globalPluginConfig.getOrPut(pluginId) { mutableMapOf() }
+        if (map[id] == value) return
+        map[id] = value
+        pluginRevision++
+        save(bumpVersion = false)
+    }
+
     fun clearGlobalPluginConfig(pluginId: String) {
         if (globalPluginConfig.remove(pluginId) != null) {
             pluginRevision++
             save()
         }
+    }
+
+    fun updateContainerProfile(containerId: String, transform: (ContainerProfile) -> ContainerProfile) {
+        val idx = containers.indexOfFirst { it.id == containerId }
+        if (idx < 0) return
+        val cur = containers[idx]
+        val next = transform(cur.profile)
+        if (next == cur.profile) return
+        containers[idx] = cur.copy(profile = next)
+        save()
     }
 
     fun setContainerPluginConfig(item: OchaContainer, pluginId: String, id: Int, value: Int) {

@@ -1,27 +1,47 @@
 package dev.ocha.ui.screens
 
 import android.content.pm.ActivityInfo
+import android.content.res.Configuration
+import android.graphics.SurfaceTexture
+import android.graphics.Typeface
+import android.text.Layout
+import android.text.StaticLayout
+import android.text.TextPaint
 import android.view.MotionEvent
-import android.view.SurfaceHolder
-import android.view.SurfaceView
+import android.view.Surface
+import android.view.TextureView
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.displayCutoutPadding
@@ -29,16 +49,24 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,22 +77,52 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.util.fastCoerceIn
+import androidx.compose.ui.util.fastRoundToInt
+import androidx.compose.ui.util.lerp as floatLerp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.kyant.backdrop.Backdrop
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberBackdrop
+import com.kyant.backdrop.backdrops.rememberCombinedBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import com.kyant.backdrop.drawBackdrop
+import com.kyant.backdrop.effects.blur
+import com.kyant.backdrop.effects.lens
+import com.kyant.backdrop.effects.vibrancy
+import com.kyant.backdrop.highlight.Highlight
+import com.kyant.backdrop.shadow.InnerShadow
+import com.kyant.backdrop.shadow.Shadow
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -78,33 +136,35 @@ import dev.ocha.core.InputMode
 import dev.ocha.core.OchaContainer
 import dev.ocha.core.OchaStore
 import dev.ocha.core.OverlayKey
+import dev.ocha.core.PointNorm
 import dev.ocha.core.ScreenDirection
 import dev.ocha.core.SurfaceMode
+import dev.ocha.ui.kit.LocalInGlassOverlay
+import dev.ocha.ui.kit.LocalOchaBackdrop
+import dev.ocha.ui.kit.LocalOchaColorScheme
 import dev.ocha.ui.kit.OchaActivityIndicator
 import dev.ocha.ui.kit.OchaButton
 import dev.ocha.ui.kit.OchaButtonStyle
 import dev.ocha.ui.kit.OchaCapsule
-import dev.ocha.ui.kit.OchaDialog
-import dev.ocha.ui.kit.OchaDialogAction
-import dev.ocha.ui.kit.OchaDialogActionRole
+import dev.ocha.ui.kit.OchaColorScheme
+import dev.ocha.ui.kit.OchaDampedDragAnimation
 import dev.ocha.ui.kit.OchaGlassSlider
 import dev.ocha.ui.kit.OchaIcon
-import dev.ocha.ui.kit.OchaIconButton
+import dev.ocha.ui.kit.OchaInteractiveHighlight
 import dev.ocha.ui.kit.OchaRoundedRectangle
 import dev.ocha.ui.kit.OchaSegmentedControl
-import dev.ocha.ui.kit.OchaSheet
-import dev.ocha.ui.kit.OchaSheetContent
-import dev.ocha.ui.kit.OchaSheetHeader
 import dev.ocha.ui.kit.OchaSwitch
 import dev.ocha.ui.kit.OchaText
 import dev.ocha.ui.kit.OchaTheme
 import dev.ocha.ui.kit.OchaToastState
 import dev.ocha.ui.kit.ochaPressScale
-import dev.ocha.ui.kit.rememberOchaSheetState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileOutputStream
+import java.io.RandomAccessFile
 import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -112,6 +172,8 @@ import kotlin.math.roundToInt
 private const val LOGICAL_WIDTH = 1280f
 private const val LOGICAL_HEIGHT = 720f
 private const val LOGICAL_ASPECT = LOGICAL_WIDTH / LOGICAL_HEIGHT
+private const val ENGINE_FILL_MODE_CONTROL_ID = 9001
+private val SURFACE_SIZE_REGEX = Regex("^(\\d{1,4})x(\\d{1,4})$")
 
 @Composable
 fun RuntimeScreen(
@@ -124,43 +186,101 @@ fun RuntimeScreen(
     val activity = context as? MainActivity
     val view = LocalView.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val scope = rememberCoroutineScope()
 
     var sessionId by remember { mutableStateOf(0L) }
     var eventMask by remember { mutableStateOf(0) }
     var texts by remember { mutableStateOf<List<NativeBridge.FrameText>>(emptyList()) }
+    var loadedTypeface by remember { mutableStateOf<Typeface?>(null) }
+    var fontTempFile by remember { mutableStateOf<File?>(null) }
     var panel by remember { mutableStateOf<NativeBridge.PluginPanel?>(null) }
     var ready by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var localWebEntry by remember { mutableStateOf<String?>(null) }
+    var activeTexture by remember { mutableStateOf<SurfaceTexture?>(null) }
+    var requestedSurfaceSize by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    val liveContainer = store.containers.firstOrNull { it.id == container.id } ?: container
+    val profile = liveContainer.profile
+
     var fullscreen by remember { mutableStateOf(true) }
     var controlsHidden by remember { mutableStateOf(false) }
+    var menuOpen by remember { mutableStateOf(false) }
+    var layoutEditing by remember { mutableStateOf(false) }
     var showConfirmExit by remember { mutableStateOf(false) }
     var exiting by remember { mutableStateOf(false) }
     var lastTouchAt by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var controlsIdle by remember { mutableStateOf(false) }
     var surfaceState by remember { mutableStateOf<Triple<android.view.Surface, Int, Int>?>(null) }
-    val menuSheet = rememberOchaSheetState()
 
-    val profile = container.profile
     var activePointer by remember { mutableStateOf(profile.pointer) }
     var cursorX by remember { mutableFloatStateOf(0.5f) }
     var cursorY by remember { mutableFloatStateOf(0.5f) }
-    var cursorVisible by remember { mutableStateOf(false) }
+    var cursorPressed by remember { mutableStateOf(false) }
+    var cursorClickToken by remember { mutableIntStateOf(0) }
+    var lastCursorMoveAt by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var cursorIdle by remember { mutableStateOf(false) }
+
+    var pluginButtonsVisible by remember { mutableStateOf(profile.pluginButtonsVisible) }
+    var draftPluginPositions by remember { mutableStateOf(profile.pluginButtonPositions) }
+    var draftHiddenButtons by remember { mutableStateOf(profile.hiddenPluginButtons) }
+
+    val pluginButtons = remember(panel) {
+        panel?.items?.filter { it.kind == NativeBridge.ControlKind.BUTTON }.orEmpty()
+    }
+    val activeEngine = store.engineFor(container.id)
+    val engineFillCtrl = panel?.items?.firstOrNull { it.id == ENGINE_FILL_MODE_CONTROL_ID }
+    val engineControlsFill = engineFillCtrl != null ||
+        (activeEngine != null && ENGINE_FILL_MODE_CONTROL_ID in activeEngine.globalConfigIds)
+    val engineFillStretch = engineControlsFill && (engineFillCtrl?.value == 2)
 
     val latestSessionId by rememberUpdatedState(sessionId)
     val latestEventMask by rememberUpdatedState(eventMask)
     val latestPointerMode by rememberUpdatedState(activePointer)
+    val latestMenuOpen by rememberUpdatedState(menuOpen)
+    val latestLayoutEditing by rememberUpdatedState(layoutEditing)
+    val latestEngineControlsFill by rememberUpdatedState(engineControlsFill)
+    val latestEngineFillStretch by rememberUpdatedState(engineFillStretch)
 
     val hasOverlayControls = profile.inputMode == InputMode.LAYOUT ||
         profile.inputMode == InputMode.PRESET ||
         (profile.inputMode == InputMode.STRIP && profile.shortcuts.isNotEmpty())
+    val anyOnScreenButtons = (hasOverlayControls && !controlsHidden) || (pluginButtons.isNotEmpty() && pluginButtonsVisible)
 
-    LaunchedEffect(lastTouchAt, profile.fadeDelay, controlsHidden, hasOverlayControls) {
+    // Pure neutral dark palette for in-game HUD & plugin controls (zero muddy blue-slate tints)
+    val runtimeDarkScheme = remember(store.accent) {
+        val accent = lerp(store.accent.primary, Color.White, 0.24f)
+        OchaColorScheme(
+            isDark = true,
+            primary = accent,
+            onPrimary = Color(0xFF141416),
+            background = Color(0xFF141416),
+            surface = Color(0xFF1C1C1E),
+            onSurface = Color(0xFFF5F5F7),
+            onSurfaceVariant = Color(0xFF98989F),
+            surfaceContainerLow = Color(0xFF1C1C1E),
+            surfaceContainerHigh = Color(0xFF2C2C2E),
+            surfaceContainerHighest = Color(0xFF3A3A3C),
+            tertiaryContainer = Color.White.copy(alpha = 0.14f),
+            outlineVariant = Color.White.copy(alpha = 0.12f),
+            error = Color(0xFFFF5A5F),
+            green = Color(0xFF34C759),
+        )
+    }
+
+    LaunchedEffect(lastTouchAt, profile.fadeDelay, anyOnScreenButtons, layoutEditing) {
         controlsIdle = false
-        if (profile.fadeDelay > 0 && !controlsHidden && hasOverlayControls) {
+        if (profile.fadeDelay > 0 && anyOnScreenButtons && !layoutEditing) {
             delay(profile.fadeDelay * 1000L)
             controlsIdle = true
+        }
+    }
+
+    LaunchedEffect(lastCursorMoveAt, activePointer, cursorPressed) {
+        cursorIdle = false
+        if (activePointer == SurfaceMode.MOUSE && !cursorPressed) {
+            delay(3800L)
+            cursorIdle = true
         }
     }
 
@@ -173,6 +293,7 @@ fun RuntimeScreen(
     fun exitCleanly() {
         if (exiting) return
         exiting = true
+        menuOpen = false
         val id = sessionId
         if (id > 0L) {
             runCatching { MainActivity.nativeSetSurface(id, null, 0, 0) }
@@ -267,6 +388,16 @@ fun RuntimeScreen(
         )
     }
 
+    fun acceptsPointerEvents(): Boolean {
+        val mask = latestEventMask
+        return (mask and (
+            NativeBridge.Event.bit(NativeBridge.Event.DOWN) or
+                NativeBridge.Event.bit(NativeBridge.Event.TOUCH) or
+                NativeBridge.Event.bit(NativeBridge.Event.CANCEL) or
+                NativeBridge.Event.bit(NativeBridge.Event.INPUT)
+            )) != 0
+    }
+
     fun submitPointerEvent(type: Int, phase: Int, nx: Float, ny: Float) {
         val id = latestSessionId
         if (id <= 0L) return
@@ -285,11 +416,53 @@ fun RuntimeScreen(
         )
     }
 
-    LaunchedEffect(sessionId, surfaceState) {
+    LaunchedEffect(sessionId, surfaceState, requestedSurfaceSize) {
         val id = sessionId
         val (surface, w, h) = surfaceState ?: return@LaunchedEffect
-        if (id > 0L && surface.isValid && w > 0 && h > 0) {
-            MainActivity.nativeSetSurface(id, surface, w, h)
+        val req = requestedSurfaceSize
+        val targetW = req?.first ?: w
+        val targetH = req?.second ?: h
+        if (req != null) {
+            runCatching { activeTexture?.setDefaultBufferSize(targetW, targetH) }
+        }
+        if (id > 0L && surface.isValid && targetW > 0 && targetH > 0) {
+            MainActivity.nativeSetSurface(id, surface, targetW, targetH)
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            runCatching { fontTempFile?.delete() }
+            fontTempFile = null
+        }
+    }
+
+    fun loadFrameFont(spec: NativeBridge.FrameFont) {
+        scope.launch(Dispatchers.IO) {
+            val loaded = runCatching {
+                val src = File(spec.file)
+                if (!src.isFile || spec.length <= 0 || spec.length > (32 shl 20)) return@runCatching null
+                val tmp = File.createTempFile("ocha-font-", ".ttf", context.cacheDir)
+                RandomAccessFile(src, "r").use { raf ->
+                    raf.seek(spec.offset)
+                    val buf = ByteArray(64 * 1024)
+                    var left = spec.length
+                    FileOutputStream(tmp).use { out ->
+                        while (left > 0) {
+                            val n = raf.read(buf, 0, minOf(buf.size, left))
+                            if (n <= 0) break
+                            out.write(buf, 0, n)
+                            left -= n
+                        }
+                    }
+                }
+                tmp to Typeface.createFromFile(tmp)
+            }.getOrNull()
+            withContext(Dispatchers.Main) {
+                runCatching { fontTempFile?.delete() }
+                fontTempFile = loaded?.first
+                loadedTypeface = loaded?.second
+            }
         }
     }
 
@@ -316,24 +489,81 @@ fun RuntimeScreen(
                                     NativeBridge.DELIVERY_OPENED -> {
                                         eventMask = NativeBridge.Event.dispatchMask(events)
                                         texts = lastTexts
-                                        panel = lastPanel
                                         ready = true
+                                        lastPanel?.let { p ->
+                                            store.recordPluginSchema(p.plugin, p.items)
+                                            val meta = store.available.firstOrNull { it.id == p.plugin }
+                                            val globalIds = meta?.globalConfigIds.orEmpty()
+                                            val containerIds = meta?.containerConfigIds.orEmpty()
+                                            val globalCfg = store.globalPluginConfig(p.plugin)
+                                            val perContainer = profile.pluginConfig[p.plugin].orEmpty()
+                                            val updatedItems = p.items.map { ctrl ->
+                                                if (ctrl.kind == NativeBridge.ControlKind.BUTTON) {
+                                                    ctrl
+                                                } else {
+                                                    val saved = if (ctrl.id in globalIds && ctrl.id !in containerIds) {
+                                                        globalCfg[ctrl.id]
+                                                    } else {
+                                                        perContainer[ctrl.id.toString()] ?: globalCfg[ctrl.id]
+                                                    }
+                                                    if (saved != null && saved != ctrl.value) {
+                                                        NativeBridge.nativeSubmit(
+                                                            id,
+                                                            NativeBridge.Event.CONFIG,
+                                                            0,
+                                                            NativeBridge.Device.POINTER,
+                                                            ctrl.id,
+                                                            saved,
+                                                            p.revision,
+                                                            null,
+                                                            0f,
+                                                            0f,
+                                                            NativeBridge.REQ_POST,
+                                                        )
+                                                        ctrl.copy(value = saved)
+                                                    } else {
+                                                        ctrl
+                                                    }
+                                                }
+                                            }
+                                            lastPanel = p.copy(items = updatedItems)
+                                        }
+                                        panel = lastPanel
                                         if (events and (NativeBridge.Event.bit(NativeBridge.Event.FRAME) or NativeBridge.Event.bit(NativeBridge.Event.TIMER)) != 0) {
                                             NativeBridge.nativeSubmit(id, NativeBridge.Event.START_CLOCK, 0, 0, 0, 0, 0, null, 0f, 0f, NativeBridge.REQ_POST)
                                         }
                                     }
                                     NativeBridge.DELIVERY_UPDATE -> {
                                         if (frame.texts != null) texts = lastTexts
-                                        if (frame.panel != null) panel = lastPanel
+                                        if (frame.panel != null) {
+                                            lastPanel?.let { p -> store.recordPluginSchema(p.plugin, p.items) }
+                                            panel = lastPanel
+                                        }
                                     }
                                     NativeBridge.DELIVERY_CLOSED -> {
                                         sessionId = 0L
                                     }
                                 }
+                                if (frame.font != null) {
+                                    loadFrameFont(frame.font)
+                                } else if (frame.fontChanged) {
+                                    runCatching { fontTempFile?.delete() }
+                                    fontTempFile = null
+                                    loadedTypeface = null
+                                }
                                 for (notice in frame.notices) {
                                     when (notice.kind) {
                                         "message" -> toast.show(notice.value)
                                         "fullscreen" -> fullscreen = notice.value != "0"
+                                        "surface_size" -> {
+                                            SURFACE_SIZE_REGEX.matchEntire(notice.value)?.let { m ->
+                                                val rw = m.groupValues[1].toIntOrNull() ?: 0
+                                                val rh = m.groupValues[2].toIntOrNull() ?: 0
+                                                if (rw in 1..4096 && rh in 1..4096 && rw * rh <= 4096 * 2160) {
+                                                    requestedSurfaceSize = rw to rh
+                                                }
+                                            }
+                                        }
                                         "close_game" -> if (notice.value == "1") exitCleanly()
                                         "haptic" -> store.haptic(view, strong = notice.value == "3")
                                         "local_web" -> localWebEntry = notice.value
@@ -375,9 +605,96 @@ fun RuntimeScreen(
     }
 
     BackHandler {
-        if (menuSheet.isVisible) menuSheet.hide()
-        else menuSheet.show()
+        when {
+            layoutEditing -> {
+                layoutEditing = false
+                store.updateContainerProfile(container.id) {
+                    it.copy(
+                        pluginButtonsVisible = pluginButtonsVisible,
+                        pluginButtonPositions = draftPluginPositions,
+                        hiddenPluginButtons = draftHiddenButtons,
+                    )
+                }
+            }
+            showConfirmExit -> showConfirmExit = false
+            menuOpen -> menuOpen = false
+            else -> menuOpen = true
+        }
     }
+
+    // Trackpad gesture layer spans the ENTIRE screen (including pillarbox black bars!) when activePointer == TRACKPAD
+    val trackpadModifier = if (localWebEntry == null && activePointer == SurfaceMode.TRACKPAD) {
+        Modifier.pointerInput(Unit) {
+            awaitPointerEventScope {
+                var activeId: Long? = null
+                var downPos = Offset.Zero
+                var prevPos = Offset.Zero
+                var downAt = 0L
+                var lastTapAt = 0L
+                var moved = false
+                var dragging = false
+                val slop = viewConfiguration.touchSlop
+
+                while (true) {
+                    val ev = awaitPointerEvent(PointerEventPass.Main)
+                    if (latestMenuOpen || latestLayoutEditing || latestSessionId <= 0L || !acceptsPointerEvents()) continue
+                    if (ev.changes.any { it.isConsumed }) continue
+
+                    if (activeId == null) {
+                        val down = ev.changes.firstOrNull { it.pressed } ?: continue
+                        activeId = down.id.value
+                        downPos = down.position
+                        prevPos = down.position
+                        downAt = System.currentTimeMillis()
+                        moved = false
+                        // Double-tap-and-hold enters mouse drag mode (just like laptop / UU远程 trackpad)
+                        dragging = (downAt - lastTapAt) < 260L
+                        lastCursorMoveAt = downAt
+                        if (dragging) {
+                            cursorPressed = true
+                            submitPointerEvent(NativeBridge.Event.DOWN, NativeBridge.Phase.DOWN, cursorX, cursorY)
+                        }
+                        down.consume()
+                    } else {
+                        val change = ev.changes.firstOrNull { it.id.value == activeId }
+                        if (change == null || !change.pressed) {
+                            val now = System.currentTimeMillis()
+                            if (dragging) {
+                                cursorPressed = false
+                                submitPointerEvent(NativeBridge.Event.TOUCH, NativeBridge.Phase.UP, cursorX, cursorY)
+                            } else if (!moved && (now - downAt) < 280L) {
+                                lastTapAt = now
+                                cursorClickToken++
+                                submitPointerEvent(NativeBridge.Event.DOWN, NativeBridge.Phase.DOWN, cursorX, cursorY)
+                                submitPointerEvent(NativeBridge.Event.TOUCH, NativeBridge.Phase.UP, cursorX, cursorY)
+                            }
+                            activeId = null
+                            dragging = false
+                            change?.consume()
+                        } else {
+                            val delta = change.position - prevPos
+                            prevPos = change.position
+                            if (delta != Offset.Zero && size.width > 0 && size.height > 0) {
+                                if (!moved && hypot(change.position.x - downPos.x, change.position.y - downPos.y) > slop) {
+                                    moved = true
+                                }
+                                val speed = hypot(delta.x, delta.y)
+                                val gain = (1.18f + (speed / 42f).coerceIn(0f, 0.72f))
+                                val baseSpan = min(size.width.toFloat(), size.height.toFloat()).coerceAtLeast(1f)
+                                cursorX = (cursorX + (delta.x / (baseSpan * LOGICAL_ASPECT)) * gain).coerceIn(0f, 1f)
+                                cursorY = (cursorY + (delta.y / baseSpan) * gain).coerceIn(0f, 1f)
+                                lastCursorMoveAt = System.currentTimeMillis()
+                                submitPointerEvent(NativeBridge.Event.INPUT, NativeBridge.Phase.MOVE, cursorX, cursorY)
+                            }
+                            change.consume()
+                        }
+                    }
+                }
+            }
+        }
+    } else Modifier
+
+    val gameBackdrop = rememberLayerBackdrop()
 
     Box(
         Modifier
@@ -392,8 +709,16 @@ fun RuntimeScreen(
                         }
                     }
                 }
-            },
+            }
+            .then(trackpadModifier),
     ) {
+        // Live game scene recorded into gameBackdrop so liquid-glass HUD genuinely refracts live game frames
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+                .layerBackdrop(gameBackdrop),
+        ) {
         val webEntry = localWebEntry
         if (webEntry != null) {
             AndroidView(
@@ -412,138 +737,171 @@ fun RuntimeScreen(
                 modifier = Modifier.fillMaxSize(),
             )
         } else if (!exiting) {
-            // Exact 16:9 letterboxed/pillarboxed stage matching OCHA_LOGICAL_WIDTH x OCHA_LOGICAL_HEIGHT (1280x720)
-            // so rendered frames, overlay texts, and pointer coordinates never stretch or drift on wide/tall screens.
+            // Exact 16:9 native stage matching OCHA_LOGICAL_WIDTH x OCHA_LOGICAL_HEIGHT (1280x720)
+            // with 1:1 aligned SceneTextOverlay, touch coordinates, and convex 2-strip ambient blurred margin fill.
+            val stageBackdrop = rememberLayerBackdrop()
+            val density = LocalDensity.current
             BoxWithConstraints(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().background(Color.Black),
                 contentAlignment = Alignment.Center,
             ) {
-                val containerAspect = if (maxHeight > 0.dp) maxWidth / maxHeight else LOGICAL_ASPECT
-                val stageModifier = if (containerAspect > LOGICAL_ASPECT) {
-                    Modifier.fillMaxHeight().aspectRatio(LOGICAL_ASPECT)
-                } else {
-                    Modifier.fillMaxWidth().aspectRatio(LOGICAL_ASPECT)
-                }
+                val maxWPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
+                val maxHPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
+                val containerAspect = maxWPx / maxHPx
+                val landscapeFit = containerAspect > LOGICAL_ASPECT
+                val stageW = if (landscapeFit) maxHeight * LOGICAL_ASPECT else maxWidth
+                val stageH = if (landscapeFit) maxHeight else maxWidth / LOGICAL_ASPECT
+                val stageWPx = with(density) { stageW.toPx() }.coerceAtLeast(1f)
+                val stageHPx = with(density) { stageH.toPx() }.coerceAtLeast(1f)
+                val marginX = ((maxWidth - stageW) / 2f).coerceAtLeast(0.dp)
+                val marginY = ((maxHeight - stageH) / 2f).coerceAtLeast(0.dp)
+                val marginXPx = with(density) { marginX.toPx() }
+                val marginYPx = with(density) { marginY.toPx() }
 
-                Box(modifier = stageModifier) {
-                    AndroidView(
-                        factory = { ctx ->
-                            var activePointerId = MotionEvent.INVALID_POINTER_ID
-                            var lastNx = 0.5f
-                            var lastNy = 0.5f
-                            var padDownX = 0f
-                            var padDownY = 0f
-                            var padPrevX = 0f
-                            var padPrevY = 0f
-                            var padMoved = false
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .layerBackdrop(stageBackdrop),
+                    contentAlignment = Alignment.Center,
+                ) {
+                val surfaceMod = if (engineControlsFill) Modifier.fillMaxSize() else Modifier.size(stageW, stageH)
+                AndroidView(
+                    factory = { ctx ->
+                        var activePointerId = MotionEvent.INVALID_POINTER_ID
+                        var lastNx = 0.5f
+                        var lastNy = 0.5f
+                        var activeSurface: Surface? = null
 
-                            SurfaceView(ctx).apply {
-                                holder.addCallback(object : SurfaceHolder.Callback {
-                                    override fun surfaceCreated(holder: SurfaceHolder) {
-                                        if (holder.surface.isValid && width > 0 && height > 0) {
-                                            surfaceState = Triple(holder.surface, width, height)
-                                        }
+                        fun mapNormalized(rawX: Float, rawY: Float, vw: Int, vh: Int): Pair<Float, Float> {
+                            val fw = vw.toFloat().coerceAtLeast(1f)
+                            val fh = vh.toFloat().coerceAtLeast(1f)
+                            if (latestEngineControlsFill && !latestEngineFillStretch) {
+                                val aspect = fw / fh
+                                val sw: Float
+                                val sh: Float
+                                val sx0: Float
+                                val sy0: Float
+                                if (aspect > LOGICAL_ASPECT) {
+                                    sh = fh
+                                    sw = fh * LOGICAL_ASPECT
+                                    sx0 = (fw - sw) * 0.5f
+                                    sy0 = 0f
+                                } else {
+                                    sw = fw
+                                    sh = fw / LOGICAL_ASPECT
+                                    sx0 = 0f
+                                    sy0 = (fh - sh) * 0.5f
+                                }
+                                return ((rawX - sx0) / sw).coerceIn(0f, 1f) to ((rawY - sy0) / sh).coerceIn(0f, 1f)
+                            }
+                            return (rawX / fw).coerceIn(0f, 1f) to (rawY / fh).coerceIn(0f, 1f)
+                        }
+
+                        TextureView(ctx).apply {
+                            isOpaque = true
+                            surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                                override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
+                                    activeTexture = st
+                                    activeSurface?.release()
+                                    val s = Surface(st)
+                                    activeSurface = s
+                                    if (w > 0 && h > 0) {
+                                        surfaceState = Triple(s, w, h)
                                     }
+                                }
 
-                                    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-                                        if (holder.surface.isValid && width > 0 && height > 0) {
-                                            surfaceState = Triple(holder.surface, width, height)
-                                        }
+                                override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {
+                                    activeTexture = st
+                                    val s = activeSurface ?: Surface(st).also { activeSurface = it }
+                                    if (s.isValid && w > 0 && h > 0) {
+                                        surfaceState = Triple(s, w, h)
                                     }
+                                }
 
-                                    override fun surfaceDestroyed(holder: SurfaceHolder) {
-                                        surfaceState = null
-                                        val id = latestSessionId
-                                        if (id > 0L) MainActivity.nativeSetSurface(id, null, 0, 0)
-                                    }
-                                })
-                                setOnTouchListener { v, ev ->
+                                override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                                    surfaceState = null
+                                    activeTexture = null
                                     val id = latestSessionId
-                                    val mask = latestEventMask
-                                    val acceptsPointer = (mask and (
-                                        NativeBridge.Event.bit(NativeBridge.Event.DOWN) or
-                                            NativeBridge.Event.bit(NativeBridge.Event.TOUCH) or
-                                            NativeBridge.Event.bit(NativeBridge.Event.CANCEL) or
-                                            NativeBridge.Event.bit(NativeBridge.Event.INPUT)
-                                        )) != 0
-                                    if (id <= 0L || !acceptsPointer || v.width <= 0 || v.height <= 0) {
+                                    if (id > 0L) MainActivity.nativeSetSurface(id, null, 0, 0)
+                                    activeSurface?.release()
+                                    activeSurface = null
+                                    return true
+                                }
+
+                                override fun onSurfaceTextureUpdated(st: SurfaceTexture) = Unit
+                            }
+                            setOnTouchListener { v, ev ->
+                                if (latestMenuOpen || latestLayoutEditing || latestPointerMode == SurfaceMode.TRACKPAD) {
+                                    return@setOnTouchListener false
+                                }
+                                    val id = latestSessionId
+                                    if (id <= 0L || !acceptsPointerEvents() || v.width <= 0 || v.height <= 0) {
                                         return@setOnTouchListener false
                                     }
 
-                                    val mode = latestPointerMode
-                                    if (mode == SurfaceMode.TRACKPAD) {
-                                        when (ev.actionMasked) {
-                                            MotionEvent.ACTION_DOWN -> {
-                                                activePointerId = ev.getPointerId(0)
-                                                padDownX = ev.x
-                                                padDownY = ev.y
-                                                padPrevX = ev.x
-                                                padPrevY = ev.y
-                                                padMoved = false
-                                                cursorVisible = true
-                                            }
-                                            MotionEvent.ACTION_MOVE -> {
-                                                val idx = ev.findPointerIndex(activePointerId)
-                                                if (idx >= 0) {
-                                                    val x = ev.getX(idx)
-                                                    val y = ev.getY(idx)
-                                                    val dx = (x - padPrevX) / v.width
-                                                    val dy = (y - padPrevY) / v.height
-                                                    padPrevX = x
-                                                    padPrevY = y
-                                                    if (hypot(x - padDownX, y - padDownY) > 12f) padMoved = true
-                                                    cursorX = (cursorX + dx * 1.15f).coerceIn(0f, 1f)
-                                                    cursorY = (cursorY + dy * 1.15f).coerceIn(0f, 1f)
-                                                    submitPointerEvent(NativeBridge.Event.INPUT, NativeBridge.Phase.MOVE, cursorX, cursorY)
-                                                }
-                                            }
-                                            MotionEvent.ACTION_UP -> {
-                                                if (!padMoved) {
-                                                    submitPointerEvent(NativeBridge.Event.DOWN, NativeBridge.Phase.DOWN, cursorX, cursorY)
-                                                    submitPointerEvent(NativeBridge.Event.TOUCH, NativeBridge.Phase.UP, cursorX, cursorY)
-                                                }
-                                                activePointerId = MotionEvent.INVALID_POINTER_ID
-                                            }
-                                            MotionEvent.ACTION_CANCEL -> {
-                                                activePointerId = MotionEvent.INVALID_POINTER_ID
-                                            }
-                                        }
-                                        return@setOnTouchListener true
-                                    }
-
+                                    val isMouse = latestPointerMode == SurfaceMode.MOUSE
                                     when (ev.actionMasked) {
                                         MotionEvent.ACTION_DOWN -> {
                                             activePointerId = ev.getPointerId(0)
-                                            lastNx = (ev.x / v.width).coerceIn(0f, 1f)
-                                            lastNy = (ev.y / v.height).coerceIn(0f, 1f)
+                                            val (nx, ny) = mapNormalized(ev.x, ev.y, v.width, v.height)
+                                            lastNx = nx
+                                            lastNy = ny
+                                            if (isMouse) {
+                                                cursorX = lastNx
+                                                cursorY = lastNy
+                                                cursorPressed = true
+                                                lastCursorMoveAt = System.currentTimeMillis()
+                                                submitPointerEvent(NativeBridge.Event.INPUT, NativeBridge.Phase.MOVE, lastNx, lastNy)
+                                            }
                                             submitPointerEvent(NativeBridge.Event.DOWN, NativeBridge.Phase.DOWN, lastNx, lastNy)
                                         }
                                         MotionEvent.ACTION_MOVE -> {
                                             val idx = ev.findPointerIndex(activePointerId)
                                             if (idx >= 0) {
-                                                lastNx = (ev.getX(idx) / v.width).coerceIn(0f, 1f)
-                                                lastNy = (ev.getY(idx) / v.height).coerceIn(0f, 1f)
+                                                val (nx, ny) = mapNormalized(ev.getX(idx), ev.getY(idx), v.width, v.height)
+                                                lastNx = nx
+                                                lastNy = ny
+                                                if (isMouse) {
+                                                    cursorX = lastNx
+                                                    cursorY = lastNy
+                                                    lastCursorMoveAt = System.currentTimeMillis()
+                                                }
                                                 submitPointerEvent(NativeBridge.Event.INPUT, NativeBridge.Phase.MOVE, lastNx, lastNy)
                                             }
                                         }
                                         MotionEvent.ACTION_POINTER_UP -> {
                                             val upIdx = ev.actionIndex
                                             if (ev.getPointerId(upIdx) == activePointerId) {
-                                                lastNx = (ev.getX(upIdx) / v.width).coerceIn(0f, 1f)
-                                                lastNy = (ev.getY(upIdx) / v.height).coerceIn(0f, 1f)
+                                                val (nx, ny) = mapNormalized(ev.getX(upIdx), ev.getY(upIdx), v.width, v.height)
+                                                lastNx = nx
+                                                lastNy = ny
+                                                if (isMouse) {
+                                                    cursorX = lastNx
+                                                    cursorY = lastNy
+                                                    cursorPressed = false
+                                                    cursorClickToken++
+                                                }
                                                 submitPointerEvent(NativeBridge.Event.TOUCH, NativeBridge.Phase.UP, lastNx, lastNy)
                                                 activePointerId = MotionEvent.INVALID_POINTER_ID
                                             }
                                         }
                                         MotionEvent.ACTION_UP -> {
                                             val idx = ev.findPointerIndex(activePointerId).takeIf { it >= 0 } ?: ev.actionIndex
-                                            lastNx = (ev.getX(idx) / v.width).coerceIn(0f, 1f)
-                                            lastNy = (ev.getY(idx) / v.height).coerceIn(0f, 1f)
+                                            val (nx, ny) = mapNormalized(ev.getX(idx), ev.getY(idx), v.width, v.height)
+                                            lastNx = nx
+                                            lastNy = ny
+                                            if (isMouse) {
+                                                cursorX = lastNx
+                                                cursorY = lastNy
+                                                cursorPressed = false
+                                                cursorClickToken++
+                                            }
                                             submitPointerEvent(NativeBridge.Event.TOUCH, NativeBridge.Phase.UP, lastNx, lastNy)
                                             activePointerId = MotionEvent.INVALID_POINTER_ID
                                         }
                                         MotionEvent.ACTION_CANCEL -> {
                                             if (activePointerId != MotionEvent.INVALID_POINTER_ID) {
+                                                if (isMouse) cursorPressed = false
                                                 submitPointerEvent(NativeBridge.Event.CANCEL, NativeBridge.Phase.CANCEL, lastNx, lastNy)
                                                 activePointerId = MotionEvent.INVALID_POINTER_ID
                                             }
@@ -553,31 +911,153 @@ fun RuntimeScreen(
                                 }
                             }
                         },
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = surfaceMod,
                     )
 
-                    if (texts.isNotEmpty()) {
-                        Canvas(Modifier.fillMaxSize()) {
-                            val sx = size.width / LOGICAL_WIDTH
-                            val sy = size.height / LOGICAL_HEIGHT
-                            val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
-                            for (t in texts) {
-                                paint.color = t.color
-                                paint.textSize = t.size * sy
-                                paint.textAlign = if (t.centered) android.graphics.Paint.Align.CENTER else android.graphics.Paint.Align.LEFT
-                                drawContext.canvas.nativeCanvas.drawText(t.text, t.x * sx, t.y * sy, paint)
-                            }
+                Box(modifier = if (engineFillStretch) Modifier.fillMaxSize() else Modifier.size(stageW, stageH)) {
+                if (texts.isNotEmpty()) {
+                    val tf = loadedTypeface
+                    Canvas(Modifier.fillMaxSize()) {
+                        val sx = size.width / LOGICAL_WIDTH
+                        val sy = size.height / LOGICAL_HEIGHT
+                        val nativeCanvas = drawContext.canvas.nativeCanvas
+                        nativeCanvas.save()
+                        nativeCanvas.scale(sx, sy)
+                        val textPaint = TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+                        if (tf != null) textPaint.typeface = tf
+                        for (t in texts) {
+                            if (t.text.isEmpty() || t.size <= 0f) continue
+                            textPaint.color = t.color
+                            textPaint.textSize = t.size
+                            val boxW = (if (t.width > 1f) t.width else (LOGICAL_WIDTH - t.x)).roundToInt().coerceAtLeast(1)
+                            val alignment = if (t.centered) Layout.Alignment.ALIGN_CENTER else Layout.Alignment.ALIGN_NORMAL
+                            val layout = StaticLayout.Builder
+                                .obtain(t.text, 0, t.text.length, textPaint, boxW)
+                                .setAlignment(alignment)
+                                .setLineSpacing(0f, 1.16f)
+                                .setIncludePad(false)
+                                .build()
+                            nativeCanvas.save()
+                            nativeCanvas.translate(t.x, t.y)
+                            layout.draw(nativeCanvas)
+                            nativeCanvas.restore()
                         }
+                        nativeCanvas.restore()
                     }
+                }
 
-                    if (activePointer == SurfaceMode.TRACKPAD && cursorVisible) {
-                        Canvas(Modifier.fillMaxSize()) {
-                            val cx = size.width * cursorX
-                            val cy = size.height * cursorY
-                            drawCircle(Color.Black.copy(alpha = 0.45f), radius = 7.dp.toPx(), center = Offset(cx, cy))
-                            drawCircle(Color.White.copy(alpha = 0.92f), radius = 4.5.dp.toPx(), center = Offset(cx, cy))
+                // Render sharp classic arrow mouse pointer whenever non-native touch mode is active (MOUSE or TRACKPAD)
+                if (activePointer != SurfaceMode.TOUCH) {
+                    MouseCursorOverlay(
+                        normX = cursorX,
+                        normY = cursorY,
+                        pressed = cursorPressed,
+                        clickToken = cursorClickToken,
+                        dimmed = activePointer == SurfaceMode.MOUSE && cursorIdle,
+                    )
+                }
+                }
+                }
+
+                // Real-time ambient blurred margin strips fallback ONLY for legacy plugins that do not declare
+                // engine-controlled fill mode (new plugins render blur/black/stretch natively in GpuRenderer).
+                val coverScale = maxOf(maxWPx / stageWPx, maxHPx / stageHPx) * 1.08f
+                if (!engineControlsFill && landscapeFit && marginX > 1.dp) {
+                    val leftBackdrop = rememberBackdrop(stageBackdrop) { drawBackdrop ->
+                        scale(coverScale, coverScale, pivot = Offset(maxWPx / 2f, maxHPx / 2f)) {
+                            drawBackdrop()
                         }
                     }
+                    val rightOffsetX = maxWPx - marginXPx
+                    val rightBackdrop = rememberBackdrop(stageBackdrop) { drawBackdrop ->
+                        scale(coverScale, coverScale, pivot = Offset(maxWPx / 2f - rightOffsetX, maxHPx / 2f)) {
+                            drawBackdrop()
+                        }
+                    }
+                    Box(
+                        Modifier
+                            .align(Alignment.CenterStart)
+                            .width(marginX)
+                            .fillMaxHeight()
+                            .drawBackdrop(
+                                backdrop = leftBackdrop,
+                                shape = { RectangleShape },
+                                effects = {
+                                    vibrancy()
+                                    blur(32f.dp.toPx())
+                                },
+                                highlight = { null },
+                                shadow = { null },
+                                innerShadow = { null },
+                                onDrawSurface = { drawRect(Color.Black.copy(alpha = 0.28f)) },
+                            ),
+                    )
+                    Box(
+                        Modifier
+                            .align(Alignment.CenterEnd)
+                            .width(marginX)
+                            .fillMaxHeight()
+                            .drawBackdrop(
+                                backdrop = rightBackdrop,
+                                shape = { RectangleShape },
+                                effects = {
+                                    vibrancy()
+                                    blur(32f.dp.toPx())
+                                },
+                                highlight = { null },
+                                shadow = { null },
+                                innerShadow = { null },
+                                onDrawSurface = { drawRect(Color.Black.copy(alpha = 0.28f)) },
+                            ),
+                    )
+                } else if (!engineControlsFill && !landscapeFit && marginY > 1.dp) {
+                    val topBackdrop = rememberBackdrop(stageBackdrop) { drawBackdrop ->
+                        scale(coverScale, coverScale, pivot = Offset(maxWPx / 2f, maxHPx / 2f)) {
+                            drawBackdrop()
+                        }
+                    }
+                    val bottomOffsetY = maxHPx - marginYPx
+                    val bottomBackdrop = rememberBackdrop(stageBackdrop) { drawBackdrop ->
+                        scale(coverScale, coverScale, pivot = Offset(maxWPx / 2f, maxHPx / 2f - bottomOffsetY)) {
+                            drawBackdrop()
+                        }
+                    }
+                    Box(
+                        Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .height(marginY)
+                            .drawBackdrop(
+                                backdrop = topBackdrop,
+                                shape = { RectangleShape },
+                                effects = {
+                                    vibrancy()
+                                    blur(32f.dp.toPx())
+                                },
+                                highlight = { null },
+                                shadow = { null },
+                                innerShadow = { null },
+                                onDrawSurface = { drawRect(Color.Black.copy(alpha = 0.28f)) },
+                            ),
+                    )
+                    Box(
+                        Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .height(marginY)
+                            .drawBackdrop(
+                                backdrop = bottomBackdrop,
+                                shape = { RectangleShape },
+                                effects = {
+                                    vibrancy()
+                                    blur(32f.dp.toPx())
+                                },
+                                highlight = { null },
+                                shadow = { null },
+                                innerShadow = { null },
+                                onDrawSurface = { drawRect(Color.Black.copy(alpha = 0.28f)) },
+                            ),
+                    )
                 }
             }
         }
@@ -678,155 +1158,550 @@ fun RuntimeScreen(
                 }
             }
         }
-    }
 
-    OchaSheet(state = menuSheet) {
-        val cs = OchaTheme.colorScheme
-        OchaSheetHeader(
-            title = if (profile.showTitle) container.name else "菜单",
-            actions = {
-                OchaIconButton(
-                    onClick = { menuSheet.hide() },
-                    size = 34.dp,
-                ) {
-                    OchaIcon("x", tint = cs.onSurfaceVariant, size = 18.dp, contentDescription = "关闭")
-                }
-            },
-        )
-        OchaSheetContent {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                RuntimeMenuTile(
-                    icon = "play",
-                    label = "继续",
-                    tint = cs.primary,
-                    bg = cs.primary.copy(alpha = if (cs.isDark) 0.20f else 0.12f),
-                    onClick = { menuSheet.hide() },
-                    modifier = Modifier.weight(1f),
-                )
-                if (hasOverlayControls) {
-                    RuntimeMenuTile(
-                        icon = if (controlsHidden) "eye" else "eye-off",
-                        label = if (controlsHidden) "显示按键" else "隐藏按键",
-                        tint = cs.onSurface,
-                        bg = if (cs.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.05f),
-                        onClick = { controlsHidden = !controlsHidden; menuSheet.hide() },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-                RuntimeMenuTile(
-                    icon = activePointer.iconName,
-                    label = activePointer.label,
-                    tint = cs.onSurface,
-                    bg = if (cs.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.05f),
-                    onClick = {
-                        val all = SurfaceMode.entries
-                        activePointer = all[(all.indexOf(activePointer) + 1) % all.size]
-                        if (activePointer != SurfaceMode.TRACKPAD) cursorVisible = false
+        // Plugin-declared action buttons mapped directly onto the screen (draggable in layoutEditing mode)
+        if (pluginButtons.isNotEmpty() && (pluginButtonsVisible || layoutEditing)) {
+            PluginButtonsLayer(
+                buttons = pluginButtons,
+                positions = draftPluginPositions,
+                hiddenIds = draftHiddenButtons,
+                editing = layoutEditing,
+                opacity = if (layoutEditing) 0.96f else effectiveOpacity,
+                scale = profile.buttonScale,
+                onPress = { id, down ->
+                    lastTouchAt = System.currentTimeMillis()
+                    sendControl(id, if (down) 1 else 0, phase = if (down) NativeBridge.Phase.DOWN else NativeBridge.Phase.UP)
+                },
+                onMove = { buttonId, nextPos ->
+                    draftPluginPositions = draftPluginPositions + (buttonId to nextPos)
+                },
+            )
+        }
+
+        // Close live gameBackdrop layer before HUD overlay
+        }
+
+        // Authentic iOS 26 liquid-glass floating HUD (same 3-layer optics + sliding droplet as bottom nav)
+        CompositionLocalProvider(
+            LocalOchaColorScheme provides runtimeDarkScheme,
+            LocalOchaBackdrop provides gameBackdrop,
+            LocalInGlassOverlay provides true,
+        ) {
+            if (layoutEditing) {
+                PluginLayoutEditorBar(
+                    backdrop = gameBackdrop,
+                    buttons = pluginButtons,
+                    hiddenIds = draftHiddenButtons,
+                    onToggleButton = { btnId ->
+                        draftHiddenButtons = if (btnId in draftHiddenButtons) {
+                            draftHiddenButtons - btnId
+                        } else {
+                            draftHiddenButtons + btnId
+                        }
                     },
-                    modifier = Modifier.weight(1f),
-                )
-                RuntimeMenuTile(
-                    icon = "log-out",
-                    label = "退出",
-                    tint = cs.error,
-                    bg = cs.error.copy(alpha = if (cs.isDark) 0.18f else 0.10f),
-                    destructive = true,
-                    onClick = {
-                        menuSheet.hide()
-                        if (profile.confirmExit) showConfirmExit = true
-                        else exitCleanly()
+                    onReset = {
+                        draftPluginPositions = emptyMap()
+                        draftHiddenButtons = emptySet()
                     },
-                    modifier = Modifier.weight(1f),
+                    onDone = {
+                        layoutEditing = false
+                        pluginButtonsVisible = true
+                        store.updateContainerProfile(container.id) {
+                            it.copy(
+                                pluginButtonsVisible = true,
+                                pluginButtonPositions = draftPluginPositions,
+                                hiddenPluginButtons = draftHiddenButtons,
+                            )
+                        }
+                    },
                 )
             }
 
-            val activePanel = panel
-            if (activePanel != null && activePanel.items.isNotEmpty()) {
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 4.dp)
-                        .height(0.5.dp)
-                        .background(cs.outlineVariant.copy(alpha = 0.7f)),
-                )
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    for (ctrl in activePanel.items) {
-                        when (ctrl.kind) {
-                            NativeBridge.ControlKind.BUTTON -> {
-                                OchaButton(
-                                    onClick = {
-                                        sendControl(ctrl.id, 1, phase = NativeBridge.Phase.DOWN)
-                                        sendControl(ctrl.id, 0, phase = NativeBridge.Phase.UP)
-                                    },
-                                    style = OchaButtonStyle.Tonal,
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) { OchaText(ctrl.label, color = cs.onSurface) }
+            RuntimeHudDock(
+                visible = menuOpen && !layoutEditing,
+                isLandscape = isLandscape,
+                backdrop = gameBackdrop,
+                activePointer = activePointer,
+                hasButtons = hasOverlayControls || (pluginButtons.isNotEmpty() && pluginButtonsVisible),
+                buttonsShown = anyOnScreenButtons,
+                panel = panel,
+                confirmingExit = showConfirmExit,
+                onDismiss = {
+                    showConfirmExit = false
+                    menuOpen = false
+                },
+                onSelectPointer = { next ->
+                    activePointer = next
+                    lastCursorMoveAt = System.currentTimeMillis()
+                },
+                onToggleButtons = {
+                    if (pluginButtons.isNotEmpty() && pluginButtonsVisible) {
+                        pluginButtonsVisible = false
+                        store.updateContainerProfile(container.id) { it.copy(pluginButtonsVisible = false) }
+                    }
+                    if (hasOverlayControls) {
+                        controlsHidden = !controlsHidden
+                    }
+                },
+                onEnterLayout = {
+                    menuOpen = false
+                    pluginButtonsVisible = true
+                    layoutEditing = true
+                },
+                onControlButton = { id ->
+                    sendControl(id, 1, phase = NativeBridge.Phase.DOWN)
+                    sendControl(id, 0, phase = NativeBridge.Phase.UP)
+                },
+                onControlConfig = { pluginId, controlId, value ->
+                    sendControl(controlId, value, isConfig = true)
+                    panel = panel?.let { cur ->
+                        if (cur.plugin == pluginId) {
+                            cur.copy(items = cur.items.map { if (it.id == controlId) it.copy(value = value) else it })
+                        } else cur
+                    }
+                    val meta = store.available.firstOrNull { it.id == pluginId }
+                    if (meta != null && controlId in meta.globalConfigIds && controlId !in meta.containerConfigIds) {
+                        store.setGlobalPluginConfig(pluginId, controlId, value)
+                    } else {
+                        store.setContainerPluginConfig(container, pluginId, controlId, value)
+                    }
+                },
+                onExitRequest = {
+                    if (profile.confirmExit) showConfirmExit = true
+                    else exitCleanly()
+                },
+                onCancelExit = { showConfirmExit = false },
+                onConfirmExit = { exitCleanly() },
+            )
+        }
+    }
+}
+
+@Composable
+private fun MouseCursorOverlay(
+    normX: Float,
+    normY: Float,
+    pressed: Boolean,
+    clickToken: Int,
+    dimmed: Boolean,
+) {
+    val rippleProgress = remember { Animatable(1f) }
+    LaunchedEffect(clickToken) {
+        if (clickToken > 0) {
+            rippleProgress.snapTo(0f)
+            rippleProgress.animateTo(1f, tween(280))
+        }
+    }
+    val cursorAlpha by animateFloatAsState(
+        targetValue = if (dimmed) 0.45f else 1f,
+        animationSpec = tween(240),
+        label = "cursorAlpha",
+    )
+    val cursorScale by animateFloatAsState(
+        targetValue = if (pressed) 0.88f else 1f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 620f),
+        label = "cursorScale",
+    )
+
+    val arrowPath = remember { Path() }
+    Canvas(Modifier.fillMaxSize()) {
+        val cx = size.width * normX.coerceIn(0f, 1f)
+        val cy = size.height * normY.coerceIn(0f, 1f)
+
+        val rp = rippleProgress.value
+        if (rp < 0.99f) {
+            val radius = (2.dp.toPx() + 12.dp.toPx() * rp)
+            val ringAlpha = (1f - rp) * 0.55f
+            drawCircle(
+                color = Color.White.copy(alpha = ringAlpha),
+                radius = radius,
+                center = Offset(cx, cy),
+                style = Stroke(width = 1.25.dp.toPx()),
+            )
+        }
+
+        val unit = 19.dp.toPx() * cursorScale
+        arrowPath.reset()
+        arrowPath.moveTo(0f, 0f)
+        arrowPath.lineTo(0f, unit * 0.88f)
+        arrowPath.lineTo(unit * 0.23f, unit * 0.67f)
+        arrowPath.lineTo(unit * 0.40f, unit * 0.98f)
+        arrowPath.lineTo(unit * 0.53f, unit * 0.91f)
+        arrowPath.lineTo(unit * 0.36f, unit * 0.60f)
+        arrowPath.lineTo(unit * 0.65f, unit * 0.57f)
+        arrowPath.close()
+
+        val shadowDx = 0.8.dp.toPx()
+        val shadowDy = 1.4.dp.toPx()
+        withTransform({ translate(cx + shadowDx, cy + shadowDy) }) {
+            drawPath(arrowPath, color = Color.Black.copy(alpha = 0.38f * cursorAlpha))
+        }
+        withTransform({ translate(cx, cy) }) {
+            drawPath(arrowPath, color = Color.White.copy(alpha = 0.98f * cursorAlpha))
+            drawPath(
+                arrowPath,
+                color = Color(0xFF141416).copy(alpha = 0.92f * cursorAlpha),
+                style = Stroke(width = 1.25.dp.toPx(), join = StrokeJoin.Round),
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun RuntimeHudDock(
+    visible: Boolean,
+    isLandscape: Boolean,
+    backdrop: Backdrop,
+    activePointer: SurfaceMode,
+    hasButtons: Boolean,
+    buttonsShown: Boolean,
+    panel: NativeBridge.PluginPanel?,
+    confirmingExit: Boolean,
+    onDismiss: () -> Unit,
+    onSelectPointer: (SurfaceMode) -> Unit,
+    onToggleButtons: () -> Unit,
+    onEnterLayout: () -> Unit,
+    onControlButton: (Int) -> Unit,
+    onControlConfig: (String, Int, Int) -> Unit,
+    onExitRequest: () -> Unit,
+    onCancelExit: () -> Unit,
+    onConfirmExit: () -> Unit,
+) {
+    val cs = OchaTheme.colorScheme
+    val glassOn = OchaTheme.glass.glassEnabled
+    var panelTrayOpen by remember { mutableStateOf(false) }
+    val hasDynamicUi = panel?.items?.isNotEmpty() == true
+
+    LaunchedEffect(visible) {
+        if (!visible) panelTrayOpen = false
+    }
+
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(tween(140)),
+        exit = fadeOut(tween(120)),
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.20f))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss,
+                ),
+        )
+    }
+
+    AnimatedVisibility(
+        visible = visible,
+        enter = slideInVertically(
+            spring(dampingRatio = 0.78f, stiffness = 420f),
+        ) { if (isLandscape) -it / 2 else it / 2 } +
+            scaleIn(
+                initialScale = 0.88f,
+                transformOrigin = TransformOrigin(0.5f, if (isLandscape) 0f else 1f),
+                animationSpec = spring(dampingRatio = 0.76f, stiffness = 440f),
+            ) +
+            fadeIn(tween(150)),
+        exit = slideOutVertically(tween(150)) { if (isLandscape) -it / 3 else it / 3 } +
+            scaleOut(
+                targetScale = 0.90f,
+                transformOrigin = TransformOrigin(0.5f, if (isLandscape) 0f else 1f),
+                animationSpec = tween(130),
+            ) +
+            fadeOut(tween(110)),
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .displayCutoutPadding()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(
+                    top = if (isLandscape) 16.dp else 0.dp,
+                    bottom = if (isLandscape) 16.dp else 28.dp,
+                    start = 14.dp,
+                    end = 14.dp,
+                ),
+            contentAlignment = if (isLandscape) Alignment.TopCenter else Alignment.BottomCenter,
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                AnimatedContent(
+                    targetState = confirmingExit,
+                    transitionSpec = {
+                        (fadeIn(tween(150)) togetherWith fadeOut(tween(90)))
+                            .using(SizeTransform(clip = false))
+                    },
+                    label = "hudBarMode",
+                ) { isConfirm ->
+                    if (isConfirm) {
+                        val confirmTint = Color(0x66161820)
+                        val confirmMod = if (glassOn) {
+                            Modifier.drawBackdrop(
+                                backdrop = backdrop,
+                                shape = { OchaCapsule },
+                                effects = {
+                                    vibrancy()
+                                    blur(8f.dp.toPx())
+                                    lens(24f.dp.toPx(), 24f.dp.toPx(), depthEffect = true)
+                                },
+                                highlight = { Highlight.Default },
+                                shadow = { Shadow(radius = 20.dp, color = Color.Black.copy(alpha = 0.34f)) },
+                                onDrawSurface = { drawRect(confirmTint) },
+                            )
+                        } else {
+                            Modifier
+                                .clip(OchaCapsule)
+                                .background(Color(0xE61C1C1E), OchaCapsule)
+                                .border(0.5.dp, Color.White.copy(alpha = 0.14f), OchaCapsule)
+                        }
+                        Row(
+                            modifier = confirmMod
+                                .height(56.dp)
+                                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
+                                .padding(horizontal = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            OchaText(
+                                text = "退出容器？",
+                                style = OchaTheme.textStyles.subhead.copy(fontWeight = FontWeight.Medium),
+                                color = Color.White.copy(alpha = 0.94f),
+                                modifier = Modifier.padding(start = 12.dp, end = 6.dp),
+                            )
+                            HudTextAction(
+                                label = "取消",
+                                color = Color.White.copy(alpha = 0.82f),
+                                onClick = onCancelExit,
+                            )
+                            HudTextAction(
+                                label = "退出",
+                                color = Color(0xFFFF6961),
+                                bold = true,
+                                onClick = onConfirmExit,
+                            )
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            // 1:1 iOS 26 liquid-glass capsule bar with icons + sliding refractive magnifying droplet
+                            LiquidModeSwitchBar(
+                                backdrop = backdrop,
+                                glassOn = glassOn,
+                                activePointer = activePointer,
+                                onSelect = onSelectPointer,
+                            )
+
+                            if (hasButtons) {
+                                LiquidGlassActionOrb(
+                                    backdrop = backdrop,
+                                    glassOn = glassOn,
+                                    icon = "gamepad-2",
+                                    tint = if (buttonsShown) cs.primary else Color.White.copy(alpha = 0.88f),
+                                    contentDescription = "按键",
+                                    onClick = onToggleButtons,
+                                )
                             }
-                            NativeBridge.ControlKind.TOGGLE -> {
-                                Row(
-                                    Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
+
+                            if (hasDynamicUi) {
+                                LiquidGlassActionOrb(
+                                    backdrop = backdrop,
+                                    glassOn = glassOn,
+                                    icon = "sliders-horizontal",
+                                    tint = if (panelTrayOpen) cs.primary else Color.White.copy(alpha = 0.88f),
+                                    contentDescription = "控制",
+                                    onClick = { panelTrayOpen = !panelTrayOpen },
+                                )
+                            }
+
+                            LiquidGlassActionOrb(
+                                backdrop = backdrop,
+                                glassOn = glassOn,
+                                icon = "log-out",
+                                tint = Color(0xFFFF6961),
+                                contentDescription = "退出",
+                                onClick = onExitRequest,
+                            )
+                        }
+                    }
+                }
+
+                // Engine-dynamically-registered UI panel (ocha_ui): renders all declared controls cleanly
+                // and lets the user pin/arrange declared action buttons onto the live screen.
+                AnimatedVisibility(
+                    visible = panelTrayOpen && hasDynamicUi && !confirmingExit,
+                    enter = expandVertically(spring(dampingRatio = 0.82f, stiffness = 420f)) + fadeIn(tween(150)),
+                    exit = shrinkVertically(tween(150)) + fadeOut(tween(100)),
+                ) {
+                    val activePanel = panel ?: return@AnimatedVisibility
+                    val buttons = activePanel.items.filter { it.kind == NativeBridge.ControlKind.BUTTON }
+                    val configs = activePanel.items.filter { it.kind != NativeBridge.ControlKind.BUTTON }
+                    val trayShape = OchaRoundedRectangle(24.dp)
+                    val trayMod = if (glassOn) {
+                        Modifier.drawBackdrop(
+                            backdrop = backdrop,
+                            shape = { trayShape },
+                            effects = {
+                                vibrancy()
+                                blur(18f.dp.toPx())
+                                lens(16f.dp.toPx(), 24f.dp.toPx(), depthEffect = true)
+                            },
+                            highlight = { Highlight.Default },
+                            shadow = { Shadow(radius = 22.dp, color = Color.Black.copy(alpha = 0.36f)) },
+                            innerShadow = { InnerShadow(radius = 5.dp, alpha = 0.30f) },
+                            onDrawSurface = { drawRect(Color(0x78161820)) },
+                        )
+                    } else {
+                        Modifier
+                            .shadow(18.dp, trayShape, ambientColor = Color.Black.copy(0.45f), spotColor = Color.Black.copy(0.45f))
+                            .clip(trayShape)
+                            .background(Color(0xE61C1C1E), trayShape)
+                            .border(0.5.dp, Color.White.copy(alpha = 0.14f), trayShape)
+                    }
+                    Column(
+                        modifier = Modifier
+                            .widthIn(min = 276.dp, max = 356.dp)
+                            .heightIn(max = if (isLandscape) 220.dp else 300.dp)
+                            .then(trayMod)
+                            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        if (buttons.isNotEmpty()) {
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                for (btn in buttons) {
+                                    val interaction = remember { MutableInteractionSource() }
+                                    Box(
+                                        modifier = Modifier
+                                            .height(34.dp)
+                                            .ochaPressScale(interaction, pressedScale = 0.93f)
+                                            .clip(OchaCapsule)
+                                            .background(Color.White.copy(alpha = 0.11f), OchaCapsule)
+                                            .clickable(interactionSource = interaction, indication = null) {
+                                                onControlButton(btn.id)
+                                            }
+                                            .padding(horizontal = 14.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        OchaText(
+                                            text = btn.label,
+                                            style = OchaTheme.textStyles.footnote.copy(fontWeight = FontWeight.Medium),
+                                            color = Color.White.copy(alpha = 0.94f),
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                                val editInteraction = remember { MutableInteractionSource() }
+                                Box(
+                                    modifier = Modifier
+                                        .height(34.dp)
+                                        .ochaPressScale(editInteraction, pressedScale = 0.93f)
+                                        .clip(OchaCapsule)
+                                        .background(cs.primary.copy(alpha = 0.22f), OchaCapsule)
+                                        .clickable(interactionSource = editInteraction, indication = null) {
+                                            panelTrayOpen = false
+                                            onEnterLayout()
+                                        }
+                                        .padding(horizontal = 14.dp),
+                                    contentAlignment = Alignment.Center,
                                 ) {
-                                    OchaText(ctrl.label, style = OchaTheme.textStyles.body, color = cs.onSurface)
-                                    OchaSwitch(
-                                        checked = ctrl.value != 0,
-                                        onCheckedChange = { on ->
-                                            val next = if (on) 1 else 0
-                                            sendControl(ctrl.id, next, isConfig = true)
-                                            store.setContainerPluginConfig(container, activePanel.plugin, ctrl.id, next)
-                                        },
+                                    OchaText(
+                                        text = "编排到屏幕",
+                                        style = OchaTheme.textStyles.footnote.copy(fontWeight = FontWeight.SemiBold),
+                                        color = cs.primary,
+                                        maxLines = 1,
                                     )
                                 }
                             }
-                            NativeBridge.ControlKind.SLIDER -> {
-                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        }
+
+                        if (buttons.isNotEmpty() && configs.isNotEmpty()) {
+                            Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .height(0.5.dp)
+                                    .background(Color.White.copy(alpha = 0.12f)),
+                            )
+                        }
+
+                        for (ctrl in configs) {
+                            when (ctrl.kind) {
+                                NativeBridge.ControlKind.TOGGLE -> {
                                     Row(
                                         Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         OchaText(ctrl.label, style = OchaTheme.textStyles.body, color = cs.onSurface)
-                                        OchaText(
-                                            ctrl.value.toString(),
-                                            style = OchaTheme.textStyles.subhead.copy(fontFeatureSettings = "tnum"),
-                                            color = cs.onSurfaceVariant,
-                                        )
-                                    }
-                                    OchaGlassSlider(
-                                        value = ctrl.value.toFloat().coerceIn(ctrl.min.toFloat(), ctrl.max.toFloat()),
-                                        onValueChange = { v ->
-                                            val i = v.roundToInt()
-                                            sendControl(ctrl.id, i, isConfig = true)
-                                            store.setContainerPluginConfig(container, activePanel.plugin, ctrl.id, i)
-                                        },
-                                        valueRange = ctrl.min.toFloat()..ctrl.max.toFloat(),
-                                    )
-                                }
-                            }
-                            NativeBridge.ControlKind.SELECT -> {
-                                if (ctrl.options.isNotEmpty()) {
-                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        OchaText(ctrl.label, style = OchaTheme.textStyles.body, color = cs.onSurface)
-                                        OchaSegmentedControl(
-                                            selectedIndex = ctrl.value.coerceIn(0, ctrl.options.lastIndex),
-                                            onSelect = { idx ->
-                                                sendControl(ctrl.id, idx, isConfig = true)
-                                                store.setContainerPluginConfig(container, activePanel.plugin, ctrl.id, idx)
+                                        OchaSwitch(
+                                            checked = ctrl.value != 0,
+                                            onCheckedChange = { on ->
+                                                onControlConfig(activePanel.plugin, ctrl.id, if (on) 1 else 0)
                                             },
-                                            items = ctrl.options,
-                                            modifier = Modifier.fillMaxWidth(),
                                         )
                                     }
                                 }
+                                NativeBridge.ControlKind.SLIDER -> {
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Row(
+                                            Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            OchaText(ctrl.label, style = OchaTheme.textStyles.body, color = cs.onSurface)
+                                            OchaText(
+                                                ctrl.value.toString(),
+                                                style = OchaTheme.textStyles.subhead.copy(fontFeatureSettings = "tnum"),
+                                                color = cs.onSurfaceVariant,
+                                            )
+                                        }
+                                        val step = ctrl.step.coerceAtLeast(1)
+                                        val minF = ctrl.min.toFloat()
+                                        val maxF = ctrl.max.coerceAtLeast(ctrl.min + 1).toFloat()
+                                        OchaGlassSlider(
+                                            value = ctrl.value.toFloat().coerceIn(minF, maxF),
+                                            onValueChange = { v ->
+                                                val snapped = (((v - ctrl.min) / step).roundToInt() * step + ctrl.min)
+                                                    .coerceIn(ctrl.min, ctrl.max)
+                                                if (snapped != ctrl.value) {
+                                                    onControlConfig(activePanel.plugin, ctrl.id, snapped)
+                                                }
+                                            },
+                                            valueRange = minF..maxF,
+                                        )
+                                    }
+                                }
+                                NativeBridge.ControlKind.SELECT -> {
+                                    if (ctrl.options.isNotEmpty()) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            OchaText(ctrl.label, style = OchaTheme.textStyles.body, color = cs.onSurface)
+                                            OchaSegmentedControl(
+                                                selectedIndex = ctrl.value.coerceIn(0, ctrl.options.lastIndex),
+                                                onSelect = { idx ->
+                                                    onControlConfig(activePanel.plugin, ctrl.id, idx)
+                                                },
+                                                items = ctrl.options,
+                                                modifier = Modifier.fillMaxWidth(),
+                                            )
+                                        }
+                                    }
+                                }
+                                NativeBridge.ControlKind.BUTTON -> Unit
                             }
                         }
                     }
@@ -834,53 +1709,647 @@ fun RuntimeScreen(
             }
         }
     }
+}
 
-    OchaDialog(
-        visible = showConfirmExit,
-        onDismissRequest = { showConfirmExit = false },
-        title = "退出「${container.name}」？",
-        actions = listOf(
-            OchaDialogAction("取消", OchaDialogActionRole.Cancel),
-            OchaDialogAction("退出", OchaDialogActionRole.Destructive) { exitCleanly() },
-        ),
-    )
+/**
+ * Pure generic default placement for engine-declared ocha_button actions (zero hardcoded game/label assumptions):
+ * arranges buttons cleanly along the bottom edge until the user drags them in layout edit mode.
+ */
+private fun defaultPluginButtonPosition(
+    ctrl: NativeBridge.PluginControl,
+    allButtons: List<NativeBridge.PluginControl>,
+): PointNorm {
+    val idx = allButtons.indexOfFirst { it.buttonId == ctrl.buttonId }.coerceAtLeast(0)
+    val perRow = min(allButtons.size, 5).coerceAtLeast(1)
+    val row = idx / perRow
+    val col = idx % perRow
+    val rowCount = min(perRow, allButtons.size - row * perRow).coerceAtLeast(1)
+    val span = (0.18f * (rowCount - 1)).coerceAtMost(0.76f)
+    val startX = 0.5f - span / 2f
+    val x = if (rowCount > 1) startX + col * (span / (rowCount - 1)) else 0.5f
+    val y = (0.88f - row * 0.14f).coerceIn(0.14f, 0.90f)
+    return PointNorm(x.coerceIn(0.08f, 0.92f), y)
 }
 
 @Composable
-private fun RuntimeMenuTile(
-    icon: String,
-    label: String,
-    tint: Color,
-    bg: Color,
-    destructive: Boolean = false,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
+private fun PluginButtonsLayer(
+    buttons: List<NativeBridge.PluginControl>,
+    positions: Map<String, PointNorm>,
+    hiddenIds: Set<String>,
+    editing: Boolean,
+    opacity: Float,
+    scale: Float,
+    onPress: (Int, Boolean) -> Unit,
+    onMove: (String, PointNorm) -> Unit,
+) {
+    val density = LocalDensity.current
+    val cs = OchaTheme.colorScheme
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        if (editing) {
+            Canvas(Modifier.fillMaxSize()) {
+                val guide = Color.White.copy(alpha = 0.08f)
+                val centerGuide = Color.White.copy(alpha = 0.16f)
+                val sw = 1.dp.toPx()
+                for (i in 1..3) {
+                    val x = size.width * (i / 4f)
+                    drawLine(if (i == 2) centerGuide else guide, Offset(x, 0f), Offset(x, size.height), sw)
+                    val y = size.height * (i / 4f)
+                    drawLine(if (i == 2) centerGuide else guide, Offset(0f, y), Offset(size.width, y), sw)
+                }
+            }
+        }
+
+        val areaW = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
+        val areaH = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
+
+        for (ctrl in buttons) {
+            if (ctrl.buttonId in hiddenIds) continue
+            val isRound = ctrl.label.length <= 2
+            val baseW = if (isRound) 50f else (ctrl.label.length * 14f + 26f).coerceIn(64f, 128f)
+            val baseH = if (isRound) 50f else 40f
+            val kw = with(density) { (baseW * scale).dp.toPx() }
+            val kh = with(density) { (baseH * scale).dp.toPx() }
+            val pos = positions[ctrl.buttonId] ?: defaultPluginButtonPosition(ctrl, buttons)
+            val x = ((areaW - kw) * pos.x).roundToInt()
+            val y = ((areaH - kh) * pos.y).roundToInt()
+            var pressed by remember(ctrl.buttonId) { mutableStateOf(false) }
+            val pressScale by animateFloatAsState(
+                targetValue = if (pressed) 0.92f else 1f,
+                animationSpec = spring(stiffness = 700f),
+                label = "pluginBtnPress",
+            )
+            val shape = if (isRound) CircleShape else OchaCapsule
+
+            val latestPos by rememberUpdatedState(pos)
+            val latestOnMove by rememberUpdatedState(onMove)
+
+            Box(
+                modifier = Modifier
+                    .offset { IntOffset(x, y) }
+                    .size((baseW * scale).dp, (baseH * scale).dp)
+                    .graphicsLayer {
+                        scaleX = pressScale
+                        scaleY = pressScale
+                    }
+                    .alpha(opacity.coerceIn(0.25f, 1f))
+                    .clip(shape)
+                    .background(
+                        when {
+                            editing -> cs.primary.copy(alpha = 0.24f)
+                            pressed -> Color(0x88FFFFFF)
+                            else -> Color(0x4A14161D)
+                        },
+                        shape,
+                    )
+                    .border(
+                        width = if (editing || pressed) 1.dp else 0.6.dp,
+                        color = if (editing) cs.primary.copy(alpha = 0.80f) else Color.White.copy(alpha = if (pressed) 0.65f else 0.24f),
+                        shape = shape,
+                    )
+                    .pointerInput(ctrl.buttonId, editing, areaW, areaH, kw, kh) {
+                        if (editing) {
+                            detectDragGestures(
+                                onDragStart = { pressed = true },
+                                onDragEnd = { pressed = false },
+                                onDragCancel = { pressed = false },
+                            ) { change, dragAmount ->
+                                change.consume()
+                                val denomW = (areaW - kw).coerceAtLeast(1f)
+                                val denomH = (areaH - kh).coerceAtLeast(1f)
+                                val cur = latestPos
+                                val nx = (cur.x + dragAmount.x / denomW).coerceIn(0f, 1f)
+                                val ny = (cur.y + dragAmount.y / denomH).coerceIn(0f, 1f)
+                                latestOnMove(ctrl.buttonId, PointNorm(nx, ny))
+                            }
+                        } else {
+                            detectTapGestures(
+                                onPress = {
+                                    pressed = true
+                                    onPress(ctrl.id, true)
+                                    tryAwaitRelease()
+                                    pressed = false
+                                    onPress(ctrl.id, false)
+                                },
+                            )
+                        }
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                OchaText(
+                    text = ctrl.label,
+                    style = OchaTheme.textStyles.footnote.copy(fontWeight = FontWeight.SemiBold),
+                    color = if (pressed && !editing) Color(0xFF141720) else Color.White.copy(alpha = 0.94f),
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PluginLayoutEditorBar(
+    backdrop: Backdrop,
+    buttons: List<NativeBridge.PluginControl>,
+    hiddenIds: Set<String>,
+    onToggleButton: (String) -> Unit,
+    onReset: () -> Unit,
+    onDone: () -> Unit,
 ) {
     val cs = OchaTheme.colorScheme
+    val glassOn = OchaTheme.glass.glassEnabled
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .displayCutoutPadding()
+            .statusBarsPadding()
+            .padding(top = 14.dp, start = 14.dp, end = 14.dp),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                LiquidGlassActionPill(
+                    backdrop = backdrop,
+                    glassOn = glassOn,
+                    label = "重置",
+                    tint = Color.White.copy(alpha = 0.85f),
+                    onClick = onReset,
+                )
+                LiquidGlassActionPill(
+                    backdrop = backdrop,
+                    glassOn = glassOn,
+                    label = "完成布局",
+                    tint = cs.primary,
+                    bold = true,
+                    onClick = onDone,
+                )
+            }
+
+            // Toggle visibility of every plugin-declared button cleanly
+            Row(
+                modifier = Modifier
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                for (ctrl in buttons) {
+                    val shown = ctrl.buttonId !in hiddenIds
+                    val interaction = remember { MutableInteractionSource() }
+                    Box(
+                        modifier = Modifier
+                            .height(32.dp)
+                            .ochaPressScale(interaction, pressedScale = 0.93f)
+                            .clip(OchaCapsule)
+                            .background(
+                                if (shown) cs.primary.copy(alpha = 0.26f) else Color(0x66161820),
+                                OchaCapsule,
+                            )
+                            .border(
+                                0.6.dp,
+                                if (shown) cs.primary.copy(alpha = 0.60f) else Color.White.copy(alpha = 0.16f),
+                                OchaCapsule,
+                            )
+                            .clickable(interactionSource = interaction, indication = null) {
+                                onToggleButton(ctrl.buttonId)
+                            }
+                            .padding(horizontal = 12.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        OchaText(
+                            text = ctrl.label,
+                            style = OchaTheme.textStyles.labelSmall.copy(fontWeight = FontWeight.Medium),
+                            color = if (shown) Color.White else Color.White.copy(alpha = 0.55f),
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 1:1 replica of OchaLiquidTabBar's 3-layer refractive liquid-glass capsule & sliding magnifying droplet
+ * for switching pointer modes (原生 / 指针 / 触控板) directly over the live game frame.
+ */
+@Composable
+private fun LiquidModeSwitchBar(
+    backdrop: Backdrop,
+    glassOn: Boolean,
+    activePointer: SurfaceMode,
+    onSelect: (SurfaceMode) -> Unit,
+) {
+    val cs = OchaTheme.colorScheme
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val isLtr = LocalLayoutDirection.current == LayoutDirection.Ltr
+    val modes = remember {
+        listOf(
+            Triple(SurfaceMode.TOUCH, "hand", "原生"),
+            Triple(SurfaceMode.MOUSE, "mouse-pointer-click", "指针"),
+            Triple(SurfaceMode.TRACKPAD, "mouse", "触控板"),
+        )
+    }
+    val selectedIndex = modes.indexOfFirst { it.first == activePointer }.coerceAtLeast(0)
+    val count = modes.size
+    val barHeight = 56.dp
+    val innerHeight = 48.dp
+    val barWidth = 228.dp
+    val containerColor = Color(0x64161820)
+    val tabsBackdrop = rememberLayerBackdrop()
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .width(barWidth)
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        val tabWidth = with(density) { ((barWidth - 8.dp) / count).toPx() }.coerceAtLeast(1f)
+        val offsetAnimation = remember { Animatable(0f) }
+        val panelOffset by remember(offsetAnimation, tabWidth) {
+            androidx.compose.runtime.derivedStateOf {
+                val fraction = (offsetAnimation.value / tabWidth).fastCoerceIn(-1f, 1f)
+                with(density) { 6.dp.toPx() } * fraction.let { kotlin.math.sign(it) * kotlin.math.abs(it) }
+            }
+        }
+
+        val dampedDrag = remember(scope, count) {
+            OchaDampedDragAnimation(
+                animationScope = scope,
+                initialValue = selectedIndex.toFloat(),
+                valueRange = 0f..(count - 1).toFloat(),
+                visibilityThreshold = 0.001f,
+                initialScale = 1f,
+                pressedScale = 64f / 48f,
+                onDragStarted = {},
+                onDragStopped = {
+                    val idx = targetValue.fastRoundToInt().fastCoerceIn(0, count - 1)
+                    animateToValue(idx.toFloat())
+                    onSelect(modes[idx].first)
+                    scope.launch {
+                        offsetAnimation.animateTo(0f, spring(1f, 300f, 0.5f))
+                    }
+                },
+                onDrag = { _, dragAmount ->
+                    val next = (targetValue + dragAmount.x / tabWidth * if (isLtr) 1f else -1f)
+                        .fastCoerceIn(0f, (count - 1).toFloat())
+                    updateValue(next)
+                    scope.launch {
+                        offsetAnimation.snapTo(offsetAnimation.value + dragAmount.x)
+                    }
+                },
+            )
+        }
+
+        LaunchedEffect(selectedIndex) {
+            if (dampedDrag.targetValue.fastRoundToInt() != selectedIndex) {
+                dampedDrag.animateToValue(selectedIndex.toFloat())
+            }
+        }
+
+        val interactiveHighlight = remember(scope, isLtr, tabWidth) {
+            OchaInteractiveHighlight(
+                animationScope = scope,
+                position = { size, _ ->
+                    Offset(
+                        x = if (isLtr) (dampedDrag.value + 0.5f) * tabWidth + panelOffset
+                        else size.width - (dampedDrag.value + 0.5f) * tabWidth + panelOffset,
+                        y = size.height / 2f,
+                    )
+                },
+            )
+        }
+
+        val rowItems: @Composable androidx.compose.foundation.layout.RowScope.(tinted: Boolean) -> Unit = { tinted ->
+            val iconScale = if (tinted) floatLerp(1f, 1.16f, dampedDrag.pressProgress) else 1f
+            modes.forEachIndexed { idx, (mode, icon, label) ->
+                val isSelected = idx == selectedIndex
+                val active = tinted || (!glassOn && isSelected)
+                val color = if (active) cs.primary else Color.White.copy(alpha = 0.86f)
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .graphicsLayer {
+                            scaleX = iconScale
+                            scaleY = iconScale
+                        }
+                        .then(
+                            if (!tinted) {
+                                Modifier.clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                ) {
+                                    dampedDrag.animateToValue(idx.toFloat())
+                                    onSelect(mode)
+                                }
+                            } else Modifier,
+                        ),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+                ) {
+                    OchaIcon(icon, tint = color, size = 17.dp)
+                    OchaText(
+                        text = label,
+                        style = OchaTheme.textStyles.labelSmall.copy(
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                        ),
+                        color = color,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+
+        // Layer 1: Visible Liquid-Glass Shell
+        val shellMod = if (glassOn) {
+            Modifier
+                .graphicsLayer { translationX = panelOffset }
+                .drawBackdrop(
+                    backdrop = backdrop,
+                    shape = { OchaCapsule },
+                    effects = {
+                        vibrancy()
+                        blur(8f.dp.toPx())
+                        lens(24f.dp.toPx(), 24f.dp.toPx(), depthEffect = true)
+                    },
+                    highlight = { Highlight.Default },
+                    shadow = { Shadow(radius = 20.dp, color = Color.Black.copy(alpha = 0.32f)) },
+                    layerBlock = {
+                        val p = dampedDrag.pressProgress
+                        val s = floatLerp(1f, 1f + 10f.dp.toPx() / size.width.coerceAtLeast(1f), p)
+                        scaleX = s
+                        scaleY = s
+                    },
+                    onDrawSurface = { drawRect(containerColor) },
+                )
+                .then(interactiveHighlight.modifier)
+        } else {
+            Modifier
+                .clip(OchaCapsule)
+                .background(Color(0xE61C1C1E), OchaCapsule)
+                .border(0.5.dp, Color.White.copy(alpha = 0.14f), OchaCapsule)
+        }
+
+        Row(
+            modifier = shellMod
+                .height(barHeight)
+                .fillMaxWidth()
+                .padding(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            rowItems(false)
+        }
+
+        // Layer 2: Hidden Accent-Tinted Magnified Layer recorded into tabsBackdrop
+        if (glassOn) {
+            Row(
+                modifier = Modifier
+                    .clearAndSetSemantics {}
+                    .alpha(0f)
+                    .layerBackdrop(tabsBackdrop)
+                    .graphicsLayer { translationX = panelOffset }
+                    .drawBackdrop(
+                        backdrop = backdrop,
+                        shape = { OchaCapsule },
+                        effects = {
+                            val p = dampedDrag.pressProgress
+                            vibrancy()
+                            blur(8f.dp.toPx())
+                            lens(24f.dp.toPx() * p, 24f.dp.toPx() * p)
+                        },
+                        highlight = { Highlight.Default.copy(alpha = dampedDrag.pressProgress) },
+                        onDrawSurface = {
+                            drawRect(containerColor)
+                            val restAlpha = (1f - dampedDrag.pressProgress).fastCoerceIn(0f, 1f)
+                            if (restAlpha > 0.01f) {
+                                drawRect(color = Color.White.copy(alpha = 0.14f), alpha = restAlpha)
+                            }
+                        },
+                    )
+                    .then(interactiveHighlight.modifier)
+                    .height(innerHeight)
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp)
+                    .graphicsLayer(colorFilter = ColorFilter.tint(cs.primary)),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                rowItems(true)
+            }
+        }
+
+        // Layer 3: Sliding Optical Droplet Indicator (jelly velocity squash + chromatic lens)
+        val dropletBackdrop = rememberCombinedBackdrop(backdrop, tabsBackdrop)
+        val dropletMod = if (glassOn) {
+            Modifier.drawBackdrop(
+                backdrop = dropletBackdrop,
+                shape = { OchaCapsule },
+                effects = {
+                    val p = dampedDrag.pressProgress
+                    if (p > 0.002f) {
+                        lens(
+                            refractionHeight = 10f.dp.toPx() * p,
+                            refractionAmount = 14f.dp.toPx() * p,
+                            depthEffect = true,
+                            chromaticAberration = true,
+                        )
+                    }
+                },
+                highlight = { Highlight.Default.copy(alpha = dampedDrag.pressProgress) },
+                shadow = { Shadow(radius = 12.dp, color = Color.Black.copy(alpha = 0.30f * dampedDrag.pressProgress)) },
+                innerShadow = {
+                    val p = dampedDrag.pressProgress
+                    InnerShadow(radius = 8.dp * p, alpha = p)
+                },
+                layerBlock = {
+                    scaleX = dampedDrag.scaleX
+                    scaleY = dampedDrag.scaleY
+                    val v = dampedDrag.velocity / 10f
+                    scaleX /= 1f - (v * 0.75f).fastCoerceIn(-0.2f, 0.2f)
+                    scaleY *= 1f - (v * 0.25f).fastCoerceIn(-0.2f, 0.2f)
+                },
+                onDrawSurface = {
+                    val p = dampedDrag.pressProgress
+                    if (p > 0.005f) drawRect(Color.White.copy(alpha = 0.05f * p))
+                },
+            )
+        } else {
+            Modifier.background(Color.White.copy(alpha = 0.14f), OchaCapsule)
+        }
+
+        Box(
+            modifier = Modifier
+                .padding(horizontal = 4.dp)
+                .graphicsLayer {
+                    translationX =
+                        if (isLtr) dampedDrag.value * tabWidth + panelOffset
+                        else size.width - (dampedDrag.value + 1f) * tabWidth + panelOffset
+                }
+                .then(interactiveHighlight.gestureModifier)
+                .then(dampedDrag.modifier)
+                .then(dropletMod)
+                .height(innerHeight)
+                .width(with(density) { tabWidth.toDp() }),
+        )
+    }
+}
+
+@Composable
+private fun LiquidGlassActionOrb(
+    backdrop: Backdrop,
+    glassOn: Boolean,
+    icon: String,
+    tint: Color,
+    contentDescription: String,
+    onClick: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val hl = remember(scope) { OchaInteractiveHighlight(scope) }
     val interaction = remember { MutableInteractionSource() }
-    val shape = OchaRoundedRectangle(16.dp)
-    Column(
-        modifier = modifier
-            .height(72.dp)
-            .ochaPressScale(interaction, pressedScale = 0.94f)
-            .clip(shape)
-            .background(bg, shape)
+    val orbTint = Color(0x64161820)
+    val glassMod = if (glassOn) {
+        Modifier
+            .drawBackdrop(
+                backdrop = backdrop,
+                shape = { CircleShape },
+                effects = {
+                    vibrancy()
+                    blur(8f.dp.toPx())
+                    lens(24f.dp.toPx(), 24f.dp.toPx(), depthEffect = true)
+                },
+                highlight = { Highlight.Default },
+                shadow = { Shadow(radius = 20.dp, color = Color.Black.copy(alpha = 0.32f)) },
+                layerBlock = {
+                    val p = hl.pressProgress
+                    val s = 1f + (5.dp.toPx() / size.height.coerceAtLeast(1f)) * p
+                    scaleX = s
+                    scaleY = s
+                },
+                onDrawSurface = { drawRect(orbTint) },
+            )
+            .then(hl.modifier)
+            .then(hl.gestureModifier)
+    } else {
+        Modifier
+            .clip(CircleShape)
+            .background(Color(0xE61C1C1E), CircleShape)
+            .border(0.5.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+    }
+
+    Box(
+        modifier = glassMod
+            .size(56.dp)
+            .ochaPressScale(interaction, pressedScale = 0.91f)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        OchaIcon(icon, tint = tint, size = 20.dp, contentDescription = contentDescription)
+    }
+}
+
+@Composable
+private fun LiquidGlassActionPill(
+    backdrop: Backdrop,
+    glassOn: Boolean,
+    label: String,
+    tint: Color,
+    bold: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val hl = remember(scope) { OchaInteractiveHighlight(scope) }
+    val interaction = remember { MutableInteractionSource() }
+    val pillTint = Color(0x66161820)
+    val glassMod = if (glassOn) {
+        Modifier
+            .drawBackdrop(
+                backdrop = backdrop,
+                shape = { OchaCapsule },
+                effects = {
+                    vibrancy()
+                    blur(8f.dp.toPx())
+                    lens(24f.dp.toPx(), 24f.dp.toPx(), depthEffect = true)
+                },
+                highlight = { Highlight.Default },
+                shadow = { Shadow(radius = 20.dp, color = Color.Black.copy(alpha = 0.32f)) },
+                layerBlock = {
+                    val p = hl.pressProgress
+                    val s = 1f + (4.dp.toPx() / size.height.coerceAtLeast(1f)) * p
+                    scaleX = s
+                    scaleY = s
+                },
+                onDrawSurface = { drawRect(pillTint) },
+            )
+            .then(hl.modifier)
+            .then(hl.gestureModifier)
+    } else {
+        Modifier
+            .clip(OchaCapsule)
+            .background(Color(0xE61C1C1E), OchaCapsule)
+            .border(0.5.dp, Color.White.copy(alpha = 0.14f), OchaCapsule)
+    }
+
+    Box(
+        modifier = glassMod
+            .height(50.dp)
+            .ochaPressScale(interaction, pressedScale = 0.93f)
             .clickable(
                 interactionSource = interaction,
                 indication = null,
                 onClick = onClick,
             )
-            .padding(horizontal = 8.dp, vertical = 10.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
+            .padding(horizontal = 18.dp),
+        contentAlignment = Alignment.Center,
     ) {
-        OchaIcon(icon, tint = tint, size = 20.dp)
         OchaText(
-            label,
-            style = OchaTheme.textStyles.footnote.copy(fontWeight = FontWeight.Medium),
-            color = if (destructive) cs.error else cs.onSurface,
+            text = label,
+            style = OchaTheme.textStyles.footnote.copy(
+                fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Medium,
+            ),
+            color = tint,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun HudTextAction(
+    label: String,
+    color: Color,
+    bold: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    Box(
+        modifier = Modifier
+            .height(38.dp)
+            .ochaPressScale(interaction, pressedScale = 0.93f)
+            .clip(OchaCapsule)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                onClick = onClick,
+            )
+            .padding(horizontal = 14.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        OchaText(
+            text = label,
+            style = OchaTheme.textStyles.footnote.copy(
+                fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Medium,
+            ),
+            color = color,
+            maxLines = 1,
         )
     }
 }

@@ -480,6 +480,9 @@ data class ContainerProfile(
     val confirmExit: Boolean = false,
     val showTitle: Boolean = true,
     val direction: ScreenDirection = ScreenDirection.AUTO,
+    val pluginButtonsVisible: Boolean = false,
+    val pluginButtonPositions: Map<String, PointNorm> = emptyMap(),
+    val hiddenPluginButtons: Set<String> = emptySet(),
     val layout: PresetLayout? = null,
     val opacity: Float = 0.72f,
     val buttonScale: Float = 1f,
@@ -502,6 +505,15 @@ data class ContainerProfile(
         put("confirmExit", confirmExit)
         put("showTitle", showTitle)
         put("direction", direction.prefName)
+        if (pluginButtonsVisible) put("pluginButtonsVisible", true)
+        if (pluginButtonPositions.isNotEmpty()) {
+            put("pluginButtonPositions", JSONObject().apply {
+                pluginButtonPositions.forEach { (k, pt) ->
+                    put(k, JSONArray().put(pt.x.toDouble()).put(pt.y.toDouble()))
+                }
+            })
+        }
+        if (hiddenPluginButtons.isNotEmpty()) put("hiddenPluginButtons", JSONArray(hiddenPluginButtons.toList()))
         layout?.writeTo(this)
         put("opacity", opacity.toDouble())
         put("buttonScale", buttonScale.toDouble())
@@ -581,6 +593,29 @@ data class ContainerProfile(
                 }
             }
 
+            val pluginButtonPositions = mutableMapOf<String, PointNorm>()
+            obj.optJSONObject("pluginButtonPositions")?.let { posObj ->
+                val pKeys = posObj.keys()
+                while (pKeys.hasNext()) {
+                    val k = pKeys.next()
+                    val arr = posObj.optJSONArray(k) ?: continue
+                    if (arr.length() != 2) continue
+                    val x = arr.optDouble(0).toFloat()
+                    val y = arr.optDouble(1).toFloat()
+                    if (x.isFinite() && y.isFinite()) {
+                        pluginButtonPositions[k] = PointNorm(x.coerceIn(0f, 1f), y.coerceIn(0f, 1f))
+                    }
+                }
+            }
+
+            val hiddenPluginButtons = mutableSetOf<String>()
+            obj.optJSONArray("hiddenPluginButtons")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val s = arr.optString(i, "")
+                    if (s.isNotEmpty()) hiddenPluginButtons.add(s)
+                }
+            }
+
             return ContainerProfile(
                 inputMode = InputMode.fromName(obj.optString("inputMode", "")),
                 pointer = SurfaceMode.fromName(obj.optString("pointer", "")),
@@ -595,6 +630,9 @@ data class ContainerProfile(
                 confirmExit = obj.optBoolean("confirmExit", false),
                 showTitle = if (obj.has("showTitle")) obj.optBoolean("showTitle", true) else true,
                 direction = ScreenDirection.fromName(obj.optString("direction", "")),
+                pluginButtonsVisible = obj.optBoolean("pluginButtonsVisible", false),
+                pluginButtonPositions = pluginButtonPositions,
+                hiddenPluginButtons = hiddenPluginButtons,
                 layout = preset,
                 opacity = num("opacity", 0.72f, 0.25f, 1f),
                 buttonScale = num("buttonScale", 1f, 0.65f, 1.4f),
