@@ -88,11 +88,11 @@ fun SettingsScreen(
         val selected = findMirror(store.preferredMirror)
         val best = store.updates.mirrorStatuses.firstOrNull { it.recommended && it.ok }
         when {
-            selected == null && best != null -> "自动 · ${best.latencyMs} ms"
+            selected == null && best != null -> "自动 (${best.latencyMs} ms)"
             selected == null -> "自动"
             else -> {
                 val st = store.updates.mirrorStatuses.firstOrNull { it.id == selected.id }
-                if (st != null) "${selected.name} · ${st.summary}" else selected.name
+                if (st != null) "${selected.name}  ${st.summary}" else selected.name
             }
         }
     }
@@ -150,7 +150,7 @@ fun SettingsScreen(
         OchaListSection(header = "外观") {
             OchaListRow(
                 title = "主题色调",
-                value = "${store.accent.label} · ${store.themeMode.label}",
+                value = "${store.accent.label}  ${store.themeMode.label}",
                 leading = { OchaGlyph("palette") },
                 chevron = true,
                 onClick = { store.haptic(view); onOpenTheme() },
@@ -284,7 +284,7 @@ fun SettingsScreen(
                     statuses.forEachIndexed { idx, st ->
                         if (idx > 0) OchaListDivider()
                         OchaListRow(
-                            title = if (st.recommended) "${st.name} · 推荐" else st.name,
+                            title = if (st.recommended) "${st.name} (推荐)" else st.name,
                             subtitle = st.summary,
                             checked = store.preferredMirror == st.id,
                             onClick = { store.setMirror(st.id); mirrorSheet.hide() },

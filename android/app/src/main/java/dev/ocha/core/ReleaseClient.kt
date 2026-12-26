@@ -64,7 +64,7 @@ data class MirrorStatus(
     val summary: String
         get() = when {
             !ok -> error ?: "不可用"
-            speedBytesPerSec > 0 -> "$latencyMs ms · ${formatSpeed(speedBytesPerSec)}"
+            speedBytesPerSec > 0 -> "$latencyMs ms  ${formatSpeed(speedBytesPerSec)}"
             else -> "$latencyMs ms"
         }
 

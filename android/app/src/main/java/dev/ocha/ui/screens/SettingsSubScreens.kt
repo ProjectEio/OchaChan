@@ -623,7 +623,7 @@ fun AppUpdateDialog(
         visible = visible,
         onDismissRequest = { if (!downloading) onDismiss() },
         title = "发现新版本 ${ch.app.version}",
-        message = "当前版本 ${AppInfo.displayVersion} · ${formatBytes(ch.app.size)}",
+        message = "当前版本 ${AppInfo.displayVersion}，安装包 ${formatBytes(ch.app.size)}",
         actions = listOf(
             OchaDialogAction("稍后", OchaDialogActionRole.Cancel, enabled = !downloading),
             OchaDialogAction(

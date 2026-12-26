@@ -236,7 +236,7 @@ fun ContainerStorageScreen(
                                 color = cs.onSurface,
                             )
                             OchaText(
-                                "${snap.files} 个文件 · ${snap.directories} 个文件夹",
+                                "${snap.files} 个文件，${snap.directories} 个文件夹",
                                 style = OchaTheme.textStyles.footnote,
                                 color = cs.onSurfaceVariant,
                             )
@@ -337,9 +337,9 @@ fun ContainerStorageScreen(
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         OchaListSection(
                             header = when {
-                                searching -> "搜索结果 · ${allItemsInScope.size}"
+                                searching -> "搜索结果 (${allItemsInScope.size})"
                                 currentPath.isEmpty() -> "内容"
-                                else -> "${currentPath.substringAfterLast('/')} · ${allItemsInScope.size}"
+                                else -> "${currentPath.substringAfterLast('/')} (${allItemsInScope.size})"
                             },
                         ) {
                             displayed.forEachIndexed { idx, item ->
@@ -350,7 +350,7 @@ fun ContainerStorageScreen(
                                     add(formatBytes(item.bytes))
                                     if (isDir) add("${item.fileCount} 项")
                                     if (searching && item.parent.isNotEmpty()) add(item.parent)
-                                }.joinToString(" · ")
+                                }.joinToString("  ")
 
                                 OchaListRow(
                                     title = item.name,

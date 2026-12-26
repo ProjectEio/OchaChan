@@ -153,7 +153,7 @@ fun WorkshopScreen(
 
         if (upgradable.isNotEmpty()) {
             OchaActionButton(
-                text = "更新全部 · ${upgradable.size}",
+                text = "更新全部 (${upgradable.size})",
                 onClick = { upgradable.forEach { installListing(it) } },
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -169,7 +169,10 @@ fun WorkshopScreen(
                     val kb = (listing.size / 1024L).coerceAtLeast(1L)
                     OchaListRow(
                         title = listing.name,
-                        subtitle = "v${listing.version} · $kb KB · ${listing.description}",
+                        subtitle = buildString {
+                            append("v${listing.version}  $kb KB")
+                            if (listing.description.isNotBlank()) append("\n${listing.description}")
+                        },
                         leading = {
                             OchaGlyph(
                                 icon = if (listing.kind == PluginKind.ENGINES.id) "cpu" else "blocks",

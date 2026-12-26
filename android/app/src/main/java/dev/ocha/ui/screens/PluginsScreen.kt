@@ -227,9 +227,9 @@ fun PluginsScreen(
                 )
             } else {
                 val sectionHeader = when {
-                    query.isNotBlank() -> "搜索结果 · ${displayed.size}"
+                    query.isNotBlank() -> "搜索结果 (${displayed.size})"
                     selectedKind == PluginKind.ENGINES && effectiveCategory != EngineCategory.ALL ->
-                        "${effectiveCategory.label} · ${displayed.size}"
+                        "${effectiveCategory.label} (${displayed.size})"
                     else -> null
                 }
                 OchaListSection(header = sectionHeader) {

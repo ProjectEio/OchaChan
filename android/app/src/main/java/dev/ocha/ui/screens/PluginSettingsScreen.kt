@@ -104,7 +104,7 @@ fun PluginSettingsScreen(
                         color = cs.onSurface,
                     )
                     OchaText(
-                        "$categoryLabel · v${plugin.version}",
+                        "$categoryLabel  v${plugin.version}",
                         style = OchaTheme.textStyles.footnote,
                         color = cs.onSurfaceVariant,
                     )

@@ -77,9 +77,9 @@ data class CoverArt(val path: String?, val origin: CoverOrigin) {
 }
 
 enum class CoverApi(val label: String, val url: String? = null) {
-    PORTRAIT("栗次元 · 竖屏", "https://t.alcy.cc/mp?w=720"),
-    MOE("栗次元 · 萌系", "https://t.alcy.cc/moemp?w=720"),
-    LANDSCAPE("栗次元 · 风景", "https://t.alcy.cc/fj?w=960"),
+    PORTRAIT("栗次元竖屏", "https://t.alcy.cc/mp?w=720"),
+    MOE("栗次元萌系", "https://t.alcy.cc/moemp?w=720"),
+    LANDSCAPE("栗次元风景", "https://t.alcy.cc/fj?w=960"),
     SAKURA("樱花二次元", "https://www.dmoe.cc/random.php"),
     CUSTOM("自定义接口"),
     DISABLED("仅使用本地图片");

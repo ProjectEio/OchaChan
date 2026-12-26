@@ -187,7 +187,7 @@ fun ContainerSettingsScreen(
                     modifier = Modifier.clickable { nameSheet.show() },
                 )
                 OchaText(
-                    "${draft.profile.direction.label} · ${draft.group ?: OchaStore.UNGROUPED}",
+                    "${draft.profile.direction.label}  ${draft.group ?: OchaStore.UNGROUPED}",
                     style = OchaTheme.textStyles.footnote,
                     color = cs.onSurfaceVariant,
                     maxLines = 1,

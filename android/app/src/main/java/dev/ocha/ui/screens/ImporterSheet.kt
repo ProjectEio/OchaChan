@@ -294,7 +294,7 @@ fun ImporterSheet(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 OchaText(
-                                    "${current.fileCount} 文件 · ${formatBytes(current.totalBytes)}",
+                                    "${current.fileCount} 个文件  ${formatBytes(current.totalBytes)}",
                                     style = OchaTheme.textStyles.footnote,
                                     color = cs.onSurfaceVariant,
                                     maxLines = 1,
@@ -340,7 +340,7 @@ fun ImporterSheet(
                                         store.storage.importGame(finalPreview) { prog ->
                                             val pct = if (prog.total > 0) (prog.bytes.toDouble() / prog.total.toDouble()).toFloat() else 0f
                                             progress = pct.coerceIn(0f, 1f)
-                                            progressText = "${(pct * 100).toInt()}% · ${formatBytes(prog.bytes)} / ${formatBytes(prog.total)}"
+                                            progressText = "${(pct * 100).toInt()}%  ${formatBytes(prog.bytes)} / ${formatBytes(prog.total)}"
                                         }
                                     }
                                     val item = store.addContainer(result, coverPath)
