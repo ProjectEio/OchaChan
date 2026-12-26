@@ -19,12 +19,10 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
@@ -32,7 +30,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -40,26 +37,20 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -79,7 +70,6 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Path
@@ -106,7 +96,6 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -139,7 +128,6 @@ import dev.ocha.core.InputMode
 import dev.ocha.core.OchaContainer
 import dev.ocha.core.OchaStore
 import dev.ocha.core.OverlayKey
-import dev.ocha.core.PointNorm
 import dev.ocha.core.ScreenDirection
 import dev.ocha.core.SurfaceMode
 import dev.ocha.ui.kit.LocalInGlassOverlay
@@ -151,12 +139,9 @@ import dev.ocha.ui.kit.OchaButtonStyle
 import dev.ocha.ui.kit.OchaCapsule
 import dev.ocha.ui.kit.OchaColorScheme
 import dev.ocha.ui.kit.OchaDampedDragAnimation
-import dev.ocha.ui.kit.OchaGlassSlider
 import dev.ocha.ui.kit.OchaIcon
 import dev.ocha.ui.kit.OchaInteractiveHighlight
 import dev.ocha.ui.kit.OchaRoundedRectangle
-import dev.ocha.ui.kit.OchaSegmentedControl
-import dev.ocha.ui.kit.OchaSwitch
 import dev.ocha.ui.kit.OchaText
 import dev.ocha.ui.kit.OchaTheme
 import dev.ocha.ui.kit.OchaToastState
@@ -228,10 +213,10 @@ fun RuntimeScreen(
 
     // Draft state for in-game Liquid-Glass Layout & Mapping Editor
     var draftKeys by remember { mutableStateOf<List<OverlayKey>>(emptyList()) }
-    var draftBindings by remember { mutableStateOf(profile.bindings) }
     var draftOpacity by remember { mutableFloatStateOf(profile.opacity) }
     var draftScale by remember { mutableFloatStateOf(profile.buttonScale) }
     var draftMouseBar by remember { mutableStateOf(profile.mouseBarVisible) }
+    var draftAutoMap by remember { mutableStateOf(profile.autoMapEngineButtons) }
 
     val activeEngine = store.engineFor(container.id)
     val engineFillCtrl = panel?.items?.firstOrNull { it.id == ENGINE_FILL_MODE_CONTROL_ID }
@@ -252,11 +237,43 @@ fun RuntimeScreen(
     val latestEngineControlsFill by rememberUpdatedState(engineControlsFill)
     val latestEngineFillStretch by rememberUpdatedState(engineFillStretch)
 
-    val hasOverlayControls = (profile.inputMode == InputMode.LAYOUT && profile.customKeys.isNotEmpty()) ||
-        profile.inputMode == InputMode.PRESET ||
-        (profile.inputMode == InputMode.STRIP && profile.shortcuts.isNotEmpty())
+    val autoEngineKeys = remember(panel) { InputCatalog.autoMapEngineButtons(panel) }
+    val activeOverlayKeys = remember(profile.inputMode, profile.customKeys, profile.autoMapEngineButtons, autoEngineKeys) {
+        val customById = profile.customKeys.associateBy { it.id }
+        val userExtras = if (profile.inputMode == InputMode.LAYOUT) {
+            profile.customKeys.filterNot { it.id.startsWith("eng_") }
+        } else emptyList()
+
+        if (profile.autoMapEngineButtons && autoEngineKeys.isNotEmpty()) {
+            // Live engine buttons always follow the current game screen, preserving per-button position/size tweaks!
+            val mergedEngine = autoEngineKeys.mapNotNull { eng ->
+                val saved = customById[eng.id]
+                when {
+                    saved == null -> eng
+                    saved.hidden -> null
+                    else -> eng.copy(
+                        x = saved.x,
+                        y = saved.y,
+                        width = saved.width,
+                        height = saved.height,
+                        circle = saved.circle,
+                        label = saved.label,
+                    )
+                }
+            }
+            mergedEngine + userExtras
+        } else if (profile.inputMode == InputMode.LAYOUT) {
+            userExtras
+        } else {
+            emptyList()
+        }
+    }
+    val hasCustomMouseKey = remember(activeOverlayKeys) { activeOverlayKeys.hasCustomMouseKey() }
+    val showQuickMouseBar = localWebEntry == null && activePointer != SurfaceMode.TOUCH &&
+        profile.mouseBarVisible && !hasCustomMouseKey
+    val hasOverlayControls = activeOverlayKeys.isNotEmpty()
     val anyOnScreenButtons = (hasOverlayControls && !controlsHidden) ||
-        (activePointer != SurfaceMode.TOUCH && profile.mouseBarVisible && !controlsHidden)
+        (showQuickMouseBar && !controlsHidden)
 
     // Pure neutral dark palette for in-game HUD & plugin controls (zero muddy blue-slate tints)
     val runtimeDarkScheme = remember(store.accent) {
@@ -473,26 +490,12 @@ fun RuntimeScreen(
         )
     }
 
-    fun dispatchPhysicalKey(code: String, down: Boolean) {
-        val remapped = profile.bindings[code]
-        if (remapped != null && remapped.isNotEmpty()) {
-            remapped.forEach { sendKey(it, down) }
-        } else {
-            sendKey(code, down)
-        }
-    }
-
     fun openLayoutEditor() {
-        val currentKeys = when (profile.inputMode) {
-            InputMode.LAYOUT -> profile.customKeys
-            InputMode.PRESET -> (profile.layout ?: store.touchLayout).buttons
-            else -> emptyList()
-        }
-        draftKeys = currentKeys
-        draftBindings = profile.bindings
+        draftKeys = activeOverlayKeys.ifEmpty { if (profile.autoMapEngineButtons) autoEngineKeys else emptyList() }
         draftOpacity = profile.opacity
         draftScale = profile.buttonScale
         draftMouseBar = profile.mouseBarVisible
+        draftAutoMap = profile.autoMapEngineButtons
         menuOpen = false
         layoutEditing = true
     }
@@ -500,14 +503,22 @@ fun RuntimeScreen(
     fun commitLayoutEditor() {
         layoutEditing = false
         if (draftKeys.isNotEmpty()) controlsHidden = false
+        val currentEngineIds = autoEngineKeys.map { it.id }.toSet()
+        val keptEngineIds = draftKeys.map { it.id }.toSet()
+        // Keep overrides for other screens' eng_* buttons + current edits + hidden markers for deleted eng_* buttons
+        val otherScreenOverrides = profile.customKeys.filter { it.id.startsWith("eng_") && it.id !in currentEngineIds }
+        val deletedCurrentEngine = if (draftAutoMap) {
+            autoEngineKeys.filter { it.id !in keptEngineIds }.map { it.copy(hidden = true) }
+        } else emptyList()
+        val savedKeys = otherScreenOverrides + draftKeys + deletedCurrentEngine
         store.updateContainerProfile(container.id) {
             it.copy(
-                inputMode = if (draftKeys.isNotEmpty()) InputMode.LAYOUT else InputMode.DIRECT,
-                customKeys = draftKeys,
-                bindings = draftBindings,
+                inputMode = if (savedKeys.isNotEmpty()) InputMode.LAYOUT else InputMode.DIRECT,
+                customKeys = savedKeys,
                 opacity = draftOpacity,
                 buttonScale = draftScale,
-                mouseBarVisible = draftMouseBar,
+                mouseBarVisible = draftMouseBar && !draftKeys.hasCustomMouseKey(),
+                autoMapEngineButtons = draftAutoMap,
             )
         }
     }
@@ -671,7 +682,21 @@ fun RuntimeScreen(
                                         "local_web" -> localWebEntry = notice.value
                                         "open_player" -> {
                                             val eng = notice.engine.orEmpty()
-                                            activity?.launchPlayer(container.id, eng, notice.value) { res ->
+                                            val liveProf = store.containers.firstOrNull { it.id == container.id }?.profile ?: profile
+                                            activity?.launchPlayer(
+                                                game = container.id,
+                                                engine = eng,
+                                                entry = notice.value,
+                                                profileJson = liveProf.toJson().toString(),
+                                                accentId = store.accent.prefName,
+                                                glassEnabled = store.glassEnabled,
+                                            ) { res, updatedProfileJson ->
+                                                if (!updatedProfileJson.isNullOrEmpty()) {
+                                                    runCatching {
+                                                        val updated = dev.ocha.core.ContainerProfile.fromJson(org.json.JSONObject(updatedProfileJson))
+                                                        store.updateContainerProfile(container.id) { updated }
+                                                    }
+                                                }
                                                 res.onFailure { toast.show(it.message ?: "启动播放器失败") }
                                                 exitCleanly()
                                             }
@@ -836,11 +861,11 @@ fun RuntimeScreen(
                 val code = androidKeyCodeToOchaCode(keyEv.nativeKeyEvent.keyCode) ?: return@onPreviewKeyEvent false
                 when (keyEv.type) {
                     KeyEventType.KeyDown -> {
-                        if (keyEv.nativeKeyEvent.repeatCount == 0) dispatchPhysicalKey(code, true)
+                        if (keyEv.nativeKeyEvent.repeatCount == 0) sendKey(code, true)
                         true
                     }
                     KeyEventType.KeyUp -> {
-                        dispatchPhysicalKey(code, false)
+                        sendKey(code, false)
                         true
                     }
                     else -> false
@@ -1293,60 +1318,16 @@ fun RuntimeScreen(
             }
         }
 
-        if (!controlsHidden && !layoutEditing && hasOverlayControls) {
-            val keysToDraw = when (profile.inputMode) {
-                InputMode.LAYOUT -> profile.customKeys
-                InputMode.PRESET -> (profile.layout ?: store.touchLayout).buttons
-                else -> emptyList()
-            }
-            if (keysToDraw.isNotEmpty()) {
-                OverlayControlsLayer(
-                    keys = keysToDraw,
-                    opacity = effectiveOpacity,
-                    scale = profile.buttonScale,
-                    onKey = { code, down ->
-                        lastTouchAt = System.currentTimeMillis()
-                        sendKey(code, down)
-                    },
-                )
-            }
-            if (profile.inputMode == InputMode.STRIP && profile.shortcuts.isNotEmpty()) {
-                Row(
-                    Modifier
-                        .align(Alignment.BottomCenter)
-                        .navigationBarsPadding()
-                        .displayCutoutPadding()
-                        .padding(bottom = 16.dp, start = 16.dp, end = 16.dp)
-                        .alpha(effectiveOpacity),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    for (code in profile.shortcuts) {
-                        val label = code.removePrefix("Key").removePrefix("ControlLeft").ifEmpty { "Ctrl" }
-                        Box(
-                            modifier = Modifier
-                                .height(34.dp)
-                                .clip(OchaCapsule)
-                                .background(Color(0x6B151822), OchaCapsule)
-                                .border(0.75.dp, Color.White.copy(alpha = 0.24f), OchaCapsule)
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null,
-                                ) {
-                                    sendKey(code, true)
-                                    sendKey(code, false)
-                                }
-                                .padding(horizontal = 14.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            OchaText(
-                                label,
-                                style = OchaTheme.textStyles.footnote.copy(fontWeight = FontWeight.Medium),
-                                color = Color.White.copy(alpha = 0.94f),
-                            )
-                        }
-                    }
-                }
-            }
+        if (!controlsHidden && !layoutEditing && activeOverlayKeys.isNotEmpty()) {
+            OverlayControlsLayer(
+                keys = activeOverlayKeys,
+                opacity = effectiveOpacity,
+                scale = profile.buttonScale,
+                onKey = { code, down ->
+                    lastTouchAt = System.currentTimeMillis()
+                    sendKey(code, down)
+                },
+            )
         }
 
         // Close live gameBackdrop layer before HUD overlay
@@ -1358,9 +1339,7 @@ fun RuntimeScreen(
             LocalOchaBackdrop provides gameBackdrop,
             LocalInGlassOverlay provides true,
         ) {
-            if (localWebEntry == null && activePointer != SurfaceMode.TOUCH && profile.mouseBarVisible &&
-                !controlsHidden && !layoutEditing && !menuOpen
-            ) {
+            if (showQuickMouseBar && !controlsHidden && !layoutEditing && !menuOpen) {
                 MouseQuickClickDock(
                     backdrop = gameBackdrop,
                     opacity = effectiveOpacity,
@@ -1371,15 +1350,19 @@ fun RuntimeScreen(
             if (layoutEditing) {
                 InGameLayoutEditor(
                     backdrop = gameBackdrop,
-                    isLandscape = isLandscape,
                     keys = draftKeys,
-                    bindings = draftBindings,
                     opacity = draftOpacity,
                     scale = draftScale,
                     mouseBarVisible = draftMouseBar,
                     actions = panel?.actions.orEmpty(),
+                    hasEngineButtons = autoEngineKeys.isNotEmpty(),
+                    autoMapEnabled = draftAutoMap,
+                    onAutoMapToggle = { enabled ->
+                        draftAutoMap = enabled
+                        val nonEngine = draftKeys.filterNot { it.id.startsWith("eng_") }
+                        draftKeys = if (enabled) autoEngineKeys + nonEngine else nonEngine
+                    },
                     onKeysChange = { draftKeys = it },
-                    onBindingsChange = { draftBindings = it },
                     onOpacityChange = { draftOpacity = it },
                     onScaleChange = { draftScale = it },
                     onMouseBarVisibleChange = { draftMouseBar = it },
@@ -1393,7 +1376,7 @@ fun RuntimeScreen(
                 isLandscape = isLandscape,
                 backdrop = gameBackdrop,
                 activePointer = activePointer,
-                hasButtons = hasOverlayControls || (activePointer != SurfaceMode.TOUCH && profile.mouseBarVisible),
+                hasButtons = hasOverlayControls || showQuickMouseBar,
                 buttonsShown = anyOnScreenButtons,
                 confirmingExit = showConfirmExit,
                 onDismiss = {
@@ -1423,7 +1406,7 @@ fun RuntimeScreen(
 }
 
 @Composable
-private fun MouseCursorOverlay(
+internal fun MouseCursorOverlay(
     normX: Float,
     normY: Float,
     pressed: Boolean,
@@ -1500,7 +1483,7 @@ private fun MouseCursorOverlay(
 }
 
 @Composable
-private fun RuntimeHudDock(
+internal fun RuntimeHudDock(
     visible: Boolean,
     isLandscape: Boolean,
     backdrop: Backdrop,
@@ -2004,71 +1987,6 @@ private fun LiquidGlassActionOrb(
 }
 
 @Composable
-private fun LiquidGlassActionPill(
-    backdrop: Backdrop,
-    glassOn: Boolean,
-    label: String,
-    tint: Color,
-    bold: Boolean = false,
-    onClick: () -> Unit,
-) {
-    val scope = rememberCoroutineScope()
-    val hl = remember(scope) { OchaInteractiveHighlight(scope) }
-    val interaction = remember { MutableInteractionSource() }
-    val pillTint = Color(0x66161820)
-    val glassMod = if (glassOn) {
-        Modifier
-            .drawBackdrop(
-                backdrop = backdrop,
-                shape = { OchaCapsule },
-                effects = {
-                    vibrancy()
-                    blur(8f.dp.toPx())
-                    lens(24f.dp.toPx(), 24f.dp.toPx(), depthEffect = true)
-                },
-                highlight = { Highlight.Default },
-                shadow = { Shadow(radius = 20.dp, color = Color.Black.copy(alpha = 0.32f)) },
-                layerBlock = {
-                    val p = hl.pressProgress
-                    val s = 1f + (4.dp.toPx() / size.height.coerceAtLeast(1f)) * p
-                    scaleX = s
-                    scaleY = s
-                },
-                onDrawSurface = { drawRect(pillTint) },
-            )
-            .then(hl.modifier)
-            .then(hl.gestureModifier)
-    } else {
-        Modifier
-            .clip(OchaCapsule)
-            .background(Color(0xE61C1C1E), OchaCapsule)
-            .border(0.5.dp, Color.White.copy(alpha = 0.14f), OchaCapsule)
-    }
-
-    Box(
-        modifier = glassMod
-            .height(50.dp)
-            .ochaPressScale(interaction, pressedScale = 0.93f)
-            .clickable(
-                interactionSource = interaction,
-                indication = null,
-                onClick = onClick,
-            )
-            .padding(horizontal = 18.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        OchaText(
-            text = label,
-            style = OchaTheme.textStyles.footnote.copy(
-                fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Medium,
-            ),
-            color = tint,
-            maxLines = 1,
-        )
-    }
-}
-
-@Composable
 private fun HudTextAction(
     label: String,
     color: Color,
@@ -2101,7 +2019,7 @@ private fun HudTextAction(
 }
 
 @Composable
-private fun OverlayControlsLayer(
+internal fun OverlayControlsLayer(
     keys: List<OverlayKey>,
     opacity: Float,
     scale: Float,
@@ -2114,6 +2032,7 @@ private fun OverlayControlsLayer(
         val areaH = with(density) { maxHeight.toPx() }
         for (k in keys) {
             if (k.hidden) continue
+            androidx.compose.runtime.key(k.id) {
             val kw = with(density) { (k.width * scale).dp.toPx() }
             val kh = with(density) { (k.height * scale).dp.toPx() }
             val x = ((areaW - kw) * k.x).roundToInt()
@@ -2224,6 +2143,7 @@ private fun OverlayControlsLayer(
                         maxLines = 1,
                     )
                 }
+            }
             }
         }
     }

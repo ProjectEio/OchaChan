@@ -46,7 +46,6 @@ object NativeBridge {
     const val REQ_POST = 0
 
     // Mirrors FrameFlags in native/frame_buffer.hpp
-    const val FLAG_ANIMATING = 1
     const val FLAG_MODAL = 2
     const val FLAG_TEXT_CHANGED = 4
     const val FLAG_FONT_CHANGED = 8
@@ -260,7 +259,6 @@ object NativeBridge {
         val revision: Int,
         val items: List<PluginControl>,
         val actions: Map<String, PluginAction>,
-        val pointerCodes: Set<String>,
     ) {
         companion object {
             fun build(plugin: String, revision: Int, items: List<PluginControl>, bindings: List<PluginBinding>): PluginPanel {
@@ -271,19 +269,17 @@ object NativeBridge {
                     val key = "action:$plugin:${item.id}"
                     baseActions[key] = PluginAction(key, item.id, item.label, item.buttonId)
                 }
-                val pointers = LinkedHashSet<String>()
                 for (b in bindings) {
                     val key = "action:$plugin:${b.action}"
                     if (key !in baseActions) {
                         baseActions[key] = PluginAction(key, b.action, b.label.ifEmpty { b.code })
                     }
                     defaultsMap.getOrPut(key) { mutableListOf() }.add(b.code)
-                    if (b.device == 1) pointers.add(b.code)
                 }
                 val finalized = baseActions.mapValues { (k, v) ->
                     v.copy(defaults = defaultsMap[k] ?: emptyList())
                 }
-                return PluginPanel(plugin, revision, items, finalized, pointers)
+                return PluginPanel(plugin, revision, items, finalized)
             }
         }
     }

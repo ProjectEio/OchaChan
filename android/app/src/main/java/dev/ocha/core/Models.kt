@@ -9,7 +9,6 @@ import org.json.JSONObject
 object AppInfo {
     val isPreview: Boolean get() = BuildConfig.IS_PREVIEW
     val appName: String get() = if (isPreview) "Ocha 预览" else "Ocha Chan"
-    val appVersion: String = BuildConfig.VERSION_NAME.removeSuffix("-preview")
     val appBuild: Int = BuildConfig.VERSION_CODE
     val displayVersion: String get() = BuildConfig.VERSION_NAME
 }
@@ -170,24 +169,20 @@ enum class ScreenDirection(val label: String) {
 
 enum class InputMode(val label: String) {
     DIRECT("无屏幕按键"),
-    STRIP("快捷键栏"),
-    LAYOUT("自定义布局"),
-    PRESET("预设按键");
+    LAYOUT("自定义布局");
 
     val prefName: String get() = name.lowercase()
 
     companion object {
-        fun fromName(name: String?): InputMode = when (name) {
-            "keyboard" -> STRIP
-            else -> entries.firstOrNull { it.prefName == name } ?: DIRECT
-        }
+        fun fromName(name: String?): InputMode =
+            entries.firstOrNull { it.prefName == name } ?: DIRECT
     }
 }
 
-enum class SurfaceMode(val label: String, val iconName: String) {
-    TOUCH("原生触摸", "hand"),
-    MOUSE("点击定位", "mouse-pointer-click"),
-    TRACKPAD("触控板", "mouse");
+enum class SurfaceMode(val label: String) {
+    TOUCH("原生触摸"),
+    MOUSE("点击定位"),
+    TRACKPAD("触控板");
 
     val prefName: String get() = name.lowercase()
 
@@ -211,14 +206,11 @@ enum class PadDirection(val label: String, val arrow: String, val wasd: String, 
     }
 }
 
-data class PointNorm(val x: Float, val y: Float)
-
 object ButtonId {
     private val localRegex = Regex("^[A-Za-z0-9_.:-]{1,64}$")
     private val qualifiedRegex = Regex("^(action|button):[a-z][a-z0-9_-]{0,59}:([1-9][0-9]{0,9})$")
 
     fun validLocal(id: String?): Boolean = id != null && localRegex.matches(id)
-    fun isButton(id: String): Boolean = matchQualified(id, "button")
     fun isTarget(id: String): Boolean = matchQualified(id, "action")
 
     private fun matchQualified(value: String, kind: String): Boolean {
@@ -228,11 +220,9 @@ object ButtonId {
 }
 
 object InputSpec {
-    val defaultShortcuts = listOf("Escape", "Tab", "ControlLeft", "AltLeft", "ShiftLeft", "Enter")
     const val MAX_CHORD = 8
     const val MAX_LABEL = 24
     const val MAX_BUTTONS = 48
-    const val MAX_BINDINGS = 128
     private val keyRegex = Regex("^(?:[A-Za-z0-9_.-]{1,64}|HID:[0-9]{1,10})$")
 
     fun validKey(value: String?): Boolean = value != null && keyRegex.matches(value)
@@ -256,7 +246,6 @@ data class OverlayKey(
     val y: Float,
     val keys: List<String> = emptyList(),
     val hidden: Boolean = false,
-    val landscape: PointNorm? = null,
     val width: Float = 60f,
     val height: Float = 48f,
     val circle: Boolean = false,
@@ -269,7 +258,6 @@ data class OverlayKey(
         put("label", label)
         put("x", x.toDouble())
         put("y", y.toDouble())
-        if (landscape != null) put("landscape", JSONArray().put(landscape.x.toDouble()).put(landscape.y.toDouble()))
         put("width", width.toDouble())
         put("height", height.toDouble())
         put("shape", if (circle) "circle" else "rect")
@@ -324,13 +312,6 @@ data class OverlayKey(
             val defW = if (pad == null) 60f else 132f
             val w = obj.optDouble("width", defW.toDouble()).toFloat().coerceIn(minW, 200f)
             val h = obj.optDouble("height", 48.0).toFloat().coerceIn(28f, 160f)
-            val landscape = obj.optJSONArray("landscape")?.let { arr ->
-                if (arr.length() == 2) {
-                    val lx = arr.optDouble(0).toFloat()
-                    val ly = arr.optDouble(1).toFloat()
-                    if (lx.isFinite() && ly.isFinite() && lx in 0f..1f && ly in 0f..1f) PointNorm(lx, ly) else null
-                } else null
-            }
             val directions = mutableMapOf<String, List<String>>()
             obj.optJSONObject("directions")?.let { dObj ->
                 val it = dObj.keys()
@@ -348,7 +329,6 @@ data class OverlayKey(
                 y = y,
                 keys = keys,
                 hidden = obj.optBoolean("hidden", false),
-                landscape = landscape,
                 width = w,
                 height = h,
                 circle = pad != null || shape == "circle",
@@ -359,156 +339,18 @@ data class OverlayKey(
     }
 }
 
-data class ButtonEdit(
-    val label: String? = null,
-    val keys: List<String>? = null,
-    val hidden: Boolean = false,
-) {
-    val isDefault: Boolean get() = label == null && keys == null && !hidden
-
-    fun toJson(): JSONObject = JSONObject().apply {
-        if (label != null) put("label", label)
-        if (keys != null) put("keys", JSONArray(keys))
-        if (hidden) put("hidden", true)
-    }
-
-    companion object {
-        fun fromJson(obj: JSONObject): ButtonEdit {
-            val label = if (obj.has("label") && !obj.isNull("label")) obj.optString("label") else null
-            val keys = if (obj.has("keys")) InputSpec.tryChord(obj.optJSONArray("keys")) else null
-            return ButtonEdit(label, keys, obj.optBoolean("hidden", false))
-        }
-    }
-}
-
-enum class TouchPreset(val label: String, val iconName: String, val buttons: List<OverlayKey>) {
-    GAMEPAD("标准手柄", "gamepad-2", listOf(
-        OverlayKey.round("up", listOf("ArrowUp"), "上", 0.14f, 0.56f, 48f),
-        OverlayKey.round("left", listOf("ArrowLeft"), "左", 0.06f, 0.72f, 48f),
-        OverlayKey.round("right", listOf("ArrowRight"), "右", 0.22f, 0.72f, 48f),
-        OverlayKey.round("down", listOf("ArrowDown"), "下", 0.14f, 0.88f, 48f),
-        OverlayKey.round("y", listOf("GamepadY"), "Y", 0.86f, 0.56f, 48f),
-        OverlayKey.round("x", listOf("GamepadX"), "X", 0.78f, 0.72f, 48f),
-        OverlayKey.round("b", listOf("GamepadB"), "B", 0.94f, 0.72f, 48f),
-        OverlayKey.round("a", listOf("GamepadA"), "A", 0.86f, 0.88f, 54f),
-    )),
-    DESKTOP("桌面键盘", "keyboard", listOf(
-        OverlayKey.bar("key_Escape", listOf("Escape"), "Esc", 0.06f, 0.72f),
-        OverlayKey.bar("key_Tab", listOf("Tab"), "Tab", 0.20f, 0.72f),
-        OverlayKey.bar("key_ControlLeft", listOf("ControlLeft"), "Ctrl", 0.80f, 0.72f),
-        OverlayKey.bar("key_AltLeft", listOf("AltLeft"), "Alt", 0.94f, 0.72f),
-        OverlayKey.bar("key_ShiftLeft", listOf("ShiftLeft"), "Shift", 0.06f, 0.90f),
-        OverlayKey.bar("key_Space", listOf("Space"), "Space", 0.20f, 0.90f, 76f),
-        OverlayKey.bar("key_Enter", listOf("Enter"), "Enter", 0.80f, 0.90f, 72f),
-        OverlayKey.bar("key_Delete", listOf("Delete"), "Del", 0.94f, 0.90f),
-    )),
-    NOVEL("阅读翻页", "book-open", listOf(
-        OverlayKey.bar("auto", listOf("KeyA"), "自动", 0.06f, 0.86f, 64f),
-        OverlayKey.bar("skip", listOf("ControlLeft"), "快进", 0.20f, 0.86f, 64f),
-        OverlayKey.bar("log", listOf("PageUp"), "回看", 0.80f, 0.86f, 64f),
-        OverlayKey.bar("menu", listOf("Escape"), "返回", 0.94f, 0.86f, 64f),
-    )),
-    MINIMAL("极简", "circle-dot", listOf(
-        OverlayKey.round("b", listOf("GamepadB"), "B", 0.78f, 0.86f, 52f),
-        OverlayKey.round("a", listOf("GamepadA"), "A", 0.92f, 0.78f, 60f),
-    ));
-
-    val prefName: String get() = name.lowercase()
-
-    companion object {
-        fun fromName(name: String?): TouchPreset =
-            entries.firstOrNull { it.prefName == name } ?: GAMEPAD
-    }
-}
-
-data class PresetLayout(
-    val preset: TouchPreset = TouchPreset.GAMEPAD,
-    val positions: Map<TouchPreset, Map<String, PointNorm>> = emptyMap(),
-) {
-    val buttons: List<OverlayKey>
-        get() {
-            val overrides = positions[preset] ?: return preset.buttons
-            return preset.buttons.map { btn ->
-                val p = overrides[btn.id]
-                if (p == null) btn else btn.copy(x = p.x, y = p.y, landscape = null)
-            }
-        }
-
-    fun select(next: TouchPreset): PresetLayout = if (next == preset) this else copy(preset = next)
-
-    fun reset(): PresetLayout = if (preset in positions) copy(positions = positions - preset) else this
-
-    fun move(id: String, dx: Float, dy: Float): PresetLayout {
-        val base = preset.buttons.firstOrNull { it.id == id } ?: return this
-        val current = positions[preset]?.get(id) ?: PointNorm(base.x, base.y)
-        val next = PointNorm((current.x + dx).coerceIn(0f, 1f), (current.y + dy).coerceIn(0f, 1f))
-        if (next == current) return this
-        val updated = (positions[preset] ?: emptyMap()).toMutableMap()
-        if (next.x == base.x && next.y == base.y) updated.remove(id) else updated[id] = next
-        val all = positions.toMutableMap()
-        if (updated.isEmpty()) all.remove(preset) else all[preset] = updated
-        return copy(positions = all)
-    }
-
-    fun writeTo(obj: JSONObject) {
-        obj.put("preset", preset.prefName)
-        if (positions.isNotEmpty()) {
-            val posObj = JSONObject()
-            for ((p, map) in positions) {
-                if (map.isEmpty()) continue
-                val pObj = JSONObject()
-                for ((id, pt) in map) {
-                    pObj.put(id, JSONArray().put(pt.x.toDouble()).put(pt.y.toDouble()))
-                }
-                posObj.put(p.prefName, pObj)
-            }
-            if (posObj.length() > 0) obj.put("positions", posObj)
-        }
-    }
-
-    companion object {
-        fun fromJson(preset: TouchPreset, raw: JSONObject?): PresetLayout {
-            if (raw == null) return PresetLayout(preset)
-            val map = mutableMapOf<TouchPreset, Map<String, PointNorm>>()
-            for (type in TouchPreset.entries) {
-                val saved = raw.optJSONObject(type.prefName) ?: continue
-                val entries = mutableMapOf<String, PointNorm>()
-                for (btn in type.buttons) {
-                    val arr = saved.optJSONArray(btn.id) ?: continue
-                    if (arr.length() != 2) continue
-                    val x = arr.optDouble(0).toFloat()
-                    val y = arr.optDouble(1).toFloat()
-                    if (x.isFinite() && y.isFinite()) {
-                        val pt = PointNorm(x.coerceIn(0f, 1f), y.coerceIn(0f, 1f))
-                        if (pt.x != btn.x || pt.y != btn.y) entries[btn.id] = pt
-                    }
-                }
-                if (entries.isNotEmpty()) map[type] = entries
-            }
-            return PresetLayout(preset, map)
-        }
-    }
-}
-
 data class ContainerProfile(
     val inputMode: InputMode = InputMode.DIRECT,
     val pointer: SurfaceMode = SurfaceMode.TOUCH,
     val pointerSpeed: Float = 1.0f,
     val fadeDelay: Int = 5,
-    val shortcuts: List<String> = InputSpec.defaultShortcuts,
     val customKeys: List<OverlayKey> = emptyList(),
-    val bindings: Map<String, List<String>> = emptyMap(),
-    val buttonEdits: Map<String, ButtonEdit> = emptyMap(),
     val pluginConfig: Map<String, Map<String, Int>> = emptyMap(),
     val recordHistory: Boolean = true,
     val confirmExit: Boolean = false,
-    val showTitle: Boolean = true,
     val direction: ScreenDirection = ScreenDirection.AUTO,
     val mouseBarVisible: Boolean = true,
-    val pluginButtonsVisible: Boolean = false,
-    val pluginButtonPositions: Map<String, PointNorm> = emptyMap(),
-    val hiddenPluginButtons: Set<String> = emptySet(),
-    val layout: PresetLayout? = null,
+    val autoMapEngineButtons: Boolean = true,
     val opacity: Float = 0.72f,
     val buttonScale: Float = 1f,
 ) {
@@ -517,10 +359,7 @@ data class ContainerProfile(
         put("pointer", pointer.prefName)
         put("pointerSpeed", pointerSpeed.toDouble())
         put("fadeDelay", fadeDelay)
-        put("shortcuts", JSONArray(shortcuts))
         if (customKeys.isNotEmpty()) put("customKeys", JSONArray().apply { customKeys.forEach { put(it.toJson()) } })
-        if (bindings.isNotEmpty()) put("bindings", JSONObject().apply { bindings.forEach { (k, v) -> put(k, JSONArray(v)) } })
-        if (buttonEdits.isNotEmpty()) put("buttonEdits", JSONObject().apply { buttonEdits.forEach { (k, v) -> put(k, v.toJson()) } })
         if (pluginConfig.isNotEmpty()) put("pluginConfig", JSONObject().apply {
             pluginConfig.forEach { (p, map) ->
                 if (map.isNotEmpty()) put(p, JSONObject().apply { map.forEach { (id, v) -> put(id, v) } })
@@ -528,37 +367,21 @@ data class ContainerProfile(
         })
         put("recordHistory", recordHistory)
         put("confirmExit", confirmExit)
-        put("showTitle", showTitle)
         put("direction", direction.prefName)
         if (!mouseBarVisible) put("mouseBarVisible", false)
-        if (pluginButtonsVisible) put("pluginButtonsVisible", true)
-        if (pluginButtonPositions.isNotEmpty()) {
-            put("pluginButtonPositions", JSONObject().apply {
-                pluginButtonPositions.forEach { (k, pt) ->
-                    put(k, JSONArray().put(pt.x.toDouble()).put(pt.y.toDouble()))
-                }
-            })
-        }
-        if (hiddenPluginButtons.isNotEmpty()) put("hiddenPluginButtons", JSONArray(hiddenPluginButtons.toList()))
-        layout?.writeTo(this)
+        if (!autoMapEngineButtons) put("autoMapEngineButtons", false)
         put("opacity", opacity.toDouble())
         put("buttonScale", buttonScale.toDouble())
     }
 
     companion object {
-        val fadeDelays = listOf(0, 3, 5, 10)
-
         fun fromJson(obj: JSONObject?): ContainerProfile {
             if (obj == null) return ContainerProfile()
             fun num(key: String, def: Float, min: Float, max: Float): Float {
                 val d = obj.optDouble(key, Double.NaN)
                 return if (d.isFinite()) d.toFloat().coerceIn(min, max) else def
             }
-            val delay = obj.optInt("fadeDelay", 5).let { if (it in fadeDelays) it else 5 }
-            val preset = if (obj.has("preset")) {
-                val tp = TouchPreset.entries.firstOrNull { it.prefName == obj.optString("preset") }
-                tp?.let { PresetLayout.fromJson(it, obj.optJSONObject("positions")) }
-            } else null
+            val delay = obj.optInt("fadeDelay", 5).coerceIn(0, 30)
 
             val customKeys = obj.optJSONArray("customKeys")?.let { arr ->
                 val list = mutableListOf<OverlayKey>()
@@ -573,31 +396,6 @@ data class ContainerProfile(
                 }
                 if (ok) list else emptyList()
             } ?: emptyList()
-
-            val shortcuts = if (obj.has("shortcuts")) {
-                InputSpec.tryChord(obj.optJSONArray("shortcuts")) ?: emptyList()
-            } else InputSpec.defaultShortcuts
-
-            val bindings = mutableMapOf<String, List<String>>()
-            obj.optJSONObject("bindings")?.let { bObj ->
-                val keys = bObj.keys()
-                while (keys.hasNext() && bindings.size < InputSpec.MAX_BINDINGS) {
-                    val k = keys.next()
-                    if (!InputSpec.validKey(k)) continue
-                    InputSpec.tryChord(bObj.optJSONArray(k))?.let { bindings[k] = it }
-                }
-            }
-
-            val buttonEdits = mutableMapOf<String, ButtonEdit>()
-            obj.optJSONObject("buttonEdits")?.let { eObj ->
-                val keys = eObj.keys()
-                while (keys.hasNext()) {
-                    val k = keys.next()
-                    if (!ButtonId.isButton(k)) continue
-                    val edit = eObj.optJSONObject(k)?.let { ButtonEdit.fromJson(it) } ?: continue
-                    if (!edit.isDefault) buttonEdits[k] = edit
-                }
-            }
 
             val pluginConfig = mutableMapOf<String, Map<String, Int>>()
             obj.optJSONObject("pluginConfig")?.let { cObj ->
@@ -619,50 +417,20 @@ data class ContainerProfile(
                 }
             }
 
-            val pluginButtonPositions = mutableMapOf<String, PointNorm>()
-            obj.optJSONObject("pluginButtonPositions")?.let { posObj ->
-                val pKeys = posObj.keys()
-                while (pKeys.hasNext()) {
-                    val k = pKeys.next()
-                    val arr = posObj.optJSONArray(k) ?: continue
-                    if (arr.length() != 2) continue
-                    val x = arr.optDouble(0).toFloat()
-                    val y = arr.optDouble(1).toFloat()
-                    if (x.isFinite() && y.isFinite()) {
-                        pluginButtonPositions[k] = PointNorm(x.coerceIn(0f, 1f), y.coerceIn(0f, 1f))
-                    }
-                }
-            }
-
-            val hiddenPluginButtons = mutableSetOf<String>()
-            obj.optJSONArray("hiddenPluginButtons")?.let { arr ->
-                for (i in 0 until arr.length()) {
-                    val s = arr.optString(i, "")
-                    if (s.isNotEmpty()) hiddenPluginButtons.add(s)
-                }
-            }
-
             return ContainerProfile(
                 inputMode = InputMode.fromName(obj.optString("inputMode", "")),
                 pointer = SurfaceMode.fromName(obj.optString("pointer", "")),
                 pointerSpeed = num("pointerSpeed", 1f, 0.5f, 2.5f),
                 fadeDelay = delay,
-                shortcuts = shortcuts,
                 customKeys = customKeys,
-                bindings = bindings,
-                buttonEdits = buttonEdits,
                 pluginConfig = pluginConfig,
                 recordHistory = if (obj.has("recordHistory")) obj.optBoolean("recordHistory", true) else true,
                 confirmExit = obj.optBoolean("confirmExit", false),
-                showTitle = if (obj.has("showTitle")) obj.optBoolean("showTitle", true) else true,
                 direction = ScreenDirection.fromName(obj.optString("direction", "")),
                 mouseBarVisible = if (obj.has("mouseBarVisible")) obj.optBoolean("mouseBarVisible", true) else true,
-                pluginButtonsVisible = obj.optBoolean("pluginButtonsVisible", false),
-                pluginButtonPositions = pluginButtonPositions,
-                hiddenPluginButtons = hiddenPluginButtons,
-                layout = preset,
+                autoMapEngineButtons = if (obj.has("autoMapEngineButtons")) obj.optBoolean("autoMapEngineButtons", true) else true,
                 opacity = num("opacity", 0.72f, 0.25f, 1f),
-                buttonScale = num("buttonScale", 1f, 0.65f, 1.4f),
+                buttonScale = num("buttonScale", 1f, 0.65f, 1.45f),
             )
         }
     }

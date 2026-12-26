@@ -1,20 +1,32 @@
 package dev.ocha;
 
-import android.app.Activity;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.res.Configuration;
 import android.content.res.Resources;
 import android.content.res.loader.ResourcesLoader;
 import android.content.res.loader.ResourcesProvider;
+import android.graphics.Color;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.ParcelFileDescriptor;
 import android.os.Process;
+import android.os.ResultReceiver;
 import android.system.Os;
 import android.util.Log;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.widget.FrameLayout;
+
+import androidx.activity.ComponentActivity;
+import androidx.activity.OnBackPressedCallback;
+
+import dev.ocha.ui.screens.PluginHostOverlay;
+import dev.ocha.ui.screens.PluginHostOverlayController;
 
 import dalvik.system.DexClassLoader;
 
@@ -29,7 +41,7 @@ import java.util.Properties;
 import java.util.regex.Pattern;
 
 /** Generic isolated Activity host for plugin-provided Android delegates. */
-public final class PluginHostActivity extends Activity {
+public final class PluginHostActivity extends ComponentActivity {
     private static final String TAG = "PluginHost";
     private static final Pattern ENGINE_ID = Pattern.compile("[a-z][a-z0-9_-]{0,59}");
     private static final Pattern CLASS_NAME = Pattern.compile("[A-Za-z_][A-Za-z0-9_.]*");
@@ -40,6 +52,12 @@ public final class PluginHostActivity extends Activity {
     private boolean killOnFinish;
     private String resourcesPackage;
     private Resources wrappedResources;
+    private FrameLayout rootContainer;
+    private FrameLayout delegateContainer;
+    private PluginHostOverlayController overlay;
+    private boolean hostContainersReady;
+    private boolean overlayAttached;
+    private boolean injectingSyntheticKey;
 
     private static File resolveBelowDir(File root, String relative) throws IOException {
         if (relative == null || relative.isEmpty() || relative.equals(".")) {
@@ -75,7 +93,7 @@ public final class PluginHostActivity extends Activity {
         if (!cacheDir.isDirectory() && !cacheDir.mkdirs()) {
             throw new IOException("无法创建插件缓存目录");
         }
-        File target = new File(cacheDir, engine + "-" + sourceSize + "-" + sourceMtime + ".dex");
+        File target = new File(cacheDir, engine + "-" + sourceDex.getName() + "-" + sourceSize + "-" + sourceMtime + ".dex");
         if (target.isFile() && target.length() == sourceSize && !target.canWrite()) {
             return target;
         }
@@ -94,7 +112,7 @@ public final class PluginHostActivity extends Activity {
         Os.chmod(target.getAbsolutePath(), 0444);
         File[] existing = cacheDir.listFiles();
         if (existing != null) {
-            String prefix = engine + "-";
+            String prefix = engine + "-" + sourceDex.getName() + "-";
             for (File f : existing) {
                 if (!f.equals(target) && f.getName().startsWith(prefix)) {
                     f.delete();
@@ -178,13 +196,127 @@ public final class PluginHostActivity extends Activity {
     }
 
     @Override
+    public void setContentView(int layoutResID) {
+        if (hostContainersReady && delegateContainer != null) {
+            delegateContainer.removeAllViews();
+            getLayoutInflater().inflate(layoutResID, delegateContainer, true);
+            keepOverlayOnTop();
+            return;
+        }
+        super.setContentView(layoutResID);
+    }
+
+    @Override
+    public void setContentView(View view) {
+        if (hostContainersReady && delegateContainer != null) {
+            delegateContainer.removeAllViews();
+            delegateContainer.addView(view, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            keepOverlayOnTop();
+            return;
+        }
+        super.setContentView(view);
+    }
+
+    @Override
+    public void setContentView(View view, ViewGroup.LayoutParams params) {
+        if (hostContainersReady && delegateContainer != null) {
+            delegateContainer.removeAllViews();
+            delegateContainer.addView(view, params);
+            keepOverlayOnTop();
+            return;
+        }
+        super.setContentView(view, params);
+    }
+
+    @Override
+    public void addContentView(View view, ViewGroup.LayoutParams params) {
+        if (hostContainersReady && delegateContainer != null) {
+            delegateContainer.addView(view, params);
+            keepOverlayOnTop();
+            return;
+        }
+        super.addContentView(view, params);
+    }
+
+    private void keepOverlayOnTop() {
+        if (rootContainer != null && rootContainer.getChildCount() > 1) {
+            rootContainer.getChildAt(rootContainer.getChildCount() - 1).bringToFront();
+        }
+    }
+
+    public void dispatchSyntheticKeyToDelegate(KeyEvent event) {
+        injectingSyntheticKey = true;
+        try {
+            if (delegateContainer == null || !delegateContainer.dispatchKeyEvent(event)) {
+                super.dispatchKeyEvent(event);
+            }
+        } finally {
+            injectingSyntheticKey = false;
+        }
+    }
+
+    private void ensureOverlayAttached() {
+        if (overlayAttached || isFinishing() || isDestroyed() || rootContainer == null || delegateContainer == null) {
+            return;
+        }
+        overlayAttached = true;
+        overlay = PluginHostOverlay.attach(this, rootContainer, delegateContainer);
+    }
+
+    public void finishFromOverlay(String profileJson) {
+        if (isFinishing() || isDestroyed()) return;
+        Intent data = new Intent();
+        if (profileJson != null) data.putExtra("profile_json", profileJson);
+        setResult(RESULT_OK, data);
+        finish();
+    }
+
+    @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         WindowManager.LayoutParams lp = getWindow().getAttributes();
+        lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
         lp.rotationAnimation = WindowManager.LayoutParams.ROTATION_ANIMATION_CROSSFADE;
         getWindow().setAttributes(lp);
         overrideActivityTransition(OVERRIDE_TRANSITION_OPEN, 0, 0);
         overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0);
+
+        rootContainer = new FrameLayout(this);
+        rootContainer.setBackgroundColor(Color.BLACK);
+        delegateContainer = new FrameLayout(this);
+        rootContainer.addView(delegateContainer, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        super.setContentView(rootContainer);
+        hostContainersReady = true;
+
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                ensureOverlayAttached();
+                if (overlay != null) {
+                    overlay.onBackPressed();
+                } else {
+                    finishFromOverlay(null);
+                }
+            }
+        });
+
+        // Wrap incoming frame ResultReceiver so Jetpack Compose HUD initializes AFTER Unity renders
+        // frame 1 instead of blocking the critical cold-start path in onCreate().
+        final ResultReceiver origFrame = getIntent().getParcelableExtra("frame", ResultReceiver.class);
+        getIntent().putExtra("frame", new ResultReceiver(new Handler(Looper.getMainLooper())) {
+            @Override
+            protected void onReceiveResult(int resultCode, Bundle resultData) {
+                if (resultCode == 1) {
+                    ensureOverlayAttached();
+                }
+                if (origFrame != null) {
+                    origFrame.send(resultCode, resultData);
+                }
+            }
+        });
+
         try {
             String engine = getIntent().getStringExtra("engine");
             if (engine == null || !ENGINE_ID.matcher(engine).matches()) {
@@ -220,9 +352,17 @@ public final class PluginHostActivity extends Activity {
                 attachResources(resolveBelowDir(pluginDir, resRel));
                 wrappedResources = null;
             }
-            File dex = stageReadOnlyDex(engine, resolveBelowDir(pluginDir, dexRel));
+            StringBuilder dexPaths = new StringBuilder();
+            for (String part : dexRel.split(",")) {
+                String trimmed = part.trim();
+                if (trimmed.isEmpty()) continue;
+                File staged = stageReadOnlyDex(engine, resolveBelowDir(pluginDir, trimmed));
+                if (dexPaths.length() > 0) dexPaths.append(File.pathSeparatorChar);
+                dexPaths.append(staged.getAbsolutePath());
+            }
+            if (dexPaths.length() == 0) throw new IOException("缺少插件 DEX");
             DexClassLoader loader = new DexClassLoader(
-                    dex.getAbsolutePath(), null, nativeDir.getAbsolutePath(), getClassLoader());
+                    dexPaths.toString(), null, nativeDir.getAbsolutePath(), getClassLoader());
             Class<?> target = loader.loadClass(className);
             Object instance = target.getDeclaredConstructor().newInstance();
             if (!(instance instanceof PluginActivityDelegate created)) {
@@ -230,6 +370,8 @@ public final class PluginHostActivity extends Activity {
             }
             delegate = created;
             delegate.onCreate(this, pluginDir, savedInstanceState);
+            // Fallback in case a delegate never sends frame=1.
+            rootContainer.postDelayed(this::ensureOverlayAttached, 2500);
         } catch (Throwable error) {
             fail(error);
         }
@@ -284,13 +426,32 @@ public final class PluginHostActivity extends Activity {
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
+        if (injectingSyntheticKey) {
+            return super.dispatchKeyEvent(event);
+        }
+        if (event.getKeyCode() == KeyEvent.KEYCODE_BACK) {
+            if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) {
+                ensureOverlayAttached();
+                if (overlay != null) overlay.onBackPressed();
+                else finishFromOverlay(null);
+            }
+            return true;
+        }
+        if (overlay != null && overlay.onPhysicalKeyEvent(event)) {
+            return true;
+        }
         return (delegate != null && delegate.dispatchKeyEvent(event)) || super.dispatchKeyEvent(event);
     }
 
+    @SuppressWarnings("deprecation")
     @Override
     public void onBackPressed() {
-        if (delegate != null) delegate.onBackPressed();
-        else super.onBackPressed();
+        ensureOverlayAttached();
+        if (overlay != null) {
+            overlay.onBackPressed();
+        } else {
+            super.onBackPressed();
+        }
     }
 
     @Override

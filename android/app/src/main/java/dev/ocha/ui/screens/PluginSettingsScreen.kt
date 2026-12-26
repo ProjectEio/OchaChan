@@ -31,8 +31,6 @@ import dev.ocha.core.OchaStore
 import dev.ocha.core.PluginKind
 import dev.ocha.ui.components.CoverArtwork
 import dev.ocha.ui.kit.OchaBackButton
-import dev.ocha.ui.kit.OchaButton
-import dev.ocha.ui.kit.OchaButtonStyle
 import dev.ocha.ui.kit.OchaCapsule
 import dev.ocha.ui.kit.OchaCompactTitleScaffold
 import dev.ocha.ui.kit.OchaDialog

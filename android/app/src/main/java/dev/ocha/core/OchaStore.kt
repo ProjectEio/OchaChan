@@ -10,7 +10,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import dev.ocha.NativeBridge
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -30,7 +29,6 @@ private class PluginScope(val exceptions: MutableSet<String>, val includeNew: Bo
 class OchaStore(val context: Context) {
     companion object {
         const val PREFS_NAME = "ocha.prefs"
-        private const val LEGACY_PREFS = "FlutterSharedPreferences"
         private const val KEY_UI = "ocha.ui.v1"
         private const val KEY_MIRROR = "ocha.mirror"
         private const val KEY_BUILTIN = "ocha.builtin.installed"
@@ -86,8 +84,6 @@ class OchaStore(val context: Context) {
         private set
     var customCoverUrl by mutableStateOf("")
         private set
-    var touchLayout by mutableStateOf(PresetLayout())
-        private set
     var backgroundPath by mutableStateOf<String?>(null)
         private set
     var backgroundType by mutableStateOf<OchaBackgroundType?>(null)
@@ -107,7 +103,6 @@ class OchaStore(val context: Context) {
     private val globalPluginConfig = mutableMapOf<String, MutableMap<Int, Int>>()
 
     init {
-        migrateLegacyPrefsIfNeeded()
         preferredMirror = prefs.getString(KEY_MIRROR, null)?.takeIf { it.isNotEmpty() }
         updates.preferredMirror = preferredMirror
         themeMode = ThemeMode.fromName(prefs.getString(KEY_THEME_MODE, null))
@@ -118,17 +113,6 @@ class OchaStore(val context: Context) {
         prefs.getString(KEY_UI, null)?.let { raw ->
             runCatching { restore(JSONObject(raw)) }
         }
-    }
-
-    private fun migrateLegacyPrefsIfNeeded() {
-        if (prefs.contains(KEY_UI) || prefs.contains(KEY_BUILTIN)) return
-        val legacy = context.getSharedPreferences(LEGACY_PREFS, Context.MODE_PRIVATE)
-        if (legacy.all.isEmpty()) return
-        val edit = prefs.edit()
-        legacy.getString("flutter.$KEY_UI", null)?.let { edit.putString(KEY_UI, it) }
-        legacy.getString("flutter.$KEY_MIRROR", null)?.let { edit.putString(KEY_MIRROR, it) }
-        if (legacy.contains("flutter.$KEY_BUILTIN")) edit.putBoolean(KEY_BUILTIN, legacy.getBoolean("flutter.$KEY_BUILTIN", false))
-        edit.apply()
     }
 
     private fun restore(state: JSONObject) {
@@ -169,8 +153,6 @@ class OchaStore(val context: Context) {
         if (bgOp.isFinite()) backgroundOpacity = bgOp.toFloat().coerceIn(0.1f, 1f)
         val bgBlur = state.optDouble("backgroundBlur", Double.NaN)
         if (bgBlur.isFinite()) backgroundBlur = bgBlur.toFloat().coerceIn(0f, 40f)
-        val preset = TouchPreset.fromName(state.optString("preset", ""))
-        touchLayout = PresetLayout.fromJson(preset, state.optJSONObject("positions"))
 
         state.optJSONObject("globalPluginConfig")?.let { cfg ->
             val pKeys = cfg.keys()
@@ -256,7 +238,6 @@ class OchaStore(val context: Context) {
             }
             put("backgroundOpacity", backgroundOpacity.toDouble())
             put("backgroundBlur", backgroundBlur.toDouble())
-            touchLayout.writeTo(this)
         }
         pendingSave = false
         prefs.edit().putString(KEY_UI, state.toString()).apply()
@@ -631,23 +612,6 @@ class OchaStore(val context: Context) {
         save(bumpVersion = false)
     }
 
-    fun setGlobalPluginConfigBatch(pluginIds: Collection<String>, id: Int, value: Int) {
-        if (id <= 0 || pluginIds.isEmpty()) return
-        var changed = false
-        for (pid in pluginIds) {
-            if (!validPluginId(pid)) continue
-            val map = globalPluginConfig.getOrPut(pid) { mutableMapOf() }
-            if (map[id] != value) {
-                map[id] = value
-                changed = true
-            }
-        }
-        if (changed) {
-            pluginRevision++
-            save(bumpVersion = false)
-        }
-    }
-
     fun clearGlobalPluginConfig(pluginId: String) {
         if (globalPluginConfig.remove(pluginId) != null) {
             pluginRevision++
@@ -662,18 +626,6 @@ class OchaStore(val context: Context) {
         val next = transform(cur.profile)
         if (next == cur.profile) return
         containers[idx] = cur.copy(profile = next)
-        save()
-    }
-
-    fun setContainerPluginConfig(item: OchaContainer, pluginId: String, id: Int, value: Int) {
-        val idx = containers.indexOfFirst { it.id == item.id }
-        if (idx < 0) return
-        val cur = containers[idx]
-        val nextPluginCfg = cur.profile.pluginConfig.toMutableMap()
-        val inner = (nextPluginCfg[pluginId] ?: emptyMap()).toMutableMap()
-        inner[id.toString()] = value
-        nextPluginCfg[pluginId] = inner
-        containers[idx] = cur.copy(profile = cur.profile.copy(pluginConfig = nextPluginCfg))
         save()
     }
 

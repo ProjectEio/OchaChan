@@ -33,7 +33,6 @@ data class GamePreview(
     val stamp: Long,
     val engineIds: List<String>,
     val engine: EngineHint?,
-    val uriString: String? = null,
     val encrypted: Boolean = false,
 )
 
@@ -41,7 +40,6 @@ data class ContainerStorageEntry(
     val path: String,
     val isDirectory: Boolean,
     val bytes: Long,
-    val modifiedMs: Long,
 )
 
 data class ContainerStorageSnapshot(
@@ -895,7 +893,7 @@ class Storage(
                 val f = p.toFile()
                 val sz = if (isDir) 0L else f.length()
                 if (isDir) dirs++ else { files++; bytes += sz }
-                entries.add(ContainerStorageEntry(rel, isDir, sz, f.lastModified()))
+                entries.add(ContainerStorageEntry(rel, isDir, sz))
             }
         }
         entries.sortWith(compareBy({ it.path }, { if (it.isDirectory) 0 else 1 }))

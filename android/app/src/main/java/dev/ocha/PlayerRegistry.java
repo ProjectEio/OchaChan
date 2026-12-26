@@ -11,18 +11,25 @@ import java.util.regex.Pattern;
 final class PlayerRegistry {
     private static final Pattern ID = Pattern.compile("[a-z][a-z0-9_-]{0,59}");
 
-    Intent launch(Context context, String game, String engine, String entry,
-                  ResultReceiver frame) throws IOException {
-        if (context != null && engine != null && ID.matcher(engine).matches()) {
+    boolean hasDelegate(Context context, String engine) {
+        if (context == null || engine == null || !ID.matcher(engine).matches()) return false;
+        try {
             File home = context.getFilesDir().getCanonicalFile();
             File descriptor = new File(home, "code/plugins/" + engine + "/android/player.properties");
-            if (descriptor.isFile() && descriptor.equals(descriptor.getCanonicalFile())) {
-                return new Intent().setClassName(context, "dev.ocha.PluginHostActivity")
-                        .putExtra("game", game)
-                        .putExtra("engine", engine)
-                        .putExtra("entry", entry)
-                        .putExtra("frame", frame);
-            }
+            return descriptor.isFile() && descriptor.equals(descriptor.getCanonicalFile());
+        } catch (IOException ignored) {
+            return false;
+        }
+    }
+
+    Intent launch(Context context, String game, String engine, String entry,
+                  ResultReceiver frame) throws IOException {
+        if (hasDelegate(context, engine)) {
+            return new Intent().setClassName(context, "dev.ocha.PluginHostActivity")
+                    .putExtra("game", game)
+                    .putExtra("engine", engine)
+                    .putExtra("entry", entry)
+                    .putExtra("frame", frame);
         }
         throw new IOException("当前应用没有对应的播放器");
     }

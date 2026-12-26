@@ -32,7 +32,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private var pendingCallback: ((Uri) -> Unit)? = null
-    private var pendingPlayerCallback: ((Result<Unit>) -> Unit)? = null
+    private var pendingPlayerCallback: ((Result<Unit>, String?) -> Unit)? = null
+    private var pendingPlayerGameId: String? = null
     private val players = PlayerRegistry()
     var inRuntimeOrientation: Boolean = false
 
@@ -65,29 +66,57 @@ class MainActivity : ComponentActivity() {
         inRuntimeOrientation = false
         restoreLauncherOrientation()
         val cb = pendingPlayerCallback
+        val gameId = pendingPlayerGameId
         pendingPlayerCallback = null
+        pendingPlayerGameId = null
         if (cb == null) return@registerForActivityResult
+        var profileJson = result.data?.getStringExtra("profile_json")
+        if (gameId != null) {
+            val backup = java.io.File(filesDir, "player-profile-$gameId.json")
+            if (backup.isFile) {
+                if (profileJson.isNullOrEmpty()) {
+                    profileJson = runCatching { backup.readText(Charsets.UTF_8) }.getOrNull()
+                }
+                runCatching { backup.delete() }
+            }
+        }
         if (result.resultCode == RESULT_OK) {
-            cb(Result.success(Unit))
+            cb(Result.success(Unit), profileJson)
         } else {
             val detail = result.data?.getStringExtra("error") ?: "游戏中断，请检查资源和容器日志"
-            cb(Result.failure(IllegalStateException(detail)))
+            cb(Result.failure(IllegalStateException(detail)), profileJson)
         }
     }
 
-    fun launchPlayer(game: String, engine: String, entry: String, onFinished: (Result<Unit>) -> Unit) {
+    fun hasPlayerDelegate(engine: String): Boolean = players.hasDelegate(this, engine)
+
+    fun launchPlayer(
+        game: String,
+        engine: String,
+        entry: String,
+        profileJson: String? = null,
+        accentId: String? = null,
+        glassEnabled: Boolean = true,
+        onFinished: (Result<Unit>, String?) -> Unit,
+    ) {
         if (pendingPlayerCallback != null) {
-            onFinished(Result.failure(IllegalStateException("已有游戏在运行")))
+            onFinished(Result.failure(IllegalStateException("已有游戏在运行")), null)
             return
         }
         try {
             val receiver = android.os.ResultReceiver(android.os.Handler(mainLooper))
-            val intent = players.launch(this, game, engine, entry, receiver)
+            val intent = players.launch(this, game, engine, entry, receiver).apply {
+                if (profileJson != null) putExtra("profile_json", profileJson)
+                if (accentId != null) putExtra("accent_id", accentId)
+                putExtra("glass_enabled", glassEnabled)
+            }
             pendingPlayerCallback = onFinished
+            pendingPlayerGameId = game
             playerLauncher.launch(intent)
         } catch (e: Exception) {
             pendingPlayerCallback = null
-            onFinished(Result.failure(e))
+            pendingPlayerGameId = null
+            onFinished(Result.failure(e), null)
         }
     }
 

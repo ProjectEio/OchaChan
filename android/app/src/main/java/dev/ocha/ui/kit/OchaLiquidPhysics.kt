@@ -46,7 +46,6 @@ internal suspend fun PointerInputScope.inspectDragGestures(
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
         onDragStart(down)
-        var lastChange = down
         while (true) {
             val event = awaitPointerEvent()
             val change = event.changes.firstOrNull { it.id == down.id }
@@ -62,10 +61,7 @@ internal suspend fun PointerInputScope.inspectDragGestures(
             if (delta != Offset.Zero) {
                 onDrag(change, delta)
             }
-            lastChange = change
         }
-        @Suppress("UNUSED_VARIABLE")
-        val unused = lastChange
     }
 }
 

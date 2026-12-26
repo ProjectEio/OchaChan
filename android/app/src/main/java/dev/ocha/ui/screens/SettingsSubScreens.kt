@@ -52,7 +52,6 @@ import dev.ocha.core.Updates
 import dev.ocha.core.parseCoverUrl
 import dev.ocha.ui.OchaPickers
 import dev.ocha.ui.components.OchaGlyph
-import dev.ocha.ui.components.StatusPill
 import dev.ocha.ui.components.formatBytes
 import dev.ocha.ui.components.rememberBlurredFileBitmap
 import dev.ocha.ui.kit.OchaBackButton
@@ -70,8 +69,6 @@ import dev.ocha.ui.kit.OchaListRow
 import dev.ocha.ui.kit.OchaListSection
 import dev.ocha.ui.kit.OchaProgressBar
 import dev.ocha.ui.kit.OchaRoundedRectangle
-import dev.ocha.ui.kit.OchaSegmentedControl
-import dev.ocha.ui.kit.OchaSwitch
 import dev.ocha.ui.kit.OchaText
 import dev.ocha.ui.kit.OchaTextField
 import dev.ocha.ui.kit.OchaTheme

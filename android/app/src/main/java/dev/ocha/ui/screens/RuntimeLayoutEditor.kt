@@ -13,7 +13,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -38,9 +39,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,12 +59,11 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -77,18 +81,19 @@ import dev.ocha.NativeBridge
 import dev.ocha.core.InputSpec
 import dev.ocha.core.OverlayKey
 import dev.ocha.core.PadDirection
-import dev.ocha.core.TouchPreset
+import dev.ocha.ui.kit.LocalOchaColorScheme
+import dev.ocha.ui.kit.LocalOchaGlass
 import dev.ocha.ui.kit.OchaCapsule
+import dev.ocha.ui.kit.OchaColorScheme
 import dev.ocha.ui.kit.OchaGlassSlider
 import dev.ocha.ui.kit.OchaIcon
 import dev.ocha.ui.kit.OchaRoundedRectangle
-import dev.ocha.ui.kit.OchaSegmentedControl
 import dev.ocha.ui.kit.OchaSwitch
 import dev.ocha.ui.kit.OchaText
-import dev.ocha.ui.kit.OchaTextField
 import dev.ocha.ui.kit.OchaTheme
 import dev.ocha.ui.kit.ochaPressScale
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -96,16 +101,23 @@ internal const val CODE_MOUSE_LEFT = "MouseLeft"
 internal const val CODE_MOUSE_RIGHT = "MouseRight"
 internal const val CODE_MOUSE_MIDDLE = "MouseMiddle"
 
+internal fun isMouseCode(code: String): Boolean =
+    code == CODE_MOUSE_LEFT || code == CODE_MOUSE_RIGHT || code == CODE_MOUSE_MIDDLE
+
+internal fun List<OverlayKey>.hasCustomMouseKey(): Boolean = any { k ->
+    !k.hidden && (k.keys.any(::isMouseCode) || k.directions.values.flatten().any(::isMouseCode))
+}
+
 internal data class KeyOption(val code: String, val label: String)
 
 internal object InputCatalog {
-    val mouseKeys = listOf(
+    val mouse: List<KeyOption> = listOf(
         KeyOption(CODE_MOUSE_LEFT, "左键"),
         KeyOption(CODE_MOUSE_MIDDLE, "中键"),
         KeyOption(CODE_MOUSE_RIGHT, "右键"),
     )
 
-    val gamepadKeys = listOf(
+    val gamepad: List<KeyOption> = listOf(
         KeyOption("GamepadA", "A"),
         KeyOption("GamepadB", "B"),
         KeyOption("GamepadX", "X"),
@@ -118,28 +130,25 @@ internal object InputCatalog {
         KeyOption("GamepadR3", "R3"),
         KeyOption("GamepadStart", "Start"),
         KeyOption("GamepadSelect", "Select"),
-        KeyOption("GamepadUp", "十字上"),
-        KeyOption("GamepadDown", "十字下"),
-        KeyOption("GamepadLeft", "十字左"),
-        KeyOption("GamepadRight", "十字右"),
+        KeyOption("GamepadUp", "↑"),
+        KeyOption("GamepadDown", "↓"),
+        KeyOption("GamepadLeft", "←"),
+        KeyOption("GamepadRight", "→"),
     )
 
-    val keyboardKeys = listOf(
+    val keyboard: List<KeyOption> = listOf(
         KeyOption("Enter", "Enter"),
         KeyOption("Space", "Space"),
         KeyOption("Escape", "Esc"),
         KeyOption("Tab", "Tab"),
+        KeyOption("Backspace", "Bksp"),
         KeyOption("ControlLeft", "Ctrl"),
         KeyOption("ShiftLeft", "Shift"),
         KeyOption("AltLeft", "Alt"),
-        KeyOption("Backspace", "退格"),
-        KeyOption("Delete", "Del"),
         KeyOption("ArrowUp", "↑"),
         KeyOption("ArrowDown", "↓"),
         KeyOption("ArrowLeft", "←"),
         KeyOption("ArrowRight", "→"),
-        KeyOption("PageUp", "PgUp"),
-        KeyOption("PageDown", "PgDn"),
         KeyOption("KeyW", "W"),
         KeyOption("KeyA", "A"),
         KeyOption("KeyS", "S"),
@@ -147,61 +156,204 @@ internal object InputCatalog {
         KeyOption("KeyZ", "Z"),
         KeyOption("KeyX", "X"),
         KeyOption("KeyC", "C"),
-        KeyOption("KeyE", "E"),
         KeyOption("KeyQ", "Q"),
+        KeyOption("KeyE", "E"),
         KeyOption("KeyR", "R"),
         KeyOption("KeyF", "F"),
-        KeyOption("KeyH", "H"),
+        KeyOption("KeyI", "I"),
+        KeyOption("KeyJ", "J"),
+        KeyOption("KeyK", "K"),
         KeyOption("KeyL", "L"),
-        KeyOption("KeyM", "M"),
-        KeyOption("F1", "F1"),
-        KeyOption("F2", "F2"),
-        KeyOption("F5", "F5"),
-        KeyOption("F9", "F9"),
-        KeyOption("F10", "F10"),
         KeyOption("Digit1", "1"),
         KeyOption("Digit2", "2"),
         KeyOption("Digit3", "3"),
         KeyOption("Digit4", "4"),
+        KeyOption("Digit5", "5"),
+        KeyOption("Digit6", "6"),
+        KeyOption("Digit7", "7"),
+        KeyOption("Digit8", "8"),
+        KeyOption("Digit9", "9"),
+        KeyOption("Digit0", "0"),
+        KeyOption("F1", "F1"),
+        KeyOption("F2", "F2"),
+        KeyOption("F3", "F3"),
+        KeyOption("F4", "F4"),
+        KeyOption("F5", "F5"),
+        KeyOption("F6", "F6"),
+        KeyOption("F7", "F7"),
+        KeyOption("F8", "F8"),
+        KeyOption("F9", "F9"),
+        KeyOption("F10", "F10"),
+        KeyOption("F11", "F11"),
+        KeyOption("F12", "F12"),
+        KeyOption("PageUp", "PgUp"),
+        KeyOption("PageDown", "PgDn"),
     )
 
-    private val labelMap: Map<String, String> = (mouseKeys + gamepadKeys + keyboardKeys)
-        .associate { it.code to it.label }
+    private val labelMap: Map<String, String> = (mouse + gamepad + keyboard).associate { it.code to it.label }
 
     fun displayLabel(code: String, actions: Map<String, NativeBridge.PluginAction> = emptyMap()): String {
-        actions[code]?.let { return it.label }
-        labelMap[code]?.let { return it }
-        return code
-            .removePrefix("Key")
-            .removePrefix("Digit")
-            .removePrefix("Gamepad")
-            .ifEmpty { code }
+        if (code.startsWith("action:")) {
+            actions[code]?.let { return it.label }
+            val id = code.substringAfterLast(':').toIntOrNull()
+            val match = actions.values.firstOrNull { it.id == id }
+            if (match != null) return match.label
+        }
+        return labelMap[code] ?: code.removePrefix("Key").removePrefix("Digit").removePrefix("Gamepad")
     }
 
-    fun fullGamepadPreset(): List<OverlayKey> = listOf(
-        OverlayKey.stick("stick_left", "gamepad", "摇杆", 0.06f, 0.72f, 126f),
-        OverlayKey.round("gp_y", listOf("GamepadY"), "Y", 0.84f, 0.50f, 48f),
-        OverlayKey.round("gp_x", listOf("GamepadX"), "X", 0.76f, 0.66f, 48f),
-        OverlayKey.round("gp_b", listOf("GamepadB"), "B", 0.92f, 0.66f, 48f),
-        OverlayKey.round("gp_a", listOf("GamepadA"), "A", 0.84f, 0.82f, 54f),
-        OverlayKey.bar("gp_l1", listOf("GamepadL1"), "L1", 0.05f, 0.14f, 62f),
-        OverlayKey.bar("gp_l2", listOf("GamepadL2"), "L2", 0.16f, 0.14f, 62f),
-        OverlayKey.bar("gp_r2", listOf("GamepadR2"), "R2", 0.84f, 0.14f, 62f),
-        OverlayKey.bar("gp_r1", listOf("GamepadR1"), "R1", 0.95f, 0.14f, 62f),
-        OverlayKey.bar("gp_sel", listOf("GamepadSelect"), "Select", 0.42f, 0.90f, 66f),
-        OverlayKey.bar("gp_sta", listOf("GamepadStart"), "Start", 0.58f, 0.90f, 66f),
-    )
+    fun shortLabelForCodes(codes: List<String>, actions: Map<String, NativeBridge.PluginAction> = emptyMap()): String {
+        if (codes.isEmpty()) return "空"
+        return codes.joinToString("+") { displayLabel(it, actions) }.take(InputSpec.MAX_LABEL)
+    }
 
-    fun desktopMousePreset(): List<OverlayKey> = listOf(
-        OverlayKey.stick("stick_wasd", "wasd", "WASD", 0.06f, 0.72f, 124f),
-        OverlayKey.bar("m_left", listOf(CODE_MOUSE_LEFT), "左键", 0.76f, 0.84f, 66f),
-        OverlayKey.bar("m_mid", listOf(CODE_MOUSE_MIDDLE), "中键", 0.86f, 0.84f, 56f),
-        OverlayKey.bar("m_right", listOf(CODE_MOUSE_RIGHT), "右键", 0.95f, 0.84f, 66f),
-        OverlayKey.bar("k_shift", listOf("ShiftLeft"), "Shift", 0.76f, 0.66f, 64f),
-        OverlayKey.bar("k_ctrl", listOf("ControlLeft"), "Ctrl", 0.86f, 0.66f, 58f),
-        OverlayKey.bar("k_space", listOf("Space"), "Space", 0.95f, 0.66f, 68f),
-        OverlayKey.bar("k_esc", listOf("Escape"), "Esc", 0.06f, 0.14f, 58f),
-    )
+    fun padDefaults(mode: String): Map<String, List<String>> =
+        PadDirection.entries.associate { it.prefName to listOf(it.code(mode)) }
+
+    fun resolvePadDirections(key: OverlayKey): Map<String, List<String>> {
+        val base = padDefaults(key.pad ?: "arrows")
+        return if (key.pad == "custom" && key.directions.isNotEmpty()) base + key.directions else base
+    }
+
+    /**
+     * Automatically maps engine-registered buttons (ocha_button / ControlKind.BUTTON) or registered
+     * engine input actions (ocha_input / panel.actions) into an ergonomic ready-to-play layout:
+     * - Groups directional actions (up/down/left/right) into a single 8-way directional stick
+     * - Places classic face buttons (A/B/X/Y) in a thumb diamond when paired with a stick
+     * - Places Start/Select at bottom-center and QuickSave/QuickLoad at top-right
+     * - Wraps remaining engine buttons neatly in 1–2 balanced bottom rows (max 5 per row)
+     * Uses canonical `action:<plugin>:<id>` targets so saved layouts persist cleanly.
+     */
+    fun autoMapEngineButtons(panel: NativeBridge.PluginPanel?): List<OverlayKey> {
+        if (panel == null) return emptyList()
+        data class Spec(val id: Int, val target: String, val label: String)
+
+        val buttonItems = panel.items
+            .filter { it.kind == NativeBridge.ControlKind.BUTTON && it.id > 0 && it.label.isNotBlank() }
+            .map { Spec(it.id, "action:${panel.plugin}:${it.id}", it.label) }
+        val specs = if (buttonItems.isNotEmpty()) {
+            buttonItems
+        } else {
+            panel.actions.values
+                .filter { it.id > 0 && it.label.isNotBlank() }
+                .sortedBy { it.id }
+                .map { Spec(it.id, it.target, it.label) }
+        }
+        if (specs.isEmpty()) return emptyList()
+
+        val result = mutableListOf<OverlayKey>()
+        val consumedIds = mutableSetOf<Int>()
+
+        // 1. Directional pad grouping (OCHA_ACT_UP=12, DOWN=13, LEFT=14, RIGHT=15 or labels 上/下/左/右)
+        val up = specs.firstOrNull { it.id == 12 || it.label == "上" }
+        val down = specs.firstOrNull { it.id == 13 || it.label == "下" }
+        val left = specs.firstOrNull { it.id == 14 || it.label == "左" }
+        val right = specs.firstOrNull { it.id == 15 || it.label == "右" }
+        val hasDpad = up != null && down != null && left != null && right != null
+        if (up != null && down != null && left != null && right != null) {
+            consumedIds += listOf(up.id, down.id, left.id, right.id)
+            result += OverlayKey.stick(
+                id = "eng_stick",
+                pad = "custom",
+                label = "方向",
+                x = 0.06f,
+                y = 0.80f,
+                diameter = 126f,
+                directions = mapOf(
+                    "up" to listOf(up.target),
+                    "down" to listOf(down.target),
+                    "left" to listOf(left.target),
+                    "right" to listOf(right.target),
+                ),
+            )
+        }
+
+        // 2. Face buttons diamond when D-pad is present (retro / gamepad engines)
+        if (hasDpad) {
+            val btnA = specs.firstOrNull { it.id !in consumedIds && (it.label.equals("A", true) || it.id == 1) }
+            val btnB = specs.firstOrNull { it.id !in consumedIds && (it.label.equals("B", true) || it.id == 2) }
+            val btnX = specs.firstOrNull { it.id !in consumedIds && (it.label.equals("X", true) || it.id == 100) }
+            val btnY = specs.firstOrNull { it.id !in consumedIds && (it.label.equals("Y", true) || it.id == 101) }
+            val faceSpots = listOf(
+                btnA to (0.86f to 0.88f),
+                btnB to (0.95f to 0.72f),
+                btnX to (0.77f to 0.72f),
+                btnY to (0.86f to 0.56f),
+            )
+            for ((item, pos) in faceSpots) {
+                if (item != null && item.id !in consumedIds) {
+                    consumedIds += item.id
+                    result += OverlayKey.round(
+                        id = "eng_${item.id}",
+                        keys = listOf(item.target),
+                        label = item.label.take(InputSpec.MAX_LABEL),
+                        x = pos.first,
+                        y = pos.second,
+                        diameter = 52f,
+                    )
+                }
+            }
+
+            // Start / Select bottom-center pills
+            val start = specs.firstOrNull { it.id !in consumedIds && (it.id == 16 || it.label.equals("Start", true)) }
+            val select = specs.firstOrNull { it.id !in consumedIds && (it.id == 102 || it.label.equals("Select", true)) }
+            if (select != null) {
+                consumedIds += select.id
+                result += OverlayKey.bar("eng_${select.id}", listOf(select.target), select.label.take(InputSpec.MAX_LABEL), 0.42f, 0.94f, 64f)
+            }
+            if (start != null) {
+                consumedIds += start.id
+                result += OverlayKey.bar("eng_${start.id}", listOf(start.target), start.label.take(InputSpec.MAX_LABEL), 0.58f, 0.94f, 64f)
+            }
+
+            // QuickSave / QuickLoad top-right utility pills
+            val qsave = specs.firstOrNull { it.id !in consumedIds && (it.id == 8 || it.label.contains("快存")) }
+            val qload = specs.firstOrNull { it.id !in consumedIds && (it.id == 9 || it.label.contains("快读")) }
+            if (qsave != null) {
+                consumedIds += qsave.id
+                result += OverlayKey.bar("eng_${qsave.id}", listOf(qsave.target), qsave.label.take(InputSpec.MAX_LABEL), 0.84f, 0.08f, 58f)
+            }
+            if (qload != null) {
+                consumedIds += qload.id
+                result += OverlayKey.bar("eng_${qload.id}", listOf(qload.target), qload.label.take(InputSpec.MAX_LABEL), 0.95f, 0.08f, 58f)
+            }
+        }
+
+        // 3. Remaining engine buttons wrapped into clean rows (max 5 per row)
+        val remaining = specs.filter { it.id !in consumedIds }
+        if (remaining.isNotEmpty()) {
+            val rows = remaining.chunked(5)
+            rows.forEachIndexed { rowIdx, rowItems ->
+                val yPos = if (hasDpad) {
+                    (0.08f + rowIdx * 0.14f).coerceAtMost(0.40f)
+                } else {
+                    val bottomOffset = (rows.size - 1 - rowIdx) * 0.14f
+                    (0.92f - bottomOffset).coerceAtLeast(0.50f)
+                }
+                val count = rowItems.size
+                rowItems.forEachIndexed { idx, item ->
+                    val label = item.label.take(InputSpec.MAX_LABEL)
+                    val w = (label.length * 13f + 26f).coerceIn(58f, 118f)
+                    val xPos = if (count == 1) {
+                        0.50f
+                    } else {
+                        val span = (0.16f * (count - 1)).coerceAtMost(0.84f)
+                        val startX = 0.50f - span / 2f
+                        startX + span * (idx.toFloat() / (count - 1).toFloat())
+                    }
+                    result += OverlayKey.bar(
+                        id = "eng_${item.id}",
+                        keys = listOf(item.target),
+                        label = label,
+                        x = xPos.coerceIn(0.04f, 0.96f),
+                        y = yPos,
+                        width = w,
+                    )
+                }
+            }
+        }
+        return result
+    }
 }
 
 internal fun androidKeyCodeToOchaCode(keyCode: Int): String? = when (keyCode) {
@@ -252,11 +404,63 @@ internal fun androidKeyCodeToOchaCode(keyCode: Int): String? = when (keyCode) {
     else -> null
 }
 
+internal fun ochaCodeToAndroidKeyCode(code: String): Int? = when (code) {
+    "GamepadA" -> KeyEvent.KEYCODE_BUTTON_A
+    "GamepadB" -> KeyEvent.KEYCODE_BUTTON_B
+    "GamepadX" -> KeyEvent.KEYCODE_BUTTON_X
+    "GamepadY" -> KeyEvent.KEYCODE_BUTTON_Y
+    "GamepadL1" -> KeyEvent.KEYCODE_BUTTON_L1
+    "GamepadR1" -> KeyEvent.KEYCODE_BUTTON_R1
+    "GamepadL2" -> KeyEvent.KEYCODE_BUTTON_L2
+    "GamepadR2" -> KeyEvent.KEYCODE_BUTTON_R2
+    "GamepadL3" -> KeyEvent.KEYCODE_BUTTON_THUMBL
+    "GamepadR3" -> KeyEvent.KEYCODE_BUTTON_THUMBR
+    "GamepadStart" -> KeyEvent.KEYCODE_BUTTON_START
+    "GamepadSelect" -> KeyEvent.KEYCODE_BUTTON_SELECT
+    "GamepadUp", "ArrowUp" -> KeyEvent.KEYCODE_DPAD_UP
+    "GamepadDown", "ArrowDown" -> KeyEvent.KEYCODE_DPAD_DOWN
+    "GamepadLeft", "ArrowLeft" -> KeyEvent.KEYCODE_DPAD_LEFT
+    "GamepadRight", "ArrowRight" -> KeyEvent.KEYCODE_DPAD_RIGHT
+    "Enter" -> KeyEvent.KEYCODE_ENTER
+    "Space" -> KeyEvent.KEYCODE_SPACE
+    "Escape" -> KeyEvent.KEYCODE_ESCAPE
+    "Tab" -> KeyEvent.KEYCODE_TAB
+    "Backspace" -> KeyEvent.KEYCODE_DEL
+    "Delete" -> KeyEvent.KEYCODE_FORWARD_DEL
+    "ControlLeft" -> KeyEvent.KEYCODE_CTRL_LEFT
+    "ControlRight" -> KeyEvent.KEYCODE_CTRL_RIGHT
+    "ShiftLeft" -> KeyEvent.KEYCODE_SHIFT_LEFT
+    "ShiftRight" -> KeyEvent.KEYCODE_SHIFT_RIGHT
+    "AltLeft" -> KeyEvent.KEYCODE_ALT_LEFT
+    "AltRight" -> KeyEvent.KEYCODE_ALT_RIGHT
+    "PageUp" -> KeyEvent.KEYCODE_PAGE_UP
+    "PageDown" -> KeyEvent.KEYCODE_PAGE_DOWN
+    "F1" -> KeyEvent.KEYCODE_F1
+    "F2" -> KeyEvent.KEYCODE_F2
+    "F3" -> KeyEvent.KEYCODE_F3
+    "F4" -> KeyEvent.KEYCODE_F4
+    "F5" -> KeyEvent.KEYCODE_F5
+    "F6" -> KeyEvent.KEYCODE_F6
+    "F7" -> KeyEvent.KEYCODE_F7
+    "F8" -> KeyEvent.KEYCODE_F8
+    "F9" -> KeyEvent.KEYCODE_F9
+    "F10" -> KeyEvent.KEYCODE_F10
+    "F11" -> KeyEvent.KEYCODE_F11
+    "F12" -> KeyEvent.KEYCODE_F12
+    else -> when {
+        code.length == 4 && code.startsWith("Key") && code[3] in 'A'..'Z' ->
+            KeyEvent.KEYCODE_A + (code[3] - 'A')
+        code.length == 6 && code.startsWith("Digit") && code[5] in '0'..'9' ->
+            KeyEvent.KEYCODE_0 + (code[5] - '0')
+        else -> null
+    }
+}
+
 private fun Modifier.runtimeGlassSurface(
     backdrop: Backdrop,
     glassOn: Boolean,
     shape: Shape,
-    tint: Color = Color(0x78161820),
+    tint: Color = Color(0x82161820),
 ): Modifier = if (glassOn) {
     this.drawBackdrop(
         backdrop = backdrop,
@@ -267,21 +471,21 @@ private fun Modifier.runtimeGlassSurface(
             lens(14f.dp.toPx(), 20f.dp.toPx(), depthEffect = true)
         },
         highlight = { Highlight.Default },
-        shadow = { Shadow(radius = 20.dp, color = Color.Black.copy(alpha = 0.36f)) },
-        innerShadow = { InnerShadow(radius = 4.dp, alpha = 0.26f) },
+        shadow = { Shadow(radius = 18.dp, color = Color.Black.copy(alpha = 0.36f)) },
+        innerShadow = { InnerShadow(radius = 3.dp, alpha = 0.24f) },
         onDrawSurface = { drawRect(tint) },
     )
 } else {
     this
-        .shadow(16.dp, shape, ambientColor = Color.Black.copy(0.45f), spotColor = Color.Black.copy(0.45f))
+        .shadow(14.dp, shape, ambientColor = Color.Black.copy(0.45f), spotColor = Color.Black.copy(0.45f))
         .clip(shape)
-        .background(Color(0xE81C1C1E), shape)
+        .background(Color(0xEC1A1C22), shape)
         .border(0.5.dp, Color.White.copy(alpha = 0.14f), shape)
 }
 
 /**
- * Sleek floating liquid-glass Left / Middle / Right mouse click dock shown during MOUSE & TRACKPAD modes.
- * Supports press-and-hold Left button for effortless drag while gliding the cursor with the other thumb.
+ * Compact floating liquid-glass Left / Middle / Right mouse click bar shown during MOUSE & TRACKPAD modes.
+ * Supports hold-to-drag on Left click while moving the cursor with the other hand.
  */
 @Composable
 internal fun MouseQuickClickDock(
@@ -296,58 +500,67 @@ internal fun MouseQuickClickDock(
             .fillMaxSize()
             .navigationBarsPadding()
             .displayCutoutPadding()
-            .padding(end = 16.dp, bottom = 16.dp),
+            .padding(end = 14.dp, bottom = 14.dp),
         contentAlignment = Alignment.BottomEnd,
     ) {
         Row(
             modifier = Modifier
                 .alpha(opacity.coerceIn(0.28f, 1f))
-                .runtimeGlassSurface(backdrop, glassOn, OchaCapsule, Color(0x5E161820))
-                .height(44.dp)
-                .padding(horizontal = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
+                .runtimeGlassSurface(backdrop, glassOn, OchaCapsule, Color(0x70161820))
+                .padding(horizontal = 4.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            for ((code, label) in listOf(
-                CODE_MOUSE_LEFT to "左键",
-                CODE_MOUSE_MIDDLE to "中键",
-                CODE_MOUSE_RIGHT to "右键",
-            )) {
-                var pressed by remember(code) { mutableStateOf(false) }
+            val buttons = listOf(
+                Triple(CODE_MOUSE_LEFT, "左键", 50.dp),
+                Triple(CODE_MOUSE_MIDDLE, "中键", 44.dp),
+                Triple(CODE_MOUSE_RIGHT, "右键", 50.dp),
+            )
+            buttons.forEachIndexed { idx, (code, label, w) ->
+                if (idx > 0) {
+                    Box(
+                        Modifier
+                            .width(0.6.dp)
+                            .height(16.dp)
+                            .background(Color.White.copy(alpha = 0.16f)),
+                    )
+                }
+                var pressed by remember { mutableStateOf(false) }
                 val pressScale by animateFloatAsState(
                     targetValue = if (pressed) 0.90f else 1f,
-                    animationSpec = spring(stiffness = 700f),
-                    label = "mouseDockPress",
+                    animationSpec = spring(stiffness = 620f),
+                    label = "mouseBtn_$code",
                 )
+                val latestCb by rememberUpdatedState(onMouseButton)
                 Box(
                     modifier = Modifier
-                        .height(36.dp)
-                        .graphicsLayer {
-                            scaleX = pressScale
-                            scaleY = pressScale
-                        }
+                        .width(w)
+                        .height(34.dp)
+                        .graphicsLayer { scaleX = pressScale; scaleY = pressScale }
                         .clip(OchaCapsule)
-                        .background(
-                            if (pressed) cs.primary.copy(alpha = 0.34f) else Color.Transparent,
-                            OchaCapsule,
-                        )
+                        .background(if (pressed) cs.primary.copy(alpha = 0.34f) else Color.Transparent, OchaCapsule)
                         .pointerInput(code) {
-                            detectTapGestures(
-                                onPress = {
-                                    pressed = true
-                                    onMouseButton(code, true)
-                                    tryAwaitRelease()
+                            awaitEachGesture {
+                                awaitFirstDown(requireUnconsumed = false)
+                                pressed = true
+                                latestCb(code, true)
+                                try {
+                                    while (true) {
+                                        val ev = awaitPointerEvent()
+                                        if (ev.changes.none { it.pressed }) break
+                                        ev.changes.forEach { it.consume() }
+                                    }
+                                } finally {
                                     pressed = false
-                                    onMouseButton(code, false)
-                                },
-                            )
-                        }
-                        .padding(horizontal = 13.dp),
+                                    latestCb(code, false)
+                                }
+                            }
+                        },
                     contentAlignment = Alignment.Center,
                 ) {
                     OchaText(
                         text = label,
-                        style = OchaTheme.textStyles.footnote.copy(
+                        style = OchaTheme.textStyles.labelSmall.copy(
                             fontWeight = if (pressed) FontWeight.SemiBold else FontWeight.Medium,
                         ),
                         color = if (pressed) cs.primary else Color.White.copy(alpha = 0.92f),
@@ -359,27 +572,27 @@ internal fun MouseQuickClickDock(
     }
 }
 
-private enum class LayoutEditorSheet { NONE, ADD, PRESET, REMAP, APPEARANCE }
+private enum class EditorPopover { NONE, ADD, APPEARANCE }
+private enum class InspectorTab { BIND, STYLE }
 
 /**
- * Full-featured liquid-glass in-game Layout & Mapping Editor:
- * - Drag & snap virtual buttons, chords (组合键), 4/8-way directional sticks (方向捆绑),
- *   gamepad buttons (手柄), mouse L/M/R buttons (左键/中键/右键), and engine actions.
- * - Remap physical keyboard / Bluetooth gamepad inputs (重映射) with live press-to-capture.
+ * Minimal iOS 26 liquid-glass in-game layout studio:
+ * - Single compact top pill (`取消 | 添加 · 外观 | 完成`)
+ * - Direct canvas drag with center/grid guides
+ * - Borderless frosted keycap popovers and compact docked 2-tab inspector (`键位` | `样式`)
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun InGameLayoutEditor(
     backdrop: Backdrop,
-    isLandscape: Boolean,
     keys: List<OverlayKey>,
-    bindings: Map<String, List<String>>,
     opacity: Float,
     scale: Float,
     mouseBarVisible: Boolean,
     actions: Map<String, NativeBridge.PluginAction>,
+    hasEngineButtons: Boolean = false,
+    autoMapEnabled: Boolean = true,
+    onAutoMapToggle: ((Boolean) -> Unit)? = null,
     onKeysChange: (List<OverlayKey>) -> Unit,
-    onBindingsChange: (Map<String, List<String>>) -> Unit,
     onOpacityChange: (Float) -> Unit,
     onScaleChange: (Float) -> Unit,
     onMouseBarVisibleChange: (Boolean) -> Unit,
@@ -387,14 +600,32 @@ internal fun InGameLayoutEditor(
     onDone: () -> Unit,
 ) {
     val cs = OchaTheme.colorScheme
-    val glassOn = OchaTheme.glass.glassEnabled
+    val glassCfg = OchaTheme.glass
+    val glassOn = glassCfg.glassEnabled
     val density = LocalDensity.current
+
+    val darkRuntimeScheme = remember(cs.primary, cs.onPrimary, cs.error, cs.green) {
+        OchaColorScheme(
+            isDark = true,
+            primary = cs.primary,
+            onPrimary = cs.onPrimary,
+            background = Color(0xFF0E1016),
+            surface = Color(0xFF161820),
+            onSurface = Color(0xFFF4F5F8),
+            onSurfaceVariant = Color(0xFFA7ABB8),
+            surfaceContainerLow = Color(0xFF181B24),
+            surfaceContainerHigh = Color(0xFF232734),
+            surfaceContainerHighest = Color(0xFF2D3140),
+            tertiaryContainer = Color(0xFF262A36),
+            outlineVariant = Color(0x28FFFFFF),
+            error = cs.error,
+            green = cs.green,
+        )
+    }
 
     var selectedId by remember { mutableStateOf<String?>(null) }
     var isDragging by remember { mutableStateOf(false) }
-    var activeSheet by remember { mutableStateOf(LayoutEditorSheet.NONE) }
-    var capturedRemapSource by remember { mutableStateOf<String?>(null) }
-    var waitingHardwareCapture by remember { mutableStateOf(false) }
+    var popover by remember { mutableStateOf(EditorPopover.NONE) }
 
     val selectedKey = remember(keys, selectedId) { keys.firstOrNull { it.id == selectedId } }
     val latestKeys by rememberUpdatedState(keys)
@@ -409,397 +640,358 @@ internal fun InGameLayoutEditor(
 
     fun addKey(item: OverlayKey) {
         if (keys.size >= InputSpec.MAX_BUTTONS) return
-        val next = keys + item
-        onKeysChange(next)
+        if (item.keys.any(::isMouseCode)) onMouseBarVisibleChange(false)
+        onKeysChange(keys + item)
         selectedId = item.id
-        activeSheet = LayoutEditorSheet.NONE
+        popover = EditorPopover.NONE
     }
 
-    fun updateSelected(transform: (OverlayKey) -> OverlayKey) {
-        val id = selectedId ?: return
-        onKeysChange(keys.map { if (it.id == id) transform(it) else it })
-    }
+    CompositionLocalProvider(
+        LocalOchaColorScheme provides darkRuntimeScheme,
+        LocalOchaGlass provides glassCfg.copy(hasWallpaper = true),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.24f))
+                .pointerInput(Unit) {
+                    detectTapGestures {
+                        selectedId = null
+                        popover = EditorPopover.NONE
+                    }
+                },
+        ) {
+            // Subtle alignment grid (brightens gently while dragging)
+            Canvas(Modifier.fillMaxSize()) {
+                val guide = Color.White.copy(alpha = if (isDragging) 0.14f else 0.05f)
+                val center = Color.White.copy(alpha = if (isDragging) 0.26f else 0.10f)
+                for (i in 1..3) {
+                    val f = i / 4f
+                    val col = if (i == 2) center else guide
+                    drawLine(col, Offset(size.width * f, 0f), Offset(size.width * f, size.height), strokeWidth = 1f)
+                    drawLine(col, Offset(0f, size.height * f), Offset(size.width, size.height * f), strokeWidth = 1f)
+                }
+            }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.28f))
-            .onPreviewKeyEvent { ev ->
-                if (waitingHardwareCapture && ev.type == KeyEventType.KeyDown) {
-                    val code = androidKeyCodeToOchaCode(ev.nativeKeyEvent.keyCode)
-                    if (code != null) {
-                        capturedRemapSource = code
-                        waitingHardwareCapture = false
-                        return@onPreviewKeyEvent true
+            // Draggable live controls canvas
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                val canvasW = constraints.maxWidth.toFloat().coerceAtLeast(1f)
+                val canvasH = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+                val effScale = scale.coerceIn(0.75f, 1.45f)
+
+                for (btn in keys) {
+                    if (btn.hidden) continue
+                    key(btn.id) {
+                    val isSel = btn.id == selectedId
+                    val isPad = btn.pad != null
+                    val wDp = (btn.width * effScale).dp
+                    val hDp = (btn.height * effScale).dp
+                    val wPx = with(density) { wDp.toPx() }
+                    val hPx = with(density) { hDp.toPx() }
+                    val travelW = (canvasW - wPx).coerceAtLeast(1f)
+                    val travelH = (canvasH - hPx).coerceAtLeast(1f)
+                    val leftPx = (travelW * btn.x).roundToInt()
+                    val topPx = (travelH * btn.y).roundToInt()
+                    val shape = if (btn.circle || isPad) CircleShape else OchaRoundedRectangle(14.dp)
+
+                    Box(
+                        modifier = Modifier
+                            .offset { IntOffset(leftPx, topPx) }
+                            .size(wDp, hDp)
+                            .clip(shape)
+                            .background(
+                                if (isSel) darkRuntimeScheme.primary.copy(alpha = 0.34f) else Color(0x5A161820),
+                                shape,
+                            )
+                            .border(
+                                width = if (isSel) 1.6.dp else 0.8.dp,
+                                color = if (isSel) darkRuntimeScheme.primary else Color.White.copy(alpha = 0.34f),
+                                shape = shape,
+                            )
+                            .pointerInput(btn.id, travelW, travelH) {
+                                val touchSlop = viewConfiguration.touchSlop
+                                awaitEachGesture {
+                                    val down = awaitFirstDown(requireUnconsumed = false)
+                                    down.consume()
+                                    var totalDrag = Offset.Zero
+                                    var startedDrag = false
+                                    try {
+                                        while (true) {
+                                            val ev = awaitPointerEvent()
+                                            val change = ev.changes.firstOrNull { it.id == down.id }
+                                                ?: ev.changes.firstOrNull()
+                                                ?: break
+                                            if (!change.pressed) {
+                                                if (!startedDrag) {
+                                                    selectedId = btn.id
+                                                    popover = EditorPopover.NONE
+                                                }
+                                                break
+                                            }
+                                            val delta = change.positionChange()
+                                            if (delta != Offset.Zero) {
+                                                totalDrag += delta
+                                                if (!startedDrag && hypot(totalDrag.x, totalDrag.y) > touchSlop) {
+                                                    startedDrag = true
+                                                    selectedId = btn.id
+                                                    popover = EditorPopover.NONE
+                                                    isDragging = true
+                                                }
+                                                if (startedDrag) {
+                                                    change.consume()
+                                                    val cur = latestKeys.firstOrNull { it.id == btn.id } ?: continue
+                                                    var nx = (cur.x + delta.x / travelW).coerceIn(0f, 1f)
+                                                    var ny = (cur.y + delta.y / travelH).coerceIn(0f, 1f)
+                                                    if (abs(nx - 0.5f) < 0.012f) nx = 0.5f
+                                                    if (abs(ny - 0.5f) < 0.016f) ny = 0.5f
+                                                    latestOnKeysChange(
+                                                        latestKeys.map {
+                                                            if (it.id == btn.id) it.copy(x = nx, y = ny) else it
+                                                        },
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    } finally {
+                                        if (startedDrag) isDragging = false
+                                    }
+                                }
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (isPad) {
+                            Canvas(Modifier.fillMaxSize().padding(12.dp)) {
+                                val c = Offset(size.width / 2f, size.height / 2f)
+                                val r = size.minDimension * 0.32f
+                                val col = Color.White.copy(alpha = 0.88f)
+                                drawLine(col, Offset(c.x - r, c.y), Offset(c.x + r, c.y), strokeWidth = 3f, cap = StrokeCap.Round)
+                                drawLine(col, Offset(c.x, c.y - r), Offset(c.x, c.y + r), strokeWidth = 3f, cap = StrokeCap.Round)
+                            }
+                            val padTag = when (btn.pad) {
+                                "wasd" -> "WASD"
+                                "gamepad" -> "手柄"
+                                "custom" -> "自定义"
+                                else -> "方向"
+                            }
+                            OchaText(
+                                padTag,
+                                style = OchaTheme.textStyles.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = Color.White.copy(alpha = 0.82f),
+                                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp),
+                            )
+                        } else {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.padding(horizontal = 4.dp),
+                            ) {
+                                OchaText(
+                                    btn.label,
+                                    style = OchaTheme.textStyles.footnote.copy(fontWeight = FontWeight.SemiBold),
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (btn.keys.size > 1) {
+                                    OchaText(
+                                        "${btn.keys.size}键",
+                                        style = OchaTheme.textStyles.labelSmall,
+                                        color = darkRuntimeScheme.primary,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                    }
                     }
                 }
-                false
             }
-            .pointerInput(Unit) {
-                detectTapGestures {
-                    selectedId = null
-                    activeSheet = LayoutEditorSheet.NONE
+
+            // Minimal floating top glass bar: [ 取消 | 添加  外观 | 完成 ]
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .displayCutoutPadding()
+                    .statusBarsPadding()
+                    .padding(top = 8.dp, start = 10.dp, end = 10.dp),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .runtimeGlassSurface(backdrop, glassOn, OchaCapsule, Color(0x7E161820))
+                        .padding(horizontal = 4.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TopBarAction(
+                        icon = "x",
+                        label = "取消",
+                        tint = Color.White.copy(alpha = 0.78f),
+                        active = false,
+                        onClick = onCancel,
+                    )
+                    BarDivider()
+                    TopBarAction(
+                        icon = "plus",
+                        label = "添加",
+                        tint = if (popover == EditorPopover.ADD) darkRuntimeScheme.primary else Color.White.copy(alpha = 0.92f),
+                        active = popover == EditorPopover.ADD,
+                        onClick = {
+                            selectedId = null
+                            popover = if (popover == EditorPopover.ADD) EditorPopover.NONE else EditorPopover.ADD
+                        },
+                    )
+                    if (hasEngineButtons && onAutoMapToggle != null) {
+                        val hasMappedOnCanvas = keys.any { it.id.startsWith("eng_") }
+                        val isOn = autoMapEnabled && hasMappedOnCanvas
+                        TopBarAction(
+                            icon = "sparkles",
+                            label = "自动映射",
+                            tint = if (isOn) darkRuntimeScheme.primary else Color.White.copy(alpha = 0.92f),
+                            active = isOn,
+                            onClick = {
+                                selectedId = null
+                                popover = EditorPopover.NONE
+                                onAutoMapToggle(!isOn)
+                            },
+                        )
+                    }
+                    TopBarAction(
+                        icon = "sliders-horizontal",
+                        label = "外观",
+                        tint = if (popover == EditorPopover.APPEARANCE) darkRuntimeScheme.primary else Color.White.copy(alpha = 0.92f),
+                        active = popover == EditorPopover.APPEARANCE,
+                        onClick = {
+                            selectedId = null
+                            popover = if (popover == EditorPopover.APPEARANCE) EditorPopover.NONE else EditorPopover.APPEARANCE
+                        },
+                    )
+                    BarDivider()
+                    TopBarAction(
+                        icon = "check",
+                        label = "完成",
+                        tint = darkRuntimeScheme.primary,
+                        active = true,
+                        onClick = onDone,
+                    )
                 }
-            },
-    ) {
-        // Subtle 4x4 alignment guides
-        Canvas(Modifier.fillMaxSize()) {
-            val guide = Color.White.copy(alpha = if (isDragging) 0.13f else 0.06f)
-            val centerGuide = Color.White.copy(alpha = if (isDragging) 0.24f else 0.11f)
-            val sw = 1.dp.toPx()
-            for (i in 1..3) {
-                val x = size.width * (i / 4f)
-                drawLine(if (i == 2) centerGuide else guide, Offset(x, 0f), Offset(x, size.height), sw)
-                val y = size.height * (i / 4f)
-                drawLine(if (i == 2) centerGuide else guide, Offset(0f, y), Offset(size.width, y), sw)
             }
-        }
 
-        // Interactive draggable controls canvas
-        BoxWithConstraints(Modifier.fillMaxSize()) {
-            val areaW = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
-            val areaH = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
-
-            for (k in keys) {
-                if (k.hidden) continue
-                val kwDp = (k.width * scale).dp
-                val khDp = (k.height * scale).dp
-                val kwPx = with(density) { kwDp.toPx() }
-                val khPx = with(density) { khDp.toPx() }
-                val availW = (areaW - kwPx).coerceAtLeast(1f)
-                val availH = (areaH - khPx).coerceAtLeast(1f)
-                val px = (availW * k.x).roundToInt()
-                val py = (availH * k.y).roundToInt()
-                val isSel = selectedId == k.id
-                val shape = if (k.circle || k.pad != null) CircleShape else OchaRoundedRectangle(14.dp)
-
+            // Subtle idle hint
+            AnimatedVisibility(
+                visible = selectedKey == null && popover == EditorPopover.NONE && !isDragging,
+                enter = fadeIn(tween(140)),
+                exit = fadeOut(tween(80)),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .displayCutoutPadding()
+                    .padding(bottom = 12.dp),
+            ) {
                 Box(
                     modifier = Modifier
-                        .offset { IntOffset(px, py) }
-                        .size(kwDp, khDp)
-                        .alpha(if (isSel) 1f else opacity.coerceIn(0.32f, 1f))
-                        .clip(shape)
-                        .background(
-                            if (isSel) cs.primary.copy(alpha = 0.36f) else Color(0x58161820),
-                            shape,
-                        )
-                        .border(
-                            width = if (isSel) 1.6.dp else 0.8.dp,
-                            color = if (isSel) cs.primary else Color.White.copy(alpha = 0.34f),
-                            shape = shape,
-                        )
-                        .pointerInput(k.id, availW, availH) {
-                            detectTapGestures {
-                                selectedId = if (selectedId == k.id) null else k.id
-                                activeSheet = LayoutEditorSheet.NONE
-                            }
-                        }
-                        .pointerInput(k.id, availW, availH) {
-                            detectDragGestures(
-                                onDragStart = {
-                                    selectedId = k.id
-                                    activeSheet = LayoutEditorSheet.NONE
-                                    isDragging = true
-                                },
-                                onDragEnd = { isDragging = false },
-                                onDragCancel = { isDragging = false },
-                                onDrag = { change, dragAmount ->
-                                    change.consume()
-                                    val dx = dragAmount.x / availW
-                                    val dy = dragAmount.y / availH
-                                    val updated = latestKeys.map { btn ->
-                                        if (btn.id != k.id) btn
-                                        else {
-                                            var nx = (btn.x + dx).coerceIn(0f, 1f)
-                                            var ny = (btn.y + dy).coerceIn(0f, 1f)
-                                            if (abs(nx - 0.5f) < 0.008f) nx = 0.5f
-                                            if (abs(ny - 0.5f) < 0.008f) ny = 0.5f
-                                            btn.copy(x = nx, y = ny, landscape = null)
-                                        }
-                                    }
-                                    latestOnKeysChange(updated)
-                                },
-                            )
-                        },
-                    contentAlignment = Alignment.Center,
+                        .runtimeGlassSurface(backdrop, glassOn, OchaCapsule, Color(0x60161820))
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
                 ) {
-                    if (k.pad != null) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                        ) {
-                            Canvas(Modifier.size(min(k.width, k.height).dp * scale * 0.44f)) {
-                                val cx = size.width / 2f
-                                val cy = size.height / 2f
-                                val r = min(size.width, size.height) * 0.44f
-                                val sw = 2.dp.toPx()
-                                val col = Color.White.copy(alpha = 0.90f)
-                                drawLine(col, Offset(cx, cy - r), Offset(cx, cy + r), sw, StrokeCap.Round)
-                                drawLine(col, Offset(cx - r, cy), Offset(cx + r, cy), sw, StrokeCap.Round)
-                                drawCircle(col, radius = 3.5.dp.toPx(), center = Offset(cx, cy))
-                            }
-                            OchaText(
-                                k.label,
-                                style = OchaTheme.textStyles.labelSmall,
-                                color = Color.White.copy(alpha = 0.80f),
-                                maxLines = 1,
-                            )
-                        }
-                    } else {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center,
-                            modifier = Modifier.padding(horizontal = 4.dp),
-                        ) {
-                            OchaText(
-                                k.label,
-                                style = OchaTheme.textStyles.footnote.copy(fontWeight = FontWeight.SemiBold),
-                                color = Color.White,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            if (k.keys.size > 1) {
-                                OchaText(
-                                    "${k.keys.size}键组合",
-                                    style = OchaTheme.textStyles.labelSmall,
-                                    color = cs.primary,
-                                    maxLines = 1,
-                                )
-                            }
-                        }
-                    }
+                    OchaText(
+                        if (keys.isEmpty()) "点上方添加按键" else "拖动调整  点按编辑",
+                        style = OchaTheme.textStyles.labelSmall,
+                        color = Color.White.copy(alpha = 0.74f),
+                    )
                 }
             }
-        }
 
-        // Top floating liquid-glass editor toolbar
-        AnimatedVisibility(
-            visible = !isDragging,
-            enter = fadeIn(tween(130)),
-            exit = fadeOut(tween(100)),
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .displayCutoutPadding()
-                .statusBarsPadding()
-                .padding(top = 12.dp, start = 12.dp, end = 12.dp),
-        ) {
-            Row(
+            // Compact docked 2-tab inspector for the selected button/stick
+            val dockAtTop = selectedKey != null && selectedKey.y > 0.56f
+            AnimatedVisibility(
+                visible = selectedKey != null && !isDragging && popover == EditorPopover.NONE,
+                enter = fadeIn(tween(130)) + scaleIn(initialScale = 0.95f, animationSpec = tween(140)),
+                exit = fadeOut(tween(90)) + scaleOut(targetScale = 0.95f, animationSpec = tween(90)),
                 modifier = Modifier
-                    .horizontalScroll(rememberScrollState())
-                    .runtimeGlassSurface(backdrop, glassOn, OchaCapsule, Color(0x6E161820))
-                    .height(48.dp)
-                    .padding(horizontal = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    .align(if (dockAtTop) Alignment.TopCenter else Alignment.BottomCenter)
+                    .displayCutoutPadding()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(top = 56.dp, bottom = 10.dp, start = 12.dp, end = 12.dp),
             ) {
-                EditorBarChip(
-                    icon = "x",
-                    label = "取消",
-                    tint = Color.White.copy(alpha = 0.78f),
-                    active = false,
-                    onClick = onCancel,
-                )
-                EditorBarChip(
-                    icon = "plus",
-                    label = "添加",
-                    tint = if (activeSheet == LayoutEditorSheet.ADD) cs.primary else Color.White.copy(alpha = 0.92f),
-                    active = activeSheet == LayoutEditorSheet.ADD,
-                    onClick = {
-                        selectedId = null
-                        activeSheet = if (activeSheet == LayoutEditorSheet.ADD) LayoutEditorSheet.NONE else LayoutEditorSheet.ADD
+                val key = selectedKey ?: return@AnimatedVisibility
+                CompactControlDock(
+                    backdrop = backdrop,
+                    glassOn = glassOn,
+                    key = key,
+                    actions = actions,
+                    onReplace = { next ->
+                        onKeysChange(keys.map { if (it.id == key.id) next else it })
                     },
-                )
-                EditorBarChip(
-                    icon = "layers",
-                    label = "预设",
-                    tint = if (activeSheet == LayoutEditorSheet.PRESET) cs.primary else Color.White.copy(alpha = 0.92f),
-                    active = activeSheet == LayoutEditorSheet.PRESET,
-                    onClick = {
-                        selectedId = null
-                        activeSheet = if (activeSheet == LayoutEditorSheet.PRESET) LayoutEditorSheet.NONE else LayoutEditorSheet.PRESET
+                    onDuplicate = {
+                        addKey(
+                            key.copy(
+                                id = nextId(if (key.pad != null) "stick" else "btn"),
+                                x = (key.x + 0.06f).coerceIn(0.05f, 0.95f),
+                                y = (key.y + 0.06f).coerceIn(0.05f, 0.95f),
+                            ),
+                        )
                     },
-                )
-                EditorBarChip(
-                    icon = "keyboard",
-                    label = if (bindings.isEmpty()) "重映射" else "重映射 ${bindings.size}",
-                    tint = if (activeSheet == LayoutEditorSheet.REMAP) cs.primary else Color.White.copy(alpha = 0.92f),
-                    active = activeSheet == LayoutEditorSheet.REMAP,
-                    onClick = {
+                    onDelete = {
+                        onKeysChange(keys.filterNot { it.id == key.id })
                         selectedId = null
-                        activeSheet = if (activeSheet == LayoutEditorSheet.REMAP) LayoutEditorSheet.NONE else LayoutEditorSheet.REMAP
                     },
-                )
-                EditorBarChip(
-                    icon = "sliders-horizontal",
-                    label = "外观",
-                    tint = if (activeSheet == LayoutEditorSheet.APPEARANCE) cs.primary else Color.White.copy(alpha = 0.92f),
-                    active = activeSheet == LayoutEditorSheet.APPEARANCE,
-                    onClick = {
-                        selectedId = null
-                        activeSheet = if (activeSheet == LayoutEditorSheet.APPEARANCE) LayoutEditorSheet.NONE else LayoutEditorSheet.APPEARANCE
-                    },
-                )
-                EditorBarChip(
-                    icon = "check",
-                    label = "完成",
-                    tint = cs.primary,
-                    active = true,
-                    onClick = onDone,
+                    onClose = { selectedId = null },
                 )
             }
-        }
 
-        // Empty canvas hint
-        AnimatedVisibility(
-            visible = keys.isEmpty() && activeSheet == LayoutEditorSheet.NONE && !isDragging,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier.align(Alignment.Center),
-        ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+            // Compact top-anchored popovers (Add / Appearance)
+            AnimatedVisibility(
+                visible = popover != EditorPopover.NONE && !isDragging,
+                enter = fadeIn(tween(130)) + scaleIn(initialScale = 0.95f, animationSpec = tween(140)),
+                exit = fadeOut(tween(90)) + scaleOut(targetScale = 0.95f, animationSpec = tween(90)),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .displayCutoutPadding()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(top = 56.dp, bottom = 10.dp, start = 12.dp, end = 12.dp),
             ) {
-                OchaText(
-                    "点顶部「添加」或「预设」配置布局",
-                    style = OchaTheme.textStyles.subhead,
-                    color = Color.White.copy(alpha = 0.72f),
-                )
-                OchaText(
-                    "支持手柄、组合键、方向捆绑、鼠标左中右键与硬件重映射",
-                    style = OchaTheme.textStyles.footnote,
-                    color = Color.White.copy(alpha = 0.45f),
-                )
-            }
-        }
-
-        // Selected control inspector (auto-avoids covering the selected control!)
-        val inspectorAlignment = remember(selectedKey?.x, selectedKey?.y, isLandscape) {
-            val k = selectedKey
-            when {
-                k == null -> Alignment.BottomCenter
-                isLandscape && k.x < 0.5f -> Alignment.CenterEnd
-                isLandscape -> Alignment.CenterStart
-                k.y > 0.55f -> Alignment.TopCenter
-                else -> Alignment.BottomCenter
-            }
-        }
-
-        AnimatedVisibility(
-            visible = selectedKey != null && !isDragging && activeSheet == LayoutEditorSheet.NONE,
-            enter = fadeIn(tween(140)) + scaleIn(initialScale = 0.94f, animationSpec = tween(150)),
-            exit = fadeOut(tween(100)) + scaleOut(targetScale = 0.94f, animationSpec = tween(100)),
-            modifier = Modifier
-                .align(inspectorAlignment)
-                .displayCutoutPadding()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .padding(
-                    top = if (inspectorAlignment == Alignment.TopCenter) 68.dp else 64.dp,
-                    bottom = 14.dp,
-                    start = 14.dp,
-                    end = 14.dp,
-                ),
-        ) {
-            val key = selectedKey ?: return@AnimatedVisibility
-            SelectedControlInspector(
-                backdrop = backdrop,
-                glassOn = glassOn,
-                key = key,
-                actions = actions,
-                onUpdate = { updateSelected { it } },
-                onReplace = { next ->
-                    onKeysChange(keys.map { if (it.id == key.id) next else it })
-                },
-                onDuplicate = {
-                    val copy = key.copy(
-                        id = nextId(if (key.pad != null) "stick" else "btn"),
-                        x = (key.x + 0.06f).coerceIn(0.05f, 0.95f),
-                        y = (key.y + 0.06f).coerceIn(0.05f, 0.95f),
+                when (popover) {
+                    EditorPopover.ADD -> CompactAddPopover(
+                        backdrop = backdrop,
+                        glassOn = glassOn,
+                        actions = actions,
+                        onAdd = { item -> addKey(item) },
+                        nextId = ::nextId,
                     )
-                    addKey(copy)
-                },
-                onDelete = {
-                    onKeysChange(keys.filterNot { it.id == key.id })
-                    selectedId = null
-                },
-                onClose = { selectedId = null },
-            )
-        }
-
-        // Top-level floating sheets (Add / Preset / Remap / Appearance)
-        AnimatedVisibility(
-            visible = activeSheet != LayoutEditorSheet.NONE && !isDragging,
-            enter = fadeIn(tween(140)) + scaleIn(initialScale = 0.94f, animationSpec = tween(150)),
-            exit = fadeOut(tween(100)) + scaleOut(targetScale = 0.94f, animationSpec = tween(100)),
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .displayCutoutPadding()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .padding(top = 68.dp, bottom = 14.dp, start = 14.dp, end = 14.dp),
-        ) {
-            when (activeSheet) {
-                LayoutEditorSheet.ADD -> AddControlSheet(
-                    backdrop = backdrop,
-                    glassOn = glassOn,
-                    actions = actions,
-                    onAdd = { addKey(it) },
-                    onAddBatch = { batch ->
-                        val room = (InputSpec.MAX_BUTTONS - keys.size).coerceAtLeast(0)
-                        if (room > 0) {
-                            val existing = keys.map { it.id }.toMutableSet()
-                            val unique = batch.take(room).map { item ->
-                                var id = item.id
-                                var n = 1
-                                while (id in existing) id = "${item.id}_${n++}"
-                                existing.add(id)
-                                item.copy(id = id)
-                            }
-                            onKeysChange(keys + unique)
-                        }
-                        activeSheet = LayoutEditorSheet.NONE
-                    },
-                    nextId = ::nextId,
-                )
-                LayoutEditorSheet.PRESET -> PresetSheet(
-                    backdrop = backdrop,
-                    glassOn = glassOn,
-                    onApply = { presetKeys ->
-                        onKeysChange(presetKeys)
-                        selectedId = null
-                        activeSheet = LayoutEditorSheet.NONE
-                    },
-                )
-                LayoutEditorSheet.REMAP -> RemapSheet(
-                    backdrop = backdrop,
-                    glassOn = glassOn,
-                    bindings = bindings,
-                    actions = actions,
-                    capturedSource = capturedRemapSource,
-                    waitingCapture = waitingHardwareCapture,
-                    onRequestCapture = { waitingHardwareCapture = !waitingHardwareCapture },
-                    onClearCaptured = { capturedRemapSource = null },
-                    onBindingsChange = onBindingsChange,
-                )
-                LayoutEditorSheet.APPEARANCE -> AppearanceSheet(
-                    backdrop = backdrop,
-                    glassOn = glassOn,
-                    opacity = opacity,
-                    scale = scale,
-                    mouseBarVisible = mouseBarVisible,
-                    onOpacityChange = onOpacityChange,
-                    onScaleChange = onScaleChange,
-                    onMouseBarVisibleChange = onMouseBarVisibleChange,
-                )
-                LayoutEditorSheet.NONE -> Unit
+                    EditorPopover.APPEARANCE -> CompactAppearancePopover(
+                        backdrop = backdrop,
+                        glassOn = glassOn,
+                        opacity = opacity,
+                        scale = scale,
+                        mouseBarVisible = mouseBarVisible,
+                        hasCustomMouse = keys.hasCustomMouseKey(),
+                        hasEngineButtons = hasEngineButtons,
+                        autoMapEnabled = autoMapEnabled,
+                        onOpacityChange = onOpacityChange,
+                        onScaleChange = onScaleChange,
+                        onMouseBarVisibleChange = onMouseBarVisibleChange,
+                        onAutoMapToggle = onAutoMapToggle,
+                    )
+                    EditorPopover.NONE -> Unit
+                }
             }
         }
     }
 }
 
 @Composable
-private fun EditorBarChip(
+private fun BarDivider() {
+    Box(
+        Modifier
+            .padding(horizontal = 2.dp)
+            .width(0.6.dp)
+            .height(16.dp)
+            .background(Color.White.copy(alpha = 0.16f)),
+    )
+}
+
+@Composable
+private fun TopBarAction(
     icon: String,
     label: String,
     tint: Color,
@@ -809,19 +1001,19 @@ private fun EditorBarChip(
     val interaction = remember { MutableInteractionSource() }
     Row(
         modifier = Modifier
-            .height(36.dp)
-            .ochaPressScale(interaction, pressedScale = 0.93f)
+            .height(32.dp)
             .clip(OchaCapsule)
-            .background(if (active) tint.copy(alpha = 0.18f) else Color.Transparent, OchaCapsule)
+            .background(if (active) tint.copy(alpha = 0.20f) else Color.Transparent, OchaCapsule)
+            .ochaPressScale(interaction, 0.94f)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
-            .padding(horizontal = 11.dp),
+            .padding(horizontal = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
-        OchaIcon(icon, tint = tint, size = 15.dp)
+        OchaIcon(icon, tint = tint, size = 13.dp)
         OchaText(
             text = label,
-            style = OchaTheme.textStyles.footnote.copy(
+            style = OchaTheme.textStyles.labelSmall.copy(
                 fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
             ),
             color = tint,
@@ -830,322 +1022,389 @@ private fun EditorBarChip(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+/**
+ * Unified iOS-style borderless segmented capsule bar used inside both Add and Bind panels.
+ */
 @Composable
-private fun SelectedControlInspector(
+private fun GlassSegmentBar(
+    labels: List<String>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(OchaCapsule)
+            .background(Color.White.copy(alpha = 0.08f), OchaCapsule)
+            .padding(2.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        labels.forEachIndexed { idx, label ->
+            val selected = idx == selectedIndex
+            val interaction = remember { MutableInteractionSource() }
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(28.dp)
+                    .clip(OchaCapsule)
+                    .background(if (selected) Color.White.copy(alpha = 0.18f) else Color.Transparent, OchaCapsule)
+                    .clickable(interactionSource = interaction, indication = null) { onSelect(idx) },
+                contentAlignment = Alignment.Center,
+            ) {
+                OchaText(
+                    text = label,
+                    style = OchaTheme.textStyles.labelSmall.copy(
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    ),
+                    color = if (selected) Color.White else Color.White.copy(alpha = 0.62f),
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Clean, borderless frosted keycap — tactile press scale, soft translucent fill, crisp typography.
+ */
+@Composable
+private fun FrostedKeycap(
+    label: String,
+    selected: Boolean = false,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val cs = OchaTheme.colorScheme
+    val interaction = remember { MutableInteractionSource() }
+    val shape = OchaRoundedRectangle(11.dp)
+    Box(
+        modifier = modifier
+            .height(34.dp)
+            .clip(shape)
+            .background(
+                if (selected) cs.primary.copy(alpha = 0.34f) else Color.White.copy(alpha = 0.10f),
+                shape,
+            )
+            .ochaPressScale(interaction, 0.93f)
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .padding(horizontal = 12.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        OchaText(
+            text = label,
+            style = OchaTheme.textStyles.footnote.copy(
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            ),
+            color = if (selected) Color.White else Color.White.copy(alpha = 0.92f),
+            maxLines = 1,
+        )
+    }
+}
+
+/**
+ * Compact 2-tab docked inspector (`键位` | `样式`):
+ * Zero nested accordions, 1-tap toggle for single/combo keys & 4-way stick directions.
+ */
+@Composable
+private fun CompactControlDock(
     backdrop: Backdrop,
     glassOn: Boolean,
     key: OverlayKey,
     actions: Map<String, NativeBridge.PluginAction>,
-    onUpdate: ((OverlayKey) -> OverlayKey) -> Unit,
     onReplace: (OverlayKey) -> Unit,
     onDuplicate: () -> Unit,
     onDelete: () -> Unit,
     onClose: () -> Unit,
 ) {
     val cs = OchaTheme.colorScheme
-    var pickingForDir by remember(key.id) { mutableStateOf<String?>(null) }
-    var addingChordKey by remember(key.id) { mutableStateOf(false) }
+    var tab by remember(key.id) { mutableStateOf(InspectorTab.BIND) }
+    var activeDir by remember(key.id) { mutableStateOf("up") }
+    var labelDraft by remember(key.id) { mutableStateOf(key.label) }
+    var customNamed by remember(key.id) { mutableStateOf(false) }
+
+    LaunchedEffect(key.label) {
+        if (key.label != labelDraft && labelDraft.isNotBlank()) labelDraft = key.label
+    }
+
+    val isPad = key.pad != null
+    val summaryText = remember(key, actions) {
+        if (isPad) {
+            when (key.pad) {
+                "wasd" -> "WASD"
+                "gamepad" -> "手柄"
+                "custom" -> "自定义"
+                else -> "方向键"
+            }
+        } else {
+            InputCatalog.shortLabelForCodes(key.keys, actions)
+        }
+    }
 
     Column(
         modifier = Modifier
-            .widthIn(min = 286.dp, max = 352.dp)
-            .heightIn(max = 360.dp)
-            .runtimeGlassSurface(backdrop, glassOn, OchaRoundedRectangle(24.dp), Color(0x8A161820))
+            .widthIn(min = 310.dp, max = 456.dp)
+            .runtimeGlassSurface(backdrop, glassOn, OchaRoundedRectangle(22.dp), Color(0x8C161820))
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        // Header: title + duplicate + delete + close
+        // Integrated compact header: [ 键位 | 样式 ]   summary   [ 复制 ][ 删除 ][ 关闭 ]
         Row(
             Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            Row(
+                modifier = Modifier
+                    .clip(OchaCapsule)
+                    .background(Color.White.copy(alpha = 0.08f), OchaCapsule)
+                    .padding(2.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                DockTabPill("键位", tab == InspectorTab.BIND) { tab = InspectorTab.BIND }
+                DockTabPill("样式", tab == InspectorTab.STYLE) { tab = InspectorTab.STYLE }
+            }
+
             OchaText(
-                if (key.pad != null) "方向捆绑编辑" else "按键与组合键编辑",
-                style = OchaTheme.textStyles.subhead.copy(fontWeight = FontWeight.SemiBold),
-                color = Color.White,
+                text = summaryText,
+                style = OchaTheme.textStyles.labelSmall.copy(fontWeight = FontWeight.Medium),
+                color = Color.White.copy(alpha = 0.68f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                MiniGlassIcon("copy", Color.White.copy(alpha = 0.84f), onDuplicate)
+
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                MiniGlassIcon("copy", Color.White.copy(alpha = 0.85f), onDuplicate)
                 MiniGlassIcon("trash-2", Color(0xFFFF6961), onDelete)
                 MiniGlassIcon("x", Color.White.copy(alpha = 0.72f), onClose)
             }
         }
 
-        // Label field
-        OchaTextField(
-            value = key.label,
-            onValueChange = { next ->
-                val trimmed = next.take(InputSpec.MAX_LABEL)
-                if (trimmed.isNotEmpty()) onReplace(key.copy(label = trimmed))
-            },
-            placeholder = "按钮名称",
-            modifier = Modifier.fillMaxWidth(),
-        )
-
-        // Shape & Size
-        if (key.pad == null) {
-            OchaSegmentedControl(
-                selectedIndex = if (key.circle) 0 else 1,
-                onSelect = { idx ->
-                    val makeCircle = idx == 0
-                    val size = if (makeCircle) min(key.width, key.height).coerceIn(40f, 88f) else key.width
-                    onReplace(key.copy(circle = makeCircle, width = size, height = if (makeCircle) size else key.height))
-                },
-                items = listOf("圆形", "胶囊/方形"),
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-
-        if (key.circle || key.pad != null) {
-            val minD = if (key.pad != null) 92f else 36f
-            val maxD = if (key.pad != null) 188f else 96f
-            CompactSliderRow(
-                label = "大小",
-                valueText = "${key.width.roundToInt()}dp",
-                value = key.width.coerceIn(minD, maxD),
-                range = minD..maxD,
-                onChange = { v -> onReplace(key.copy(width = v, height = v)) },
-            )
-        } else {
-            CompactSliderRow(
-                label = "宽度",
-                valueText = "${key.width.roundToInt()}dp",
-                value = key.width.coerceIn(36f, 160f),
-                range = 36f..160f,
-                onChange = { v -> onReplace(key.copy(width = v)) },
-            )
-            CompactSliderRow(
-                label = "高度",
-                valueText = "${key.height.roundToInt()}dp",
-                value = key.height.coerceIn(32f, 110f),
-                range = 32f..110f,
-                onChange = { v -> onReplace(key.copy(height = v)) },
-            )
-        }
-
-        // Mapping section: either Directional Pad (方向捆绑) or Button Chord (单键 / 组合键)
-        if (key.pad != null) {
-            OchaText("预设方向组", style = OchaTheme.textStyles.footnote, color = Color.White.copy(alpha = 0.65f))
-            val padTypes = listOf("arrows" to "方向键", "wasd" to "WASD", "gamepad" to "手柄十字", "custom" to "自定义")
-            val curPadIdx = padTypes.indexOfFirst { it.first == key.pad }.coerceAtLeast(0)
-            OchaSegmentedControl(
-                selectedIndex = curPadIdx,
-                onSelect = { idx ->
-                    val nextPad = padTypes[idx].first
-                    onReplace(
-                        key.copy(
-                            pad = nextPad,
-                            directions = if (nextPad == "custom") key.directions else emptyMap(),
-                        ),
-                    )
-                },
-                items = padTypes.map { it.second },
-                modifier = Modifier.fillMaxWidth(),
-            )
-
-            OchaText("四向独立绑定（支持组合键）", style = OchaTheme.textStyles.footnote, color = Color.White.copy(alpha = 0.65f))
-            for (dir in PadDirection.entries) {
-                val bound = key.directions[dir.prefName] ?: listOf(dir.code(key.pad))
-                val isEditingDir = pickingForDir == dir.prefName
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(OchaRoundedRectangle(12.dp))
-                            .background(if (isEditingDir) cs.primary.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.06f))
-                            .clickable { pickingForDir = if (isEditingDir) null else dir.prefName }
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
+        if (tab == InspectorTab.BIND) {
+            if (!isPad) {
+                // Current bound keys / combo strip (tap any pill to remove)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (key.keys.isEmpty()) {
                         OchaText(
-                            dir.label,
-                            style = OchaTheme.textStyles.footnote.copy(fontWeight = FontWeight.SemiBold),
-                            color = cs.primary,
+                            "点下方选择键位",
+                            style = OchaTheme.textStyles.labelSmall,
+                            color = Color.White.copy(alpha = 0.48f),
                         )
-                        OchaText(
-                            bound.joinToString(" + ") { InputCatalog.displayLabel(it, actions) },
-                            style = OchaTheme.textStyles.footnote,
-                            color = Color.White.copy(alpha = 0.90f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    if (isEditingDir) {
-                        ChordChipsRow(
-                            codes = bound,
-                            actions = actions,
-                            onRemove = { code ->
-                                val nextList = bound.filterNot { it == code }
-                                if (nextList.isNotEmpty()) {
-                                    onReplace(key.copy(pad = "custom", directions = key.directions + (dir.prefName to nextList)))
-                                }
-                            },
-                        )
-                        KeyPickerGrid(
-                            actions = actions,
-                            onPick = { code ->
-                                val nextList = if (code in bound) bound else (bound + code).take(4)
-                                onReplace(key.copy(pad = "custom", directions = key.directions + (dir.prefName to nextList)))
-                            },
-                            onReplaceSingle = { code ->
-                                onReplace(key.copy(pad = "custom", directions = key.directions + (dir.prefName to listOf(code))))
-                                pickingForDir = null
-                            },
-                        )
+                    } else {
+                        key.keys.forEachIndexed { idx, code ->
+                            if (idx > 0) {
+                                OchaText("+", style = OchaTheme.textStyles.labelSmall, color = Color.White.copy(alpha = 0.42f))
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .clip(OchaCapsule)
+                                    .background(cs.primary.copy(alpha = 0.28f), OchaCapsule)
+                                    .clickable {
+                                        val next = key.keys.filterIndexed { i, _ -> i != idx }
+                                        val autoLabel = if (!customNamed && next.isNotEmpty()) {
+                                            InputCatalog.shortLabelForCodes(next, actions)
+                                        } else key.label
+                                        onReplace(key.copy(keys = next, label = autoLabel))
+                                    }
+                                    .padding(horizontal = 9.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                OchaText(
+                                    InputCatalog.displayLabel(code, actions),
+                                    style = OchaTheme.textStyles.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = Color.White,
+                                )
+                                OchaIcon("x", tint = Color.White.copy(alpha = 0.68f), size = 10.dp)
+                            }
+                        }
                     }
                 }
-            }
-        } else {
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                OchaText(
-                    "绑定按键 / 组合键 (${key.keys.size}/4)",
-                    style = OchaTheme.textStyles.footnote,
-                    color = Color.White.copy(alpha = 0.68f),
-                )
-                if (key.keys.size < 4) {
-                    OchaText(
-                        if (addingChordKey) "收起键表" else "+ 添加组合键",
-                        style = OchaTheme.textStyles.footnote.copy(fontWeight = FontWeight.SemiBold),
-                        color = cs.primary,
-                        modifier = Modifier.clickable { addingChordKey = !addingChordKey },
-                    )
-                }
-            }
 
-            ChordChipsRow(
-                codes = key.keys,
-                actions = actions,
-                onRemove = { code ->
-                    val next = key.keys.filterNot { it == code }
-                    if (next.isNotEmpty()) onReplace(key.copy(keys = next))
-                },
-            )
-
-            if (addingChordKey || key.keys.isEmpty()) {
-                KeyPickerGrid(
+                OneTapKeyGrid(
                     actions = actions,
-                    onPick = { code ->
-                        val next = if (code in key.keys) key.keys else (key.keys + code).take(4)
-                        onReplace(key.copy(keys = next))
-                    },
-                    onReplaceSingle = { code ->
-                        onReplace(key.copy(keys = listOf(code)))
-                        addingChordKey = false
+                    selectedCodes = key.keys.toSet(),
+                    onToggle = { code ->
+                        val next = if (code in key.keys) {
+                            key.keys - code
+                        } else if (key.keys.size < InputSpec.MAX_CHORD) {
+                            key.keys + code
+                        } else {
+                            key.keys.drop(1) + code
+                        }
+                        val autoLabel = if (!customNamed && next.isNotEmpty()) {
+                            InputCatalog.shortLabelForCodes(next, actions)
+                        } else key.label
+                        onReplace(key.copy(keys = next, label = autoLabel))
                     },
                 )
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun ChordChipsRow(
-    codes: List<String>,
-    actions: Map<String, NativeBridge.PluginAction>,
-    onRemove: (String) -> Unit,
-) {
-    val cs = OchaTheme.colorScheme
-    FlowRow(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        codes.forEach { code ->
-            Row(
-                modifier = Modifier
-                    .height(30.dp)
-                    .clip(OchaCapsule)
-                    .background(cs.primary.copy(alpha = 0.22f), OchaCapsule)
-                    .clickable(enabled = codes.size > 1) { onRemove(code) }
-                    .padding(horizontal = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                OchaText(
-                    InputCatalog.displayLabel(code, actions),
-                    style = OchaTheme.textStyles.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = Color.White,
+            } else {
+                // Directional stick presets
+                val modes = listOf("arrows" to "方向键", "wasd" to "WASD", "gamepad" to "手柄", "custom" to "自定义")
+                val modeIdx = modes.indexOfFirst { it.first == key.pad }.coerceAtLeast(0)
+                GlassSegmentBar(
+                    labels = modes.map { it.second },
+                    selectedIndex = modeIdx,
+                    onSelect = { idx ->
+                        val mode = modes[idx].first
+                        val baseDirs = when (mode) {
+                            "arrows", "wasd", "gamepad" -> InputCatalog.padDefaults(mode)
+                            else -> key.directions.ifEmpty { InputCatalog.padDefaults("arrows") }
+                        }
+                        onReplace(key.copy(pad = mode, directions = if (mode == "custom") baseDirs else emptyMap()))
+                    },
                 )
-                if (codes.size > 1) {
-                    OchaIcon("x", tint = Color.White.copy(alpha = 0.72f), size = 11.dp)
-                }
-            }
-        }
-    }
-}
 
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun KeyPickerGrid(
-    actions: Map<String, NativeBridge.PluginAction>,
-    onPick: (String) -> Unit,
-    onReplaceSingle: (String) -> Unit,
-) {
-    val cs = OchaTheme.colorScheme
-    var tab by remember { mutableIntStateOf(0) }
-    var appendMode by remember { mutableStateOf(true) }
-    val tabs = remember(actions) {
-        if (actions.isNotEmpty()) listOf("鼠键", "手柄", "键盘", "动作") else listOf("鼠键", "手柄", "键盘")
-    }
-
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(Modifier.weight(1f)) {
-                OchaSegmentedControl(
-                    selectedIndex = tab.coerceIn(0, tabs.lastIndex),
-                    onSelect = { tab = it },
-                    items = tabs,
+                // 4 direction selector pills
+                val resolvedDirs = InputCatalog.resolvePadDirections(key)
+                val dirOrder = listOf("up" to "↑", "down" to "↓", "left" to "←", "right" to "→")
+                Row(
                     modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    for ((dirKey, sym) in dirOrder) {
+                        val bound = resolvedDirs[dirKey].orEmpty()
+                        val selected = activeDir == dirKey
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(28.dp)
+                                .clip(OchaRoundedRectangle(9.dp))
+                                .background(
+                                    if (selected) cs.primary.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.08f),
+                                    OchaRoundedRectangle(9.dp),
+                                )
+                                .clickable { activeDir = dirKey }
+                                .padding(horizontal = 6.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            OchaText(
+                                "$sym ${InputCatalog.shortLabelForCodes(bound, actions)}",
+                                style = OchaTheme.textStyles.labelSmall.copy(
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                ),
+                                color = if (selected) Color.White else Color.White.copy(alpha = 0.72f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+
+                val currentDirCodes = resolvedDirs[activeDir].orEmpty()
+                OneTapKeyGrid(
+                    actions = actions,
+                    selectedCodes = currentDirCodes.toSet(),
+                    onToggle = { code ->
+                        val nextCodes = if (code in currentDirCodes) {
+                            currentDirCodes - code
+                        } else if (currentDirCodes.size < InputSpec.MAX_CHORD) {
+                            currentDirCodes + code
+                        } else {
+                            currentDirCodes.drop(1) + code
+                        }
+                        val nextDirs = resolvedDirs.toMutableMap().apply { put(activeDir, nextCodes) }
+                        onReplace(key.copy(pad = "custom", directions = nextDirs))
+                    },
                 )
             }
-        }
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            SmallModeTag("追加组合", appendMode) { appendMode = true }
-            SmallModeTag("替换单键", !appendMode) { appendMode = false }
-        }
-        val list: List<KeyOption> = when (tab) {
-            0 -> InputCatalog.mouseKeys
-            1 -> InputCatalog.gamepadKeys
-            2 -> InputCatalog.keyboardKeys
-            else -> actions.values.map { KeyOption(it.target, it.label) }
-        }
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            for (opt in list) {
+        } else {
+            // Tab STYLE: inline label + shape + size sliders
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Box(
                     modifier = Modifier
-                        .height(30.dp)
-                        .clip(OchaCapsule)
-                        .background(Color.White.copy(alpha = 0.10f), OchaCapsule)
-                        .clickable { if (appendMode) onPick(opt.code) else onReplaceSingle(opt.code) }
-                        .padding(horizontal = 11.dp),
-                    contentAlignment = Alignment.Center,
+                        .weight(1f)
+                        .height(32.dp)
+                        .clip(OchaRoundedRectangle(10.dp))
+                        .background(Color.White.copy(alpha = 0.09f))
+                        .padding(horizontal = 10.dp),
+                    contentAlignment = Alignment.CenterStart,
                 ) {
-                    OchaText(
-                        opt.label,
-                        style = OchaTheme.textStyles.labelSmall.copy(fontWeight = FontWeight.Medium),
-                        color = Color.White.copy(alpha = 0.92f),
-                        maxLines = 1,
+                    if (labelDraft.isEmpty()) {
+                        OchaText("名称", style = OchaTheme.textStyles.footnote, color = Color.White.copy(alpha = 0.38f))
+                    }
+                    BasicTextField(
+                        value = labelDraft,
+                        onValueChange = { next ->
+                            val clipped = next.take(InputSpec.MAX_LABEL)
+                            labelDraft = clipped
+                            customNamed = true
+                            if (clipped.isNotBlank()) onReplace(key.copy(label = clipped))
+                        },
+                        singleLine = true,
+                        textStyle = OchaTheme.textStyles.footnote.copy(color = Color.White),
+                        cursorBrush = SolidColor(cs.primary),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+
+                if (!isPad) {
+                    Row(
+                        modifier = Modifier
+                            .clip(OchaCapsule)
+                            .background(Color.White.copy(alpha = 0.08f), OchaCapsule)
+                            .padding(2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        DockTabPill("圆形", key.circle) {
+                            val sz = min(key.width, key.height).coerceIn(40f, 88f)
+                            onReplace(key.copy(circle = true, width = sz, height = sz))
+                        }
+                        DockTabPill("胶囊", !key.circle) {
+                            onReplace(key.copy(circle = false, width = key.width.coerceAtLeast(58f), height = key.height.coerceIn(34f, 64f)))
+                        }
+                    }
+                }
+            }
+
+            if (isPad) {
+                CompactSlider(
+                    label = "大小",
+                    valueText = "${key.width.roundToInt()}",
+                    value = key.width,
+                    range = 88f..176f,
+                    onChange = { v -> onReplace(key.copy(width = v, height = v)) },
+                )
+            } else if (key.circle) {
+                CompactSlider(
+                    label = "大小",
+                    valueText = "${key.width.roundToInt()}",
+                    value = key.width,
+                    range = 38f..92f,
+                    onChange = { v -> onReplace(key.copy(width = v, height = v)) },
+                )
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    CompactSlider(
+                        label = "宽",
+                        valueText = "${key.width.roundToInt()}",
+                        value = key.width,
+                        range = 42f..150f,
+                        onChange = { v -> onReplace(key.copy(width = v)) },
+                        modifier = Modifier.weight(1f),
+                    )
+                    CompactSlider(
+                        label = "高",
+                        valueText = "${key.height.roundToInt()}",
+                        value = key.height,
+                        range = 30f..86f,
+                        onChange = { v -> onReplace(key.copy(height = v)) },
+                        modifier = Modifier.weight(1f),
                     )
                 }
             }
@@ -1154,136 +1413,224 @@ private fun KeyPickerGrid(
 }
 
 @Composable
-private fun SmallModeTag(label: String, selected: Boolean, onClick: () -> Unit) {
-    val cs = OchaTheme.colorScheme
+private fun DockTabPill(label: String, selected: Boolean, onClick: () -> Unit) {
     Box(
         modifier = Modifier
             .height(26.dp)
             .clip(OchaCapsule)
-            .background(if (selected) cs.primary.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.06f), OchaCapsule)
+            .background(if (selected) Color.White.copy(alpha = 0.20f) else Color.Transparent, OchaCapsule)
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp),
         contentAlignment = Alignment.Center,
     ) {
         OchaText(
-            label,
-            style = OchaTheme.textStyles.labelSmall.copy(fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal),
-            color = if (selected) cs.primary else Color.White.copy(alpha = 0.70f),
+            text = label,
+            style = OchaTheme.textStyles.labelSmall.copy(
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            ),
+            color = if (selected) Color.White else Color.White.copy(alpha = 0.62f),
+            maxLines = 1,
         )
     }
 }
 
+/**
+ * Tight 1-tap keycap grid using the unified borderless segmented bar + frosted keycaps.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun AddControlSheet(
+private fun OneTapKeyGrid(
+    actions: Map<String, NativeBridge.PluginAction>,
+    selectedCodes: Set<String>,
+    onToggle: (String) -> Unit,
+) {
+    val hasActions = actions.isNotEmpty()
+    val tabs = remember(hasActions) {
+        if (hasActions) listOf("鼠键", "手柄", "键盘", "动作") else listOf("鼠键", "手柄", "键盘")
+    }
+    var cat by remember { mutableIntStateOf(0) }
+
+    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        GlassSegmentBar(labels = tabs, selectedIndex = cat, onSelect = { cat = it })
+
+        val items = remember(cat, actions) {
+            when (cat) {
+                0 -> InputCatalog.mouse
+                1 -> InputCatalog.gamepad
+                2 -> InputCatalog.keyboard
+                else -> actions.values.sortedBy { it.id }.map { KeyOption(it.target, it.label) }
+            }
+        }
+
+        if (cat == 0) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                for (opt in items) {
+                    FrostedKeycap(
+                        label = opt.label,
+                        selected = opt.code in selectedCodes,
+                        modifier = Modifier.weight(1f),
+                        onClick = { onToggle(opt.code) },
+                    )
+                }
+            }
+        } else {
+            FlowRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 96.dp)
+                    .verticalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                for (opt in items) {
+                    FrostedKeycap(
+                        label = opt.label,
+                        selected = opt.code in selectedCodes,
+                        onClick = { onToggle(opt.code) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Clean, borderless liquid-glass Add tray:
+ * Segmented capsule switcher (`鼠键 | 摇杆 | 手柄 | 键盘 [+ 动作]`) + uniform frosted keycaps.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CompactAddPopover(
     backdrop: Backdrop,
     glassOn: Boolean,
     actions: Map<String, NativeBridge.PluginAction>,
     onAdd: (OverlayKey) -> Unit,
-    onAddBatch: (List<OverlayKey>) -> Unit,
     nextId: (String) -> String,
 ) {
-    val cs = OchaTheme.colorScheme
-    var tab by remember { mutableIntStateOf(0) }
-    val tabs = remember(actions) {
-        if (actions.isNotEmpty()) listOf("鼠键", "手柄", "摇杆", "键盘", "动作") else listOf("鼠键", "手柄", "摇杆", "键盘")
+    val hasActions = actions.isNotEmpty()
+    val tabs = remember(hasActions) {
+        if (hasActions) listOf("鼠键", "摇杆", "手柄", "键盘", "动作")
+        else listOf("鼠键", "摇杆", "手柄", "键盘")
     }
+    var cat by remember { mutableIntStateOf(0) }
 
     Column(
         modifier = Modifier
-            .widthIn(min = 300.dp, max = 380.dp)
-            .heightIn(max = 310.dp)
-            .runtimeGlassSurface(backdrop, glassOn, OchaRoundedRectangle(24.dp), Color(0x88161820))
+            .widthIn(min = 310.dp, max = 440.dp)
+            .runtimeGlassSurface(backdrop, glassOn, OchaRoundedRectangle(22.dp), Color(0x8C161820))
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(9.dp),
     ) {
-        OchaSegmentedControl(
-            selectedIndex = tab.coerceIn(0, tabs.lastIndex),
-            onSelect = { tab = it },
-            items = tabs,
-            modifier = Modifier.fillMaxWidth(),
-        )
+        GlassSegmentBar(labels = tabs, selectedIndex = cat, onSelect = { cat = it })
 
-        when (tab) {
+        when (cat) {
             0 -> {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (opt in InputCatalog.mouseKeys) {
-                        AddChoicePill(opt.label) {
-                            onAdd(OverlayKey.bar(nextId("mouse"), listOf(opt.code), opt.label, 0.82f, 0.82f, 64f))
-                        }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    FrostedKeycap("左键", modifier = Modifier.weight(1f)) {
+                        onAdd(OverlayKey.bar(nextId("ml"), listOf(CODE_MOUSE_LEFT), "左键", 0.72f, 0.72f, 64f))
                     }
-                    AddChoicePill("一键添加 左/中/右", accent = true) {
-                        onAddBatch(
-                            listOf(
-                                OverlayKey.bar("m_left", listOf(CODE_MOUSE_LEFT), "左键", 0.74f, 0.86f, 64f),
-                                OverlayKey.bar("m_mid", listOf(CODE_MOUSE_MIDDLE), "中键", 0.84f, 0.86f, 56f),
-                                OverlayKey.bar("m_right", listOf(CODE_MOUSE_RIGHT), "右键", 0.94f, 0.86f, 64f),
-                            ),
-                        )
+                    FrostedKeycap("中键", modifier = Modifier.weight(1f)) {
+                        onAdd(OverlayKey.bar(nextId("mm"), listOf(CODE_MOUSE_MIDDLE), "中键", 0.80f, 0.72f, 60f))
+                    }
+                    FrostedKeycap("右键", modifier = Modifier.weight(1f)) {
+                        onAdd(OverlayKey.bar(nextId("mr"), listOf(CODE_MOUSE_RIGHT), "右键", 0.88f, 0.72f, 64f))
+                    }
+                    FrostedKeycap("组合键", modifier = Modifier.weight(1f)) {
+                        onAdd(OverlayKey.bar(nextId("combo"), listOf("ControlLeft", "KeyZ"), "组合", 0.50f, 0.76f, 68f))
                     }
                 }
             }
             1 -> {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (opt in InputCatalog.gamepadKeys) {
-                        val isShoulder = opt.code.startsWith("GamepadL") || opt.code.startsWith("GamepadR") || opt.code.endsWith("Start") || opt.code.endsWith("Select")
-                        AddChoicePill(opt.label) {
-                            onAdd(
-                                if (isShoulder) OverlayKey.bar(nextId("gp"), listOf(opt.code), opt.label, 0.5f, 0.3f, 62f)
-                                else OverlayKey.round(nextId("gp"), listOf(opt.code), opt.label, 0.82f, 0.72f, 50f),
-                            )
-                        }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    FrostedKeycap("方向键", modifier = Modifier.weight(1f)) {
+                        onAdd(OverlayKey.stick(nextId("stick"), "arrows", "摇杆", 0.16f, 0.72f))
                     }
-                    AddChoicePill("添加 ABXY 四键", accent = true) {
-                        onAddBatch(
-                            listOf(
-                                OverlayKey.round("gp_y", listOf("GamepadY"), "Y", 0.84f, 0.52f, 48f),
-                                OverlayKey.round("gp_x", listOf("GamepadX"), "X", 0.76f, 0.68f, 48f),
-                                OverlayKey.round("gp_b", listOf("GamepadB"), "B", 0.92f, 0.68f, 48f),
-                                OverlayKey.round("gp_a", listOf("GamepadA"), "A", 0.84f, 0.84f, 52f),
+                    FrostedKeycap("WASD", modifier = Modifier.weight(1f)) {
+                        onAdd(OverlayKey.stick(nextId("stick"), "wasd", "摇杆", 0.16f, 0.72f))
+                    }
+                    FrostedKeycap("手柄", modifier = Modifier.weight(1f)) {
+                        onAdd(OverlayKey.stick(nextId("stick"), "gamepad", "摇杆", 0.16f, 0.72f))
+                    }
+                    FrostedKeycap("自定义", modifier = Modifier.weight(1f)) {
+                        onAdd(
+                            OverlayKey.stick(
+                                nextId("stick"),
+                                "custom",
+                                "摇杆",
+                                0.16f,
+                                0.72f,
+                                directions = InputCatalog.padDefaults("arrows"),
                             ),
                         )
                     }
                 }
             }
             2 -> {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AddChoicePill("方向键摇杆 (↑↓←→)") {
-                        onAdd(OverlayKey.stick(nextId("stick"), "arrows", "方向", 0.08f, 0.72f, 124f))
-                    }
-                    AddChoicePill("WASD 摇杆") {
-                        onAdd(OverlayKey.stick(nextId("stick"), "wasd", "WASD", 0.08f, 0.72f, 124f))
-                    }
-                    AddChoicePill("手柄十字摇杆") {
-                        onAdd(OverlayKey.stick(nextId("stick"), "gamepad", "摇杆", 0.08f, 0.72f, 124f))
-                    }
-                    AddChoicePill("自定义四向捆绑", accent = true) {
-                        onAdd(OverlayKey.stick(nextId("stick"), "custom", "自定义", 0.08f, 0.72f, 124f))
+                FlowRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 148.dp)
+                        .verticalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    for (opt in InputCatalog.gamepad) {
+                        FrostedKeycap(opt.label) {
+                            val isBar = opt.code == "GamepadStart" || opt.code == "GamepadSelect"
+                            val item = if (isBar) {
+                                OverlayKey.bar(nextId("gp"), listOf(opt.code), opt.label, 0.50f, 0.86f, 66f)
+                            } else {
+                                OverlayKey.round(nextId("gp"), listOf(opt.code), opt.label, 0.82f, 0.72f, 54f)
+                            }
+                            onAdd(item)
+                        }
                     }
                 }
             }
             3 -> {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AddChoicePill("组合键 (Ctrl+S)", accent = true) {
-                        onAdd(OverlayKey.bar(nextId("combo"), listOf("ControlLeft", "KeyS"), "Ctrl+S", 0.5f, 0.75f, 76f))
-                    }
-                    AddChoicePill("组合键 (Shift+左键)", accent = true) {
-                        onAdd(OverlayKey.bar(nextId("combo"), listOf("ShiftLeft", CODE_MOUSE_LEFT), "Shift+左", 0.5f, 0.75f, 84f))
-                    }
-                    for (opt in InputCatalog.keyboardKeys) {
-                        AddChoicePill(opt.label) {
-                            onAdd(OverlayKey.bar(nextId("key"), listOf(opt.code), opt.label, 0.5f, 0.72f, 62f))
+                FlowRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 148.dp)
+                        .verticalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    for (opt in InputCatalog.keyboard) {
+                        FrostedKeycap(opt.label) {
+                            val isRound = opt.label.length == 1
+                            val item = if (isRound) {
+                                OverlayKey.round(nextId("kb"), listOf(opt.code), opt.label, 0.78f, 0.72f, 50f)
+                            } else {
+                                OverlayKey.bar(nextId("kb"), listOf(opt.code), opt.label, 0.78f, 0.72f, 62f)
+                            }
+                            onAdd(item)
                         }
                     }
                 }
             }
             else -> {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (act in actions.values) {
-                        AddChoicePill(act.label) {
-                            onAdd(OverlayKey.bar(nextId("act"), listOf(act.target), act.label, 0.5f, 0.82f, 68f))
+                FlowRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 148.dp)
+                        .verticalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    for (act in actions.values.sortedBy { it.id }) {
+                        FrostedKeycap(act.label) {
+                            onAdd(OverlayKey.bar(nextId("act"), listOf(act.target), act.label.take(InputSpec.MAX_LABEL), 0.50f, 0.80f, 72f))
                         }
                     }
                 }
@@ -1292,267 +1639,70 @@ private fun AddControlSheet(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PresetSheet(
-    backdrop: Backdrop,
-    glassOn: Boolean,
-    onApply: (List<OverlayKey>) -> Unit,
-) {
-    Column(
-        modifier = Modifier
-            .widthIn(min = 280.dp, max = 360.dp)
-            .runtimeGlassSurface(backdrop, glassOn, OchaRoundedRectangle(24.dp), Color(0x88161820))
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        OchaText("选择布局模板", style = OchaTheme.textStyles.subhead.copy(fontWeight = FontWeight.SemiBold), color = Color.White)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            AddChoicePill("标准手柄") { onApply(TouchPreset.GAMEPAD.buttons) }
-            AddChoicePill("完整手柄 (含肩键/摇杆)", accent = true) { onApply(InputCatalog.fullGamepadPreset()) }
-            AddChoicePill("桌面键鼠 (WASD+左中右)", accent = true) { onApply(InputCatalog.desktopMousePreset()) }
-            AddChoicePill("桌面键盘") { onApply(TouchPreset.DESKTOP.buttons) }
-            AddChoicePill("阅读翻页") { onApply(TouchPreset.NOVEL.buttons) }
-            AddChoicePill("极简双键") { onApply(TouchPreset.MINIMAL.buttons) }
-            AddChoicePill("清空屏幕按键", destructive = true) { onApply(emptyList()) }
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun RemapSheet(
-    backdrop: Backdrop,
-    glassOn: Boolean,
-    bindings: Map<String, List<String>>,
-    actions: Map<String, NativeBridge.PluginAction>,
-    capturedSource: String?,
-    waitingCapture: Boolean,
-    onRequestCapture: () -> Unit,
-    onClearCaptured: () -> Unit,
-    onBindingsChange: (Map<String, List<String>>) -> Unit,
-) {
-    val cs = OchaTheme.colorScheme
-    var selectedSource by remember(capturedSource) { mutableStateOf(capturedSource) }
-    var targetChord by remember(selectedSource) {
-        mutableStateOf(selectedSource?.let { bindings[it] }.orEmpty())
-    }
-
-    Column(
-        modifier = Modifier
-            .widthIn(min = 300.dp, max = 380.dp)
-            .heightIn(max = 330.dp)
-            .runtimeGlassSurface(backdrop, glassOn, OchaRoundedRectangle(24.dp), Color(0x8A161820))
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            OchaText("实体手柄 / 键盘重映射", style = OchaTheme.textStyles.subhead.copy(fontWeight = FontWeight.SemiBold), color = Color.White)
-            Box(
-                modifier = Modifier
-                    .height(28.dp)
-                    .clip(OchaCapsule)
-                    .background(if (waitingCapture) cs.primary.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.10f), OchaCapsule)
-                    .clickable(onClick = onRequestCapture)
-                    .padding(horizontal = 10.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                OchaText(
-                    if (waitingCapture) "请按下实体键…" else "按键捕获",
-                    style = OchaTheme.textStyles.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = if (waitingCapture) cs.primary else Color.White.copy(alpha = 0.90f),
-                )
-            }
-        }
-
-        if (selectedSource == null) {
-            // Existing remaps
-            if (bindings.isNotEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    for ((src, targets) in bindings) {
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .clip(OchaRoundedRectangle(12.dp))
-                                .background(Color.White.copy(alpha = 0.07f))
-                                .clickable {
-                                    selectedSource = src
-                                    targetChord = targets
-                                }
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            OchaText(
-                                "${InputCatalog.displayLabel(src, actions)}  →  ${targets.joinToString(" + ") { InputCatalog.displayLabel(it, actions) }}",
-                                style = OchaTheme.textStyles.footnote,
-                                color = Color.White.copy(alpha = 0.92f),
-                                modifier = Modifier.weight(1f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            MiniGlassIcon("trash-2", Color(0xFFFF6961)) {
-                                onBindingsChange(bindings - src)
-                            }
-                        }
-                    }
-                }
-            }
-
-            OchaText("选择要重映射的实体源按键", style = OchaTheme.textStyles.footnote, color = Color.White.copy(alpha = 0.65f))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                for (opt in InputCatalog.gamepadKeys + InputCatalog.keyboardKeys.take(15)) {
-                    Box(
-                        modifier = Modifier
-                            .height(30.dp)
-                            .clip(OchaCapsule)
-                            .background(if (opt.code in bindings) cs.primary.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.09f), OchaCapsule)
-                            .clickable {
-                                selectedSource = opt.code
-                                targetChord = bindings[opt.code].orEmpty()
-                            }
-                            .padding(horizontal = 10.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        OchaText(opt.label, style = OchaTheme.textStyles.labelSmall, color = Color.White.copy(alpha = 0.92f))
-                    }
-                }
-            }
-        } else {
-            val src = selectedSource!!
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                OchaText(
-                    "源按键: ${InputCatalog.displayLabel(src, actions)}",
-                    style = OchaTheme.textStyles.footnote.copy(fontWeight = FontWeight.SemiBold),
-                    color = cs.primary,
-                )
-                OchaText(
-                    "返回列表",
-                    style = OchaTheme.textStyles.footnote,
-                    color = Color.White.copy(alpha = 0.72f),
-                    modifier = Modifier.clickable {
-                        selectedSource = null
-                        onClearCaptured()
-                    },
-                )
-            }
-            if (targetChord.isNotEmpty()) {
-                ChordChipsRow(
-                    codes = targetChord,
-                    actions = actions,
-                    onRemove = { c ->
-                        val next = targetChord.filterNot { it == c }
-                        targetChord = next
-                        onBindingsChange(if (next.isEmpty()) bindings - src else bindings + (src to next))
-                    },
-                )
-            }
-            KeyPickerGrid(
-                actions = actions,
-                onPick = { c ->
-                    val next = if (c in targetChord) targetChord else (targetChord + c).take(4)
-                    targetChord = next
-                    onBindingsChange(bindings + (src to next))
-                },
-                onReplaceSingle = { c ->
-                    targetChord = listOf(c)
-                    onBindingsChange(bindings + (src to listOf(c)))
-                },
-            )
-        }
-    }
-}
-
-@Composable
-private fun AppearanceSheet(
+private fun CompactAppearancePopover(
     backdrop: Backdrop,
     glassOn: Boolean,
     opacity: Float,
     scale: Float,
     mouseBarVisible: Boolean,
+    hasCustomMouse: Boolean,
+    hasEngineButtons: Boolean,
+    autoMapEnabled: Boolean,
     onOpacityChange: (Float) -> Unit,
     onScaleChange: (Float) -> Unit,
     onMouseBarVisibleChange: (Boolean) -> Unit,
+    onAutoMapToggle: ((Boolean) -> Unit)?,
 ) {
     Column(
         modifier = Modifier
-            .widthIn(min = 280.dp, max = 340.dp)
-            .runtimeGlassSurface(backdrop, glassOn, OchaRoundedRectangle(24.dp), Color(0x88161820))
+            .widthIn(min = 290.dp, max = 380.dp)
+            .runtimeGlassSurface(backdrop, glassOn, OchaRoundedRectangle(22.dp), Color(0x8C161820))
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        CompactSliderRow(
-            label = "按键透明度",
-            valueText = "${(opacity * 100).roundToInt()}%",
-            value = opacity.coerceIn(0.25f, 1f),
-            range = 0.25f..1f,
-            onChange = onOpacityChange,
-        )
-        CompactSliderRow(
-            label = "全局缩放",
-            valueText = "${(scale * 100).roundToInt()}%",
-            value = scale.coerceIn(0.65f, 1.4f),
-            range = 0.65f..1.4f,
-            onChange = onScaleChange,
-        )
         Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            OchaText("指针/触控板快捷鼠键 (左/中/右)", style = OchaTheme.textStyles.footnote, color = Color.White.copy(alpha = 0.90f))
-            OchaSwitch(checked = mouseBarVisible, onCheckedChange = onMouseBarVisibleChange)
+            CompactSlider(
+                label = "透明度",
+                valueText = "${(opacity * 100).roundToInt()}%",
+                value = opacity,
+                range = 0.25f..1f,
+                onChange = onOpacityChange,
+                modifier = Modifier.weight(1f),
+            )
+            CompactSlider(
+                label = "缩放",
+                valueText = "${(scale * 100).roundToInt()}%",
+                value = scale,
+                range = 0.75f..1.45f,
+                onChange = onScaleChange,
+                modifier = Modifier.weight(1f),
+            )
         }
-    }
-}
-
-@Composable
-private fun AddChoicePill(
-    label: String,
-    accent: Boolean = false,
-    destructive: Boolean = false,
-    onClick: () -> Unit,
-) {
-    val cs = OchaTheme.colorScheme
-    val interaction = remember { MutableInteractionSource() }
-    val bg = when {
-        destructive -> Color(0xFFFF6961).copy(alpha = 0.20f)
-        accent -> cs.primary.copy(alpha = 0.24f)
-        else -> Color.White.copy(alpha = 0.10f)
-    }
-    val fg = when {
-        destructive -> Color(0xFFFF6961)
-        accent -> cs.primary
-        else -> Color.White.copy(alpha = 0.94f)
-    }
-    Box(
-        modifier = Modifier
-            .height(34.dp)
-            .ochaPressScale(interaction, pressedScale = 0.93f)
-            .clip(OchaCapsule)
-            .background(bg, OchaCapsule)
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
-            .padding(horizontal = 13.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        OchaText(
-            label,
-            style = OchaTheme.textStyles.footnote.copy(fontWeight = if (accent || destructive) FontWeight.SemiBold else FontWeight.Medium),
-            color = fg,
-            maxLines = 1,
-        )
+        if (hasEngineButtons && onAutoMapToggle != null) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OchaText("自动映射", style = OchaTheme.textStyles.footnote, color = Color.White.copy(alpha = 0.90f))
+                OchaSwitch(checked = autoMapEnabled, onCheckedChange = onAutoMapToggle)
+            }
+        }
+        if (!hasCustomMouse) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OchaText("快捷鼠键", style = OchaTheme.textStyles.footnote, color = Color.White.copy(alpha = 0.90f))
+                OchaSwitch(checked = mouseBarVisible, onCheckedChange = onMouseBarVisibleChange)
+            }
+        }
     }
 }
 
@@ -1561,42 +1711,39 @@ private fun MiniGlassIcon(icon: String, tint: Color, onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     Box(
         modifier = Modifier
-            .size(30.dp)
-            .ochaPressScale(interaction, pressedScale = 0.90f)
+            .size(26.dp)
             .clip(CircleShape)
             .background(Color.White.copy(alpha = 0.08f), CircleShape)
+            .ochaPressScale(interaction, 0.90f)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        OchaIcon(icon, tint = tint, size = 14.dp)
+        OchaIcon(icon, tint = tint, size = 13.dp)
     }
 }
 
 @Composable
-private fun CompactSliderRow(
+private fun CompactSlider(
     label: String,
     valueText: String,
     value: Float,
     range: ClosedFloatingPointRange<Float>,
     onChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(1.dp)) {
         Row(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            OchaText(label, style = OchaTheme.textStyles.footnote, color = Color.White.copy(alpha = 0.85f))
+            OchaText(label, style = OchaTheme.textStyles.labelSmall, color = Color.White.copy(alpha = 0.80f))
             OchaText(
                 valueText,
                 style = OchaTheme.textStyles.labelSmall.copy(fontFeatureSettings = "tnum"),
-                color = Color.White.copy(alpha = 0.65f),
+                color = Color.White.copy(alpha = 0.62f),
             )
         }
-        OchaGlassSlider(
-            value = value,
-            onValueChange = onChange,
-            valueRange = range,
-        )
+        OchaGlassSlider(value = value, onValueChange = onChange, valueRange = range)
     }
 }

@@ -557,26 +557,6 @@ fun EmptyStateView(
     }
 }
 
-@Composable
-fun BootSceneBackdrop(accent: Color, modifier: Modifier = Modifier) {
-    Canvas(modifier.fillMaxSize()) {
-        drawRect(
-            Brush.verticalGradient(
-                listOf(accent.copy(alpha = 0.42f), Color(0xFF0A0D12), Color(0xFF050608)),
-            ),
-        )
-        drawCircle(
-            brush = Brush.radialGradient(
-                listOf(accent.copy(alpha = 0.25f), Color.Transparent),
-                center = Offset(size.width * 0.5f, size.height * 0.35f),
-                radius = maxOf(size.width, size.height) * 0.65f,
-            ),
-            radius = maxOf(size.width, size.height) * 0.65f,
-            center = Offset(size.width * 0.5f, size.height * 0.35f),
-        )
-    }
-}
-
 private val TIME_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 private val DATE_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("M 月 d 日")
 

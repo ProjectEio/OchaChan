@@ -56,7 +56,6 @@ import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.highlight.Highlight
 import com.kyant.backdrop.shadow.InnerShadow
 import com.kyant.backdrop.shadow.Shadow
-import dev.ocha.core.ContainerProfile
 import dev.ocha.core.OchaBackgroundType
 import dev.ocha.core.OchaContainer
 import dev.ocha.core.OchaStore
@@ -84,7 +83,6 @@ import dev.ocha.ui.screens.AppUpdateDialog
 import dev.ocha.ui.screens.BackgroundSettingsScreen
 import dev.ocha.ui.screens.ContainerSettingsScreen
 import dev.ocha.ui.screens.ContainerStorageScreen
-import dev.ocha.ui.screens.ControlsEditorScreen
 import dev.ocha.ui.screens.CoverSettingsScreen
 import dev.ocha.ui.screens.ImporterSheet
 import dev.ocha.ui.screens.LibraryScreen
@@ -131,7 +129,6 @@ fun OchaApp(
     }
     var showUpdateDialog by remember { mutableStateOf(false) }
     var activeRuntime by remember { mutableStateOf<OchaContainer?>(null) }
-    var activeControlsEditor by remember { mutableStateOf<Pair<ContainerProfile, (ContainerProfile) -> Unit>?>(null) }
     val dragBridge = remember { ShelfDragBridge() }
 
     LaunchedEffect(Unit) {
@@ -171,6 +168,28 @@ fun OchaApp(
 
     fun openRuntime(item: OchaContainer) {
         store.markOpened(item)
+        val eng = store.engineFor(item.id)
+        val mainAct = activity as? dev.ocha.MainActivity
+        if (eng != null && mainAct != null && item.entry.isNotEmpty() && mainAct.hasPlayerDelegate(eng.id)) {
+            val liveProf = store.containers.firstOrNull { it.id == item.id }?.profile ?: item.profile
+            mainAct.launchPlayer(
+                game = item.id,
+                engine = eng.id,
+                entry = item.entry,
+                profileJson = liveProf.toJson().toString(),
+                accentId = store.accent.prefName,
+                glassEnabled = store.glassEnabled,
+            ) { res, updatedProfileJson ->
+                if (!updatedProfileJson.isNullOrEmpty()) {
+                    runCatching {
+                        val updated = dev.ocha.core.ContainerProfile.fromJson(org.json.JSONObject(updatedProfileJson))
+                        store.updateContainerProfile(item.id) { updated }
+                    }
+                }
+                res.onFailure { toast.show(it.message ?: "启动播放器失败") }
+            }
+            return
+        }
         activeRuntime = item
     }
 
@@ -253,9 +272,6 @@ fun OchaApp(
                                     toast = toast,
                                     onBack = { nav.pop() },
                                     onOpenStorage = { nav.push("storage/$id") },
-                                    onEditControls = { profile, onSaved ->
-                                        activeControlsEditor = profile to onSaved
-                                    },
                                 )
                             }
                         } else {
@@ -342,18 +358,6 @@ fun OchaApp(
                     container = item,
                     toast = toast,
                     onExit = { activeRuntime = null },
-                )
-            }
-
-            activeControlsEditor?.let { (profile, onSaved) ->
-                ControlsEditorScreen(
-                    store = store,
-                    initialProfile = profile,
-                    onDone = { updated ->
-                        onSaved(updated)
-                        activeControlsEditor = null
-                    },
-                    onCancel = { activeControlsEditor = null },
                 )
             }
 
