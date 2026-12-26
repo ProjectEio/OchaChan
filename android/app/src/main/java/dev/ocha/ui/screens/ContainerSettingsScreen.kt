@@ -150,14 +150,7 @@ fun ContainerSettingsScreen(
 
     val curEngine = store.engineFor(draft.id)
 
-    fun containerControlsFor(plugin: OchaPlugin): List<NativeBridge.PluginControl> {
-        val schema = store.pluginSchema(plugin.id)
-        return if (plugin.containerConfigIds.isNotEmpty()) {
-            schema.filter { it.id in plugin.containerConfigIds }
-        } else {
-            schema
-        }
-    }
+    fun containerControlsFor(plugin: OchaPlugin): List<NativeBridge.PluginControl> = plugin.containerConfigs
 
     AnimatedContent(
         targetState = activeConfigPlugin,

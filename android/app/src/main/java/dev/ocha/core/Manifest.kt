@@ -38,19 +38,6 @@ class PluginManifest private constructor(val fields: Map<String, String>) {
         }
     }
 
-    private fun controlIds(key: String): Set<Int> {
-        val raw = fields[key]?.trim().orEmpty()
-        if (raw.isEmpty()) return emptySet()
-        return raw.split(',').map { token ->
-            val id = token.trim().toIntOrNull()
-            if (id == null || id <= 0) throw IllegalArgumentException("插件配置 ID 无效 $token")
-            id
-        }.toSet()
-    }
-
-    val globalConfigIds: Set<Int> get() = controlIds("ui_global")
-    val containerConfigIds: Set<Int> get() = controlIds("ui_container")
-
     companion object {
         fun read(directory: File): PluginManifest {
             val file = File(directory, "ocha.ini")

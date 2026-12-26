@@ -232,8 +232,7 @@ fun RuntimeScreen(
     val activeEngine = store.engineFor(container.id)
     val engineFillCtrl = panel?.items?.firstOrNull { it.id == ENGINE_FILL_MODE_CONTROL_ID }
     val engineControlsFill = engineFillCtrl != null ||
-        (activeEngine != null && (ENGINE_FILL_MODE_CONTROL_ID in activeEngine.globalConfigIds ||
-            ENGINE_FILL_MODE_CONTROL_ID in activeEngine.containerConfigIds))
+        (activeEngine != null && activeEngine.configs.any { it.id == ENGINE_FILL_MODE_CONTROL_ID })
     val savedFillMode = activeEngine?.let { eng ->
         profile.pluginConfig[eng.id]?.get(ENGINE_FILL_MODE_CONTROL_ID.toString())
             ?: store.globalPluginConfig(eng.id)[ENGINE_FILL_MODE_CONTROL_ID]
@@ -487,10 +486,9 @@ fun RuntimeScreen(
                 val replayedConfigs = mutableSetOf<Pair<String, Int>>()
 
                 fun syncPanelAndReplay(id: Long, p: NativeBridge.PluginPanel): NativeBridge.PluginPanel {
-                    store.recordPluginSchema(p.plugin, p.items)
                     val meta = store.available.firstOrNull { it.id == p.plugin }
-                    val globalIds = meta?.globalConfigIds.orEmpty()
-                    val containerIds = meta?.containerConfigIds.orEmpty()
+                    val globalIds = meta?.globalConfigs?.map { it.id }?.toSet().orEmpty()
+                    val containerIds = meta?.containerConfigs?.map { it.id }?.toSet().orEmpty()
                     val globalCfg = store.globalPluginConfig(p.plugin)
                     val perContainer = profile.pluginConfig[p.plugin].orEmpty()
                     val updatedItems = p.items.map { ctrl ->
@@ -962,14 +960,18 @@ fun RuntimeScreen(
                             val luma = (((t.color ushr 16) and 0xFF) * 299 +
                                 ((t.color ushr 8) and 0xFF) * 587 +
                                 (t.color and 0xFF) * 114) / 1000
-                            val shadowAlpha = if (luma > 128) (alpha * 128 / 255) else (alpha * 56 / 255)
-                            textPaint.setShadowLayer(1.4f, 1.0f, 1.2f, shadowAlpha shl 24)
+                            val shadowAlpha = if (luma > 128) (alpha * 128 / 255) else 0
+                            if (shadowAlpha > 0) {
+                                textPaint.setShadowLayer(1.2f, 1.0f, 1.0f, shadowAlpha shl 24)
+                            } else {
+                                textPaint.clearShadowLayer()
+                            }
                             val boxW = (if (t.width > 1f) t.width else (LOGICAL_WIDTH - t.x)).roundToInt().coerceAtLeast(1)
                             val alignment = if (t.centered) Layout.Alignment.ALIGN_CENTER else Layout.Alignment.ALIGN_NORMAL
                             val layout = StaticLayout.Builder
                                 .obtain(t.text, 0, t.text.length, textPaint, boxW)
                                 .setAlignment(alignment)
-                                .setLineSpacing(0f, 1.16f)
+                                .setLineSpacing(0f, 1.30f)
                                 .setIncludePad(false)
                                 .build()
                             nativeCanvas.save()
@@ -1254,7 +1256,7 @@ fun RuntimeScreen(
 
             val initConfigIds = remember(panel?.plugin, store.available) {
                 val pid = panel?.plugin ?: return@remember emptySet()
-                store.available.firstOrNull { it.id == pid }?.declaredControls?.map { it.id }?.toSet().orEmpty()
+                store.available.firstOrNull { it.id == pid }?.configs?.map { it.id }?.toSet().orEmpty()
             }
 
             RuntimeHudDock(
@@ -1301,7 +1303,9 @@ fun RuntimeScreen(
                         } else cur
                     }
                     val meta = store.available.firstOrNull { it.id == pluginId }
-                    if (meta != null && controlId in meta.globalConfigIds && controlId !in meta.containerConfigIds) {
+                    val inGlobal = meta?.globalConfigs?.any { it.id == controlId } == true
+                    val inContainer = meta?.containerConfigs?.any { it.id == controlId } == true
+                    if (inGlobal && !inContainer) {
                         store.setGlobalPluginConfig(pluginId, controlId, value)
                     } else {
                         store.setContainerPluginConfig(container, pluginId, controlId, value)

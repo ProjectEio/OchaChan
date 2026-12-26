@@ -131,78 +131,25 @@ data class OchaPlugin(
     val version: String,
     val kind: PluginKind,
     val path: String,
-    val globalConfigIds: Set<Int> = emptySet(),
-    val containerConfigIds: Set<Int> = emptySet(),
-    val declaredControls: List<NativeBridge.PluginControl> = emptyList(),
+    val configs: List<NativeBridge.PluginControl> = emptyList(),
 ) {
+    val globalConfigs: List<NativeBridge.PluginControl>
+        get() = configs.filter { it.scope and NativeBridge.UI_SCOPE_GLOBAL != 0 }
+
+    val containerConfigs: List<NativeBridge.PluginControl>
+        get() = configs.filter { it.scope and NativeBridge.UI_SCOPE_CONTAINER != 0 }
+
     companion object {
         fun fromCatalogRow(row: String): OchaPlugin {
             val fields = row.split('\t')
             require(fields.size >= 6) { "插件目录行无效" }
-            val pluginId = fields[1]
-            val globalIds = LinkedHashSet<Int>()
-            val containerIds = LinkedHashSet<Int>()
-            val controls = mutableListOf<NativeBridge.PluginControl>()
-
-            val col6 = fields.getOrNull(6)?.trim().orEmpty()
-            if (col6.startsWith("[")) {
-                runCatching {
-                    val arr = JSONArray(col6)
-                    for (i in 0 until arr.length()) {
-                        val obj = arr.optJSONObject(i) ?: continue
-                        val id = obj.optInt("id", 0)
-                        val kindIdx = obj.optInt("kind", 0) - 1
-                        val kind = NativeBridge.ControlKind.entries.getOrNull(kindIdx)
-                        val label = obj.optString("label", "")
-                        if (id <= 0 || kind == null || kind == NativeBridge.ControlKind.BUTTON || label.isEmpty()) continue
-                        val scope = obj.optInt("scope", 0)
-                        if (scope and 1 != 0) globalIds.add(id)
-                        if (scope and 2 != 0) containerIds.add(id)
-                        val slot = when (obj.optInt("slot", 0)) {
-                            1 -> "basic"
-                            2 -> "display"
-                            3 -> "controls"
-                            else -> "engine"
-                        }
-                        val opts = mutableListOf<String>()
-                        obj.optJSONArray("options")?.let { oa ->
-                            for (j in 0 until oa.length()) opts.add(oa.optString(j, ""))
-                        }
-                        controls.add(
-                            NativeBridge.PluginControl(
-                                plugin = pluginId,
-                                id = id,
-                                kind = kind,
-                                label = label,
-                                value = obj.optInt("value", 0),
-                                min = obj.optInt("min", 0),
-                                max = obj.optInt("max", 1),
-                                step = obj.optInt("step", 1).coerceAtLeast(1),
-                                options = opts,
-                                slot = slot,
-                            ),
-                        )
-                    }
-                }
-            } else {
-                fun parseIds(raw: String?): Set<Int> = raw.orEmpty()
-                    .split(',')
-                    .mapNotNull { it.trim().toIntOrNull()?.takeIf { n -> n > 0 } }
-                    .toSet()
-                globalIds.addAll(parseIds(col6))
-                if (fields.size > 7) containerIds.addAll(parseIds(fields[7]))
-            }
-
             return OchaPlugin(
-                id = pluginId,
+                id = fields[1],
                 label = fields[2],
                 description = fields[3],
                 version = fields[4],
                 kind = PluginKind.fromPref(fields[0]),
                 path = fields[5],
-                globalConfigIds = globalIds,
-                containerConfigIds = containerIds,
-                declaredControls = controls,
             )
         }
     }

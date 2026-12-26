@@ -2,7 +2,6 @@
 #include "detection.hpp"
 #include "elf_loader.hpp"
 #include "frame_buffer.hpp"
-#include "json.hpp"
 #include "tlv.hpp"
 #include <ocha.h>
 #include <algorithm>
@@ -246,34 +245,7 @@ struct Module {
     }
 
     string catalogRow() const {
-        string row = string(kind()) + "s\t" + id + "\t" + name + "\t" + description + "\t" + version + "\t" + clean(soPath);
-        if (!configs.empty()) {
-            row += "\t[";
-            for (size_t i = 0; i < configs.size(); ++i) {
-                if (i) row += ',';
-                const auto &c = configs[i];
-                row += "{\"id\":" + to_string(c.id) +
-                       ",\"scope\":" + to_string(c.scope) +
-                       ",\"slot\":" + to_string(c.slot) +
-                       ",\"kind\":" + to_string(c.kind) +
-                       ",\"label\":" + quoteJson(c.label) +
-                       ",\"value\":" + to_string(c.value) +
-                       ",\"min\":" + to_string(c.min) +
-                       ",\"max\":" + to_string(c.max) +
-                       ",\"step\":" + to_string(c.step);
-                if (!c.options.empty()) {
-                    row += ",\"options\":[";
-                    for (size_t j = 0; j < c.options.size(); ++j) {
-                        if (j) row += ',';
-                        row += quoteJson(c.options[j]);
-                    }
-                    row += ']';
-                }
-                row += '}';
-            }
-            row += ']';
-        }
-        return row;
+        return string(kind()) + "s\t" + id + "\t" + name + "\t" + description + "\t" + version + "\t" + clean(soPath);
     }
 
     Fields readManifest(const string &path) {
@@ -999,6 +971,34 @@ void Engine::writeFormatsTlv(FrameBuffer &out) const {
         }
     }
     if (out.length - start > UINT32_MAX) throw length_error("oversize format list");
+    const auto size = static_cast<uint32_t>(out.length - start);
+    std::memcpy(out.data + start - sizeof(size), &size, sizeof(size));
+}
+
+void Engine::writeConfigsTlv(FrameBuffer &out) const {
+    uint32_t total = 0;
+    for (const auto &m : modules) total += static_cast<uint32_t>(m->configs.size());
+
+    writeTlv(out, TlvConfigs, {});
+    const size_t start = out.length;
+    out.number(total);
+    for (const auto &m : modules) {
+        for (const auto &c : m->configs) {
+            out.text(m->id);
+            out.integer(c.id);
+            out.number(c.scope);
+            out.integer(c.slot);
+            out.integer(c.kind);
+            out.text(c.label);
+            out.integer(c.value);
+            out.integer(c.min);
+            out.integer(c.max);
+            out.integer(c.step);
+            out.number(static_cast<uint32_t>(c.options.size()));
+            for (const auto &opt : c.options) out.text(opt);
+        }
+    }
+    if (out.length - start > UINT32_MAX) throw length_error("oversize config list");
     const auto size = static_cast<uint32_t>(out.length - start);
     std::memcpy(out.data + start - sizeof(size), &size, sizeof(size));
 }

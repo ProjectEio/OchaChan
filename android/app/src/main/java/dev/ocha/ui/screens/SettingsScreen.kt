@@ -209,7 +209,7 @@ fun SettingsScreen(
             )
         }
 
-        // Dynamic plugin-declared global defaults (from installed plugins' ui_global + ui_schema / ocha_ui)
+        // API-registered plugin global defaults (ocha_register_config / ocha_register_*)
         val sharedGlobalConfigs = remember(store.available, store.pluginRevision) {
             data class Key(
                 val id: Int,
@@ -223,9 +223,7 @@ fun SettingsScreen(
             )
             val grouped = LinkedHashMap<Key, Pair<NativeBridge.PluginControl, MutableList<Pair<String, String>>>>()
             for (plugin in store.available) {
-                if (plugin.globalConfigIds.isEmpty()) continue
-                val schema = store.pluginSchema(plugin.id).filter { it.id in plugin.globalConfigIds }
-                for (ctrl in schema) {
+                for (ctrl in plugin.globalConfigs) {
                     val key = Key(ctrl.id, ctrl.kind, ctrl.label, ctrl.min, ctrl.max, ctrl.step, ctrl.options, ctrl.slot)
                     val entry = grouped.getOrPut(key) { ctrl to mutableListOf() }
                     entry.second.add(plugin.id to plugin.label)

@@ -105,7 +105,6 @@ class OchaStore(val context: Context) {
     private var pendingSave = false
     private val pluginScopes = mutableMapOf<String, PluginScope>()
     private val globalPluginConfig = mutableMapOf<String, MutableMap<Int, Int>>()
-    private val pluginSchemas = mutableMapOf<String, List<NativeBridge.PluginControl>>()
 
     init {
         migrateLegacyPrefsIfNeeded()
@@ -190,42 +189,6 @@ class OchaStore(val context: Context) {
             }
         }
 
-        state.optJSONObject("pluginSchemas")?.let { schemas ->
-            val pKeys = schemas.keys()
-            while (pKeys.hasNext()) {
-                val p = pKeys.next()
-                if (!validPluginId(p)) continue
-                val arr = schemas.optJSONArray(p) ?: continue
-                val list = mutableListOf<NativeBridge.PluginControl>()
-                for (i in 0 until arr.length()) {
-                    val obj = arr.optJSONObject(i) ?: continue
-                    val id = obj.optInt("id", 0)
-                    val kindName = obj.optString("kind", "")
-                    val kind = NativeBridge.ControlKind.entries.firstOrNull { it.name == kindName }
-                    val label = obj.optString("label", "")
-                    if (id <= 0 || kind == null || kind == NativeBridge.ControlKind.BUTTON || label.isEmpty()) continue
-                    val opts = mutableListOf<String>()
-                    obj.optJSONArray("options")?.let { oa ->
-                        for (j in 0 until oa.length()) opts.add(oa.optString(j, ""))
-                    }
-                    list.add(
-                        NativeBridge.PluginControl(
-                            plugin = p,
-                            id = id,
-                            kind = kind,
-                            label = label,
-                            value = obj.optInt("value", 0),
-                            min = obj.optInt("min", 0),
-                            max = obj.optInt("max", 1),
-                            step = obj.optInt("step", 1).coerceAtLeast(1),
-                            options = opts,
-                        ),
-                    )
-                }
-                if (list.isNotEmpty()) pluginSchemas[p] = list
-            }
-        }
-
         state.optJSONObject("pluginScopes")?.let { scopes ->
             val autoSet = mutableSetOf<String>()
             state.optJSONArray("includeNew")?.let { arr ->
@@ -280,33 +243,6 @@ class OchaStore(val context: Context) {
                     }
                 }
                 if (gObj.length() > 0) put("globalPluginConfig", gObj)
-            }
-
-            if (pluginSchemas.isNotEmpty()) {
-                val sObj = JSONObject()
-                for ((p, controls) in pluginSchemas) {
-                    if (controls.isEmpty()) continue
-                    sObj.put(
-                        p,
-                        JSONArray().apply {
-                            for (c in controls) {
-                                put(
-                                    JSONObject().apply {
-                                        put("id", c.id)
-                                        put("kind", c.kind.name)
-                                        put("label", c.label)
-                                        put("value", c.value)
-                                        put("min", c.min)
-                                        put("max", c.max)
-                                        put("step", c.step)
-                                        if (c.options.isNotEmpty()) put("options", JSONArray(c.options))
-                                    },
-                                )
-                            }
-                        },
-                    )
-                }
-                if (sObj.length() > 0) put("pluginSchemas", sObj)
             }
 
             put("sort", sort.prefName)
@@ -671,52 +607,9 @@ class OchaStore(val context: Context) {
             available = available.filterNot { it.id == id }
             pluginScopes.remove(id)
             globalPluginConfig.remove(id)
-            pluginSchemas.remove(id)
             pluginRevision++
             save()
         }
-    }
-
-    fun pluginSchema(pluginId: String): List<NativeBridge.PluginControl> {
-        @Suppress("UNUSED_EXPRESSION")
-        pluginRevision
-        val declared = available.firstOrNull { it.id == pluginId }?.declaredControls.orEmpty()
-        val runtime = pluginSchemas[pluginId].orEmpty()
-        if (declared.isEmpty()) return runtime
-        if (runtime.isEmpty()) return declared
-        val merged = LinkedHashMap<Int, NativeBridge.PluginControl>()
-        for (c in declared) merged[c.id] = c
-        for (c in runtime) {
-            val prev = merged[c.id]
-            merged[c.id] = if (prev != null) c.copy(slot = prev.slot) else c
-        }
-        return merged.values.toList()
-    }
-
-    fun recordPluginSchema(pluginId: String, items: List<NativeBridge.PluginControl>) {
-        if (!validPluginId(pluginId)) return
-        val incoming = items.filter { it.kind != NativeBridge.ControlKind.BUTTON && it.id > 0 && it.label.isNotEmpty() }
-        if (incoming.isEmpty()) return
-        val existing = pluginSchemas[pluginId].orEmpty()
-        val merged = LinkedHashMap<Int, NativeBridge.PluginControl>()
-        for (c in existing) merged[c.id] = c
-        for (c in incoming) {
-            val prev = merged[c.id]
-            merged[c.id] = if (prev != null) {
-                c.copy(plugin = pluginId, value = prev.value)
-            } else {
-                c.copy(plugin = pluginId)
-            }
-        }
-        val next = merged.values.toList()
-        val same = existing.size == next.size && existing.zip(next).all { (a, b) ->
-            a.id == b.id && a.kind == b.kind && a.label == b.label &&
-                a.min == b.min && a.max == b.max && a.step == b.step && a.options == b.options
-        }
-        if (same) return
-        pluginSchemas[pluginId] = next
-        pluginRevision++
-        save(bumpVersion = false)
     }
 
     fun globalPluginConfig(pluginId: String): Map<Int, Int> {

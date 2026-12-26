@@ -31,7 +31,12 @@ object NativeBridge {
     private const val TLV_TEXT: Byte = 0x01
     private const val TLV_FORMATS: Byte = 0x02
     private const val TLV_BYTES: Byte = 0x03
+    private const val TLV_CONFIGS: Byte = 0x04
     private const val TLV_ERROR: Byte = 0x7f
+
+    // Mirrors OCHA_UI_SCOPE_* in sdk/include/ocha/abi.h
+    const val UI_SCOPE_GLOBAL = 1
+    const val UI_SCOPE_CONTAINER = 2
 
     // Mirrors OchaDelivery / OchaRequest in native/bridge.hpp
     const val DELIVERY_OPENED = 0
@@ -173,6 +178,42 @@ object NativeBridge {
         return rules
     }
 
+    fun configs(code: String = "", enabled: String = ""): List<PluginControl> {
+        val raw = nativeCall("configs", code, "", enabled) ?: throw IllegalStateException("引擎无法分配内存")
+        val reader = PacketReader(raw)
+        val payload = reader.tlv(TLV_CONFIGS)
+        reader.finish()
+        val inner = PacketReader(payload)
+        val count = inner.u32()
+        val list = ArrayList<PluginControl>(count)
+        repeat(count) {
+            val plugin = inner.rawText()
+            val id = inner.i32()
+            val scope = inner.u32()
+            val slot = when (inner.i32()) {
+                1 -> "basic"
+                2 -> "display"
+                3 -> "controls"
+                else -> "engine"
+            }
+            val kindIdx = inner.i32() - 1
+            val kind = ControlKind.entries.getOrNull(kindIdx) ?: ControlKind.TOGGLE
+            val label = inner.rawText()
+            val value = inner.i32()
+            val min = inner.i32()
+            val max = inner.i32()
+            val step = inner.i32().coerceAtLeast(1)
+            val optCount = inner.u32()
+            val opts = ArrayList<String>(optCount)
+            repeat(optCount) { opts.add(inner.rawText()) }
+            if (id > 0 && kind != ControlKind.BUTTON && label.isNotEmpty()) {
+                list.add(PluginControl(plugin, id, kind, label, value, min, max, step, opts, slot, scope))
+            }
+        }
+        inner.finish()
+        return list
+    }
+
     data class FrameText(
         val centered: Boolean,
         val x: Float,
@@ -201,6 +242,7 @@ object NativeBridge {
         val step: Int = 1,
         val options: List<String> = emptyList(),
         val slot: String = "engine",
+        val scope: Int = 0,
     ) {
         val buttonId: String get() = "button:$plugin:$id"
     }

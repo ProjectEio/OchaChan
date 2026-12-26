@@ -68,14 +68,7 @@ fun PluginSettingsScreen(
     var showUninstall by remember { mutableStateOf(false) }
 
     val globalSaved = store.globalPluginConfig(plugin.id)
-    val cachedSchema = store.pluginSchema(plugin.id)
-    val globalControls = remember(cachedSchema, plugin.globalConfigIds) {
-        if (plugin.globalConfigIds.isNotEmpty()) {
-            cachedSchema.filter { it.id in plugin.globalConfigIds }
-        } else {
-            cachedSchema
-        }
-    }
+    val globalControls = remember(plugin) { plugin.globalConfigs }
     val categoryLabel = remember(plugin) {
         if (plugin.kind == PluginKind.ENGINES) classifyEngine(plugin).label else plugin.kind.label
     }
@@ -137,11 +130,11 @@ fun PluginSettingsScreen(
             }
         }
 
-        // Dynamic plugin-declared configuration controls (ocha_ui + ui_global / ui_container)
+        // API-registered plugin global configuration controls
         if (globalControls.isNotEmpty()) {
             OchaListSection(
                 header = "全局配置",
-                footer = if (plugin.containerConfigIds.isNotEmpty()) "另支持 ${plugin.containerConfigIds.size} 项容器独立配置" else null,
+                footer = if (plugin.containerConfigs.isNotEmpty()) "另支持 ${plugin.containerConfigs.size} 项容器独立配置" else null,
             ) {
                 PluginConfigControlRows(
                     controls = globalControls,
@@ -160,38 +153,13 @@ fun PluginSettingsScreen(
                     )
                 }
             }
-        } else if (plugin.globalConfigIds.isNotEmpty() || plugin.containerConfigIds.isNotEmpty() || globalSaved.isNotEmpty()) {
-            OchaListSection(header = "动态配置") {
-                if (plugin.globalConfigIds.isNotEmpty() || globalSaved.isNotEmpty()) {
-                    val count = maxOf(plugin.globalConfigIds.size, globalSaved.size)
-                    OchaListRow(
-                        title = "全局配置",
-                        subtitle = "运行容器后自动载入可调项",
-                        value = "$count 项",
-                        trailing = if (globalSaved.isNotEmpty()) {
-                            {
-                                OchaButton(
-                                    onClick = {
-                                        store.clearGlobalPluginConfig(plugin.id)
-                                        toast.show("已恢复默认配置")
-                                    },
-                                    style = OchaButtonStyle.Text,
-                                    minHeight = 32.dp,
-                                ) {
-                                    OchaText("重置", style = OchaTheme.textStyles.footnote, color = cs.primary)
-                                }
-                            }
-                        } else null,
-                    )
-                }
-                if (plugin.containerConfigIds.isNotEmpty()) {
-                    if (plugin.globalConfigIds.isNotEmpty() || globalSaved.isNotEmpty()) OchaListDivider()
-                    OchaListRow(
-                        title = "容器独立配置",
-                        subtitle = "可在对应容器设置中单独调整",
-                        value = "${plugin.containerConfigIds.size} 项",
-                    )
-                }
+        } else if (plugin.containerConfigs.isNotEmpty()) {
+            OchaListSection(header = "扩展配置") {
+                OchaListRow(
+                    title = "容器独立配置",
+                    subtitle = "可在对应容器设置中单独调整",
+                    value = "${plugin.containerConfigs.size} 项",
+                )
             }
         }
 

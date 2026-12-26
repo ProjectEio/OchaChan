@@ -129,21 +129,15 @@ class Storage(
         val enabled = ids.joinToString(",")
         if (enabled.isEmpty()) return emptyList()
         val raw = NativeBridge.callText("catalog_selected", code = codeDir.absolutePath, enabled = enabled)
+        val configsByPlugin = runCatching {
+            NativeBridge.configs(code = codeDir.absolutePath, enabled = enabled).groupBy { it.plugin }
+        }.getOrDefault(emptyMap())
         return raw.lineSequence()
             .filter { it.isNotEmpty() }
             .map { row ->
                 val plugin = OchaPlugin.fromCatalogRow(row)
-                if (plugin.path.isEmpty()) return@map plugin
-                try {
-                    val parent = File(plugin.path).parentFile ?: return@map plugin
-                    val m = PluginManifest.read(parent)
-                    plugin.copy(
-                        globalConfigIds = plugin.globalConfigIds + m.globalConfigIds,
-                        containerConfigIds = plugin.containerConfigIds + m.containerConfigIds,
-                    )
-                } catch (_: Exception) {
-                    plugin
-                }
+                val controls = configsByPlugin[plugin.id].orEmpty()
+                if (controls.isEmpty()) plugin else plugin.copy(configs = controls)
             }.toList()
     }
 
