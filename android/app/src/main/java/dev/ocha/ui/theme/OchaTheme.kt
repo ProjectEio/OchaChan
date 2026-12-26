@@ -16,11 +16,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
@@ -32,45 +34,22 @@ import androidx.compose.ui.viewinterop.AndroidView
 import dev.ocha.core.OchaBackgroundType
 import dev.ocha.core.OchaStore
 import dev.ocha.core.ThemeMode
-import ui.feice.mochi.effect.overscroll.ProvideMochiOverscroll
-import ui.feice.mochi.icons.MochiLucide
-import ui.feice.mochi.ios.IosPalette
-import ui.feice.mochi.ios.LocalIosPalette
-import ui.feice.mochi.ios.iosColorScheme
-import ui.feice.mochi.ios.iosControlPalette
-import ui.feice.mochi.ios.iosMaterials
-import ui.feice.mochi.theme.LocalMochiControlPalette
-import ui.feice.mochi.theme.MochiDefaults
-import ui.feice.mochi.theme.MochiGlassDefaults
-import ui.feice.mochi.theme.MochiMaterials
-import ui.feice.mochi.theme.MochiScrollEdge
-import ui.feice.mochi.theme.MochiTheme
-import ui.feice.mochi.theme.ProvideMochiIcons
-import ui.feice.mochi.theme.animateMochiColorScheme
+import dev.ocha.ui.kit.LocalOchaColorScheme
+import dev.ocha.ui.kit.LocalOchaGlass
+import dev.ocha.ui.kit.LocalOchaTextStyles
+import dev.ocha.ui.kit.OchaColorScheme
+import dev.ocha.ui.kit.OchaGlassConfig
+import dev.ocha.ui.kit.OchaTextStyles
+import dev.ocha.ui.kit.OchaTheme
+import dev.ocha.ui.kit.animateOchaColorScheme
 import java.io.File
-
-val LocalHasWallpaper = staticCompositionLocalOf { false }
-
-/**
- * Returns a 99%-transparent theme-tinted canvas color when a custom wallpaper is active.
- * Passing Color.Transparent (RGB 0,0,0, A=0) causes mochi-compose's AGSL glass shader to treat
- * uSolidBg as pure black and skip backdrop base fill, turning top-bar glass pills dark gray.
- */
-@Composable
-fun ochaScaffoldBackground(): Color =
-    if (LocalHasWallpaper.current) {
-        MochiTheme.colorScheme.background.copy(alpha = 0.01f)
-    } else {
-        MochiDefaults.groupedBackground()
-    }
 
 fun ochaWallpaperVeilAlpha(opacity: Float): Float =
     ((1f - opacity.coerceIn(0.1f, 1f)) * 0.68f + 0.10f).coerceIn(0.10f, 0.84f)
 
 /**
- * Bespoke Ocha Chan design system built on mochi-compose's AGSL liquid glass engine
- * and G2 continuous corners — keeping the serene glass physics & tab bar while replacing
- * generic iOS blue/neon-green chrome with Ocha's calm mist-slate & washi palette.
+ * Self-contained Ocha Chan design system backed directly by kyant0 backdrop liquid-glass optics,
+ * with calm washi/obsidian surfaces and 5 mineral accent tones.
  */
 @Composable
 fun OchaIosTheme(
@@ -86,7 +65,6 @@ fun OchaIosTheme(
     val accent = store.accent.primary
     val effectiveAccent = if (isDark) lerp(accent, Color.White, 0.24f) else accent
 
-    // Soft washi-pearl light canvas & deep plum-obsidian dark canvas matching ocha_app_icon
     val hasWallpaper = store.backgroundPath != null && store.backgroundType != null
     val lightCanvas = Color(0xFFF3F3F5)
     val lightCard = if (hasWallpaper) Color(0xA6FFFFFF) else Color(0xFFFCFCFD)
@@ -98,16 +76,7 @@ fun OchaIosTheme(
         else -> Color(0xFF1E1E24)
     }
 
-    val basePalette = remember(isDark, store.pureBlackDark, effectiveAccent) {
-        IosPalette.of(isDark = isDark, highContrast = false, elevated = false, pureBlackDark = store.pureBlackDark)
-            .copy(
-                tint = effectiveAccent,
-                green = Color(0xFF4F8270), // Calm botanical sage instead of neon iOS lime
-            )
-    }
-
-    val scheme = remember(isDark, store.pureBlackDark, effectiveAccent, hasWallpaper) {
-        val base = iosColorScheme(isDark = isDark, highContrast = false, pureBlackDark = store.pureBlackDark)
+    val targetScheme = remember(isDark, store.pureBlackDark, effectiveAccent, hasWallpaper) {
         val ink = if (isDark) Color(0xFFF2F2F5) else Color(0xFF1D1E26)
         val secondaryInk = when {
             isDark && hasWallpaper -> Color(0xFFB5B8C6)
@@ -115,86 +84,51 @@ fun OchaIosTheme(
             hasWallpaper -> Color(0xFF4D515E)
             else -> Color(0xFF6B6E78)
         }
-        base.copy(
+        OchaColorScheme(
+            isDark = isDark,
             primary = effectiveAccent,
             onPrimary = if (isDark) Color(0xFF121317) else Color.White,
-            inversePrimary = effectiveAccent,
-            secondaryContainer = if (isDark) Color(0xFF26272E) else Color(0xFFE7E9EC),
-            onSecondaryContainer = ink,
             background = if (isDark) darkCanvas else lightCanvas,
             surface = if (isDark) darkCard else lightCard,
             onSurface = ink,
             onSurfaceVariant = secondaryInk,
-            surfaceContainerLowest = if (isDark) darkCanvas else lightCard,
-            surfaceContainer = if (isDark) darkCard else lightCanvas,
             surfaceContainerLow = if (isDark) darkCard else Color(0xFFF7F7F9),
             surfaceContainerHigh = if (isDark) Color(0xFF22232A) else Color(0xFFECEDF0),
             surfaceContainerHighest = if (isDark) Color(0xFF2B2D36) else Color(0xFFE3E4E8),
+            tertiaryContainer = if (isDark) Color(0xFF26272E) else Color(0xFFE7E9EC),
             outlineVariant = if (isDark) Color(0x28FFFFFF) else Color(0x1621222A),
             error = if (isDark) Color(0xFFD97D84) else Color(0xFFA94D57),
+            green = Color(0xFF4F8270),
         )
     }
 
-    // Override control palette so switches use calm Ocha accent (NOT neon green!)
-    val controlPalette = remember(isDark, effectiveAccent, hasWallpaper) {
-        iosControlPalette(isDark = isDark, highContrast = false).copy(
-            switchTrack = effectiveAccent,
-            inactiveTrack = when {
-                isDark && hasWallpaper -> Color(0xFF353742)
-                isDark -> Color(0xFF2D2E35)
-                hasWallpaper -> Color(0xFFCFD3DC)
-                else -> Color(0xFFE2E3E7)
-            },
-            listDivider = if (isDark) Color(0x1FFFFFFF) else Color(0x1221222A),
-            listChevron = if (isDark) Color(0x48FFFFFF) else Color(0x4021222A),
-            tabSelected = effectiveAccent,
+    val glassConfig = remember(store.glassEnabled, store.blurEnabled, hasWallpaper) {
+        OchaGlassConfig(
+            glassEnabled = store.glassEnabled,
+            blurEnabled = store.blurEnabled,
+            hasWallpaper = hasWallpaper,
         )
     }
 
-    val materials = remember(store.glassEnabled, store.blurEnabled, hasWallpaper, isDark) {
-        if (!hasWallpaper) {
-            iosMaterials(glass = store.glassEnabled, blur = store.blurEnabled)
-        } else {
-            val edge = if (store.blurEnabled) MochiScrollEdge.Default else null
-            if (!store.glassEnabled) {
-                MochiMaterials(scrollEdge = edge)
-            } else {
-                val regular = MochiGlassDefaults.Regular.copy(
-                    adaptive = false,
-                    tint = if (isDark) Color(0x281A1C26) else Color(0x38FFFFFF),
-                )
-                val thick = MochiGlassDefaults.Thick.copy(
-                    adaptive = false,
-                    tint = if (isDark) Color(0x3C171922) else Color(0x48FFFFFF),
-                )
-                MochiMaterials(
-                    bar = regular,
-                    scrollEdge = edge,
-                    control = regular,
-                    menu = thick,
-                    alert = thick,
-                    sheet = regular,
-                )
-            }
+    val animated = animateOchaColorScheme(targetScheme)
+    val styles = remember { OchaTextStyles() }
+
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = (view.context as? android.app.Activity)?.window ?: return@SideEffect
+            val controller = WindowCompat.getInsetsController(window, view)
+            controller.isAppearanceLightStatusBars = !isDark
+            controller.isAppearanceLightNavigationBars = !isDark
         }
     }
 
     CompositionLocalProvider(
-        LocalMochiControlPalette provides controlPalette,
-        LocalIosPalette provides basePalette,
-        LocalHasWallpaper provides hasWallpaper,
-    ) {
-        MochiTheme(
-            colors = animateMochiColorScheme(scheme),
-            materials = materials,
-        ) {
-            ProvideMochiIcons(MochiLucide.Provider) {
-                ProvideMochiOverscroll {
-                    content()
-                }
-            }
-        }
-    }
+        LocalOchaColorScheme provides animated,
+        LocalOchaTextStyles provides styles,
+        LocalOchaGlass provides glassConfig,
+        content = content,
+    )
 }
 
 @Composable
@@ -203,7 +137,7 @@ fun OchaAmbientCanvas(
     isDark: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val base = MochiTheme.colorScheme.background
+    val base = OchaTheme.colorScheme.background
     Canvas(modifier.fillMaxSize()) {
         drawRect(base)
         val w = size.width
@@ -262,7 +196,6 @@ fun OchaWallpaperLayer(
                 VideoBackground(path = backgroundPath, opacity = 1f, blurDp = clampedBlur)
                 Box(Modifier.fillMaxSize().background(veilColor.copy(alpha = ochaWallpaperVeilAlpha(opacity))))
             } else {
-                // Sub-page over live root video: frosted veil prevents ghosting without duplicating MediaPlayer
                 Box(Modifier.fillMaxSize().background(veilColor.copy(alpha = if (isDark) 0.78f else 0.84f)))
             }
         } else {

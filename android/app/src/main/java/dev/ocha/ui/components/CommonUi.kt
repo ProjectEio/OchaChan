@@ -1,20 +1,14 @@
 package dev.ocha.ui.components
 
 import android.graphics.BitmapFactory
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -29,10 +23,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,37 +38,23 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.kyant.backdrop.backdrops.layerBackdrop
-import com.kyant.backdrop.backdrops.rememberLayerBackdrop
-import com.kyant.backdrop.drawBackdrop
-import com.kyant.backdrop.effects.lens
-import com.kyant.backdrop.highlight.Highlight
-import com.kyant.backdrop.shadow.InnerShadow
-import com.kyant.backdrop.shadow.Shadow
-import kotlin.math.abs
-import kotlin.math.roundToInt
 import dev.ocha.core.BootSceneTheme
 import dev.ocha.core.OchaContainer
-import dev.ocha.ui.theme.LocalHasWallpaper
+import dev.ocha.ui.kit.OchaButton
+import dev.ocha.ui.kit.OchaButtonStyle
+import dev.ocha.ui.kit.OchaCapsule
+import dev.ocha.ui.kit.OchaIcon
+import dev.ocha.ui.kit.OchaRoundedRectangle
+import dev.ocha.ui.kit.OchaText
+import dev.ocha.ui.kit.OchaTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import ui.feice.mochi.basic.MochiButton
-import ui.feice.mochi.basic.MochiButtonStyle
-import ui.feice.mochi.basic.Text
-import ui.feice.mochi.icons.MochiIconStyle
-import ui.feice.mochi.icons.MochiLucideIcon
-import ui.feice.mochi.shape.MochiCapsule
-import ui.feice.mochi.shape.MochiRoundedRectangle
-import ui.feice.mochi.theme.MochiTheme
 import java.io.File
 import java.time.Instant
 import java.time.LocalDate
@@ -107,7 +85,6 @@ fun rememberFileBitmap(path: String?, maxDimPx: Int = 0): ImageBitmap? {
 /**
  * Decodes and pre-blurs static image wallpapers off the main thread using a fast O(W*H)
  * 3-pass separable box blur (Gaussian approximation) and caches the result.
- * Eliminates expensive per-frame GPU RenderEffect blur passes and navigation FBO hitches.
  */
 @Composable
 fun rememberBlurredFileBitmap(path: String?, blurDp: Float): ImageBitmap? {
@@ -183,7 +160,6 @@ private fun fastGaussianBlur(src: android.graphics.Bitmap, radius: Int): android
     val cMax = h - 1
 
     repeat(3) {
-        // Horizontal pass
         for (y in 0 until h) {
             val row = y * w
             var sr = 0
@@ -204,7 +180,6 @@ private fun fastGaussianBlur(src: android.graphics.Bitmap, radius: Int): android
                 sb += (add and 0xFF) - (sub and 0xFF)
             }
         }
-        // Vertical pass
         for (x in 0 until w) {
             var sr = 0
             var sg = 0
@@ -235,7 +210,7 @@ fun CoverArtwork(
     cornerRadius: Dp = 18.dp,
 ) {
     val bmp = rememberFileBitmap(item.coverPath)
-    Box(modifier.clip(MochiRoundedRectangle(cornerRadius))) {
+    Box(modifier.clip(OchaRoundedRectangle(cornerRadius))) {
         if (bmp != null) {
             Image(
                 bitmap = bmp,
@@ -301,9 +276,9 @@ fun DefaultCoverArt(
     }
     if (label.isNotEmpty()) {
         Box(modifier.padding(10.dp), contentAlignment = Alignment.BottomStart) {
-            Text(
+            OchaText(
                 text = label.take(1).uppercase(),
-                style = MochiTheme.textStyles.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                style = OchaTheme.textStyles.headlineMedium.copy(fontWeight = FontWeight.Bold),
                 color = Color.White.copy(alpha = 0.82f),
             )
         }
@@ -316,16 +291,16 @@ fun FolderMosaic(
     modifier: Modifier = Modifier,
     cornerRadius: Dp = 18.dp,
 ) {
-    val cs = MochiTheme.colorScheme
+    val cs = OchaTheme.colorScheme
     Box(
         modifier
-            .clip(MochiRoundedRectangle(cornerRadius))
+            .clip(OchaRoundedRectangle(cornerRadius))
             .background(cs.surfaceContainerHigh)
             .padding(6.dp),
     ) {
         if (items.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                MochiLucideIcon("folder", tint = cs.onSurfaceVariant, size = 32.dp)
+                OchaIcon("folder", tint = cs.onSurfaceVariant, size = 32.dp)
             }
         } else {
             val grid = items.take(4)
@@ -338,7 +313,7 @@ fun FolderMosaic(
                         } else {
                             Spacer(
                                 Modifier.weight(1f).fillMaxHeight()
-                                    .background(cs.tertiaryContainer, MochiRoundedRectangle(10.dp)),
+                                    .background(cs.tertiaryContainer, OchaRoundedRectangle(10.dp)),
                             )
                         }
                     }
@@ -351,7 +326,7 @@ fun FolderMosaic(
                         } else {
                             Spacer(
                                 Modifier.weight(1f).fillMaxHeight()
-                                    .background(cs.tertiaryContainer, MochiRoundedRectangle(10.dp)),
+                                    .background(cs.tertiaryContainer, OchaRoundedRectangle(10.dp)),
                             )
                         }
                     }
@@ -361,363 +336,15 @@ fun FolderMosaic(
     }
 }
 
-/**
- * Bare delicate Outline glyph for ultra-clean monochrome grouped lists.
- */
 @Composable
 fun OchaGlyph(
     icon: String,
-    tint: Color = MochiTheme.colorScheme.onSurfaceVariant,
+    tint: Color = OchaTheme.colorScheme.onSurfaceVariant,
     size: Dp = 19.dp,
 ) {
-    MochiLucideIcon(name = icon, style = MochiIconStyle.Outline, tint = tint, size = size)
+    OchaIcon(name = icon, tint = tint, size = size)
 }
 
-/**
- * iOS 26 liquid-glass toggle switch: compact 50x28dp proportions with a real optical
- * magnifying glass lens (kyant backdrop lens) when pressed or dragged.
- */
-@Composable
-fun OchaSwitch(
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-) {
-    val cs = MochiTheme.colorScheme
-    val isDark = cs.isDark
-    val hasWallpaper = LocalHasWallpaper.current
-    val glassOn = MochiTheme.materials.anyGlass
-    val density = LocalDensity.current
-    val latestChecked by rememberUpdatedState(checked)
-    val latestOnChange by rememberUpdatedState(onCheckedChange)
-
-    var pressed by remember { mutableStateOf(false) }
-    var dragFraction by remember { mutableFloatStateOf(if (checked) 1f else 0f) }
-
-    LaunchedEffect(checked, pressed) {
-        if (!pressed) dragFraction = if (checked) 1f else 0f
-    }
-
-    val frac by animateFloatAsState(
-        targetValue = if (pressed) dragFraction else (if (checked) 1f else 0f),
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = 560f),
-        label = "switchFrac",
-    )
-    val pressProgress by animateFloatAsState(
-        targetValue = if (pressed) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 520f),
-        label = "switchPress",
-    )
-
-    val trackOff = when {
-        isDark && hasWallpaper -> Color.White.copy(alpha = 0.18f)
-        isDark -> Color(0xFF2D2F3A)
-        hasWallpaper -> Color(0xFF1E2230).copy(alpha = 0.16f)
-        else -> Color(0xFFD9DCE4)
-    }
-    val trackColor = lerp(trackOff, cs.primary, frac.coerceIn(0f, 1f))
-    val trackBackdrop = rememberLayerBackdrop()
-
-    val trackW = 50.dp
-    val trackH = 28.dp
-    val thumbW by animateDpAsState(
-        targetValue = if (pressed) 34.dp else 26.dp,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 520f),
-        label = "swThumbW",
-    )
-    val thumbH by animateDpAsState(
-        targetValue = if (pressed) 26.dp else 22.dp,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 520f),
-        label = "swThumbH",
-    )
-    val trackWPx = with(density) { trackW.toPx() }
-    val thumbWPx = with(density) { thumbW.toPx() }
-    val padPx = with(density) { 3.dp.toPx() }
-    val travelPx = (trackWPx - thumbWPx - padPx * 2f).coerceAtLeast(1f)
-    val thumbOffsetX = (padPx + travelPx * frac.coerceIn(0f, 1f)).roundToInt()
-
-    Box(
-        modifier = modifier
-            .size(width = trackW, height = trackH)
-            .pointerInput(enabled) {
-                if (!enabled) return@pointerInput
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    pressed = true
-                    var dragged = false
-                    var startFrac = if (latestChecked) 1f else 0f
-                    dragFraction = startFrac
-                    val startX = down.position.x
-                    while (true) {
-                        val ev = awaitPointerEvent()
-                        val ch = ev.changes.firstOrNull { it.id == down.id }
-                        if (ch == null || !ch.pressed) {
-                            ch?.consume()
-                            val next = if (dragged) dragFraction >= 0.5f else !latestChecked
-                            pressed = false
-                            if (next != latestChecked) latestOnChange(next)
-                            break
-                        }
-                        val dx = ch.position.x - startX
-                        if (abs(dx) > 4f) dragged = true
-                        if (dragged) {
-                            ch.consume()
-                            dragFraction = (startFrac + dx / travelPx).coerceIn(0f, 1f)
-                        }
-                    }
-                }
-            },
-        contentAlignment = Alignment.CenterStart,
-    ) {
-        // Track recorded into backdrop so the optical glass lens refracts & magnifies it when pressed!
-        Box(
-            Modifier
-                .fillMaxSize()
-                .layerBackdrop(trackBackdrop)
-                .clip(MochiCapsule)
-                .background(trackColor, MochiCapsule),
-        )
-
-        val lensMod = if (glassOn && pressProgress > 0.02f) {
-            Modifier.drawBackdrop(
-                backdrop = trackBackdrop,
-                shape = { MochiCapsule },
-                effects = {
-                    val p = pressProgress
-                    lens(
-                        refractionHeight = (8.dp.toPx() * p).coerceAtLeast(0.5f),
-                        refractionAmount = (18.dp.toPx() * p).coerceAtLeast(0.5f),
-                        depthEffect = true,
-                        chromaticAberration = true,
-                    )
-                },
-                highlight = { Highlight.Default.copy(alpha = pressProgress) },
-                shadow = { Shadow.Default },
-                innerShadow = { InnerShadow.Default.copy(alpha = pressProgress * 0.65f) },
-                onDrawSurface = {
-                    drawRect(Color.White.copy(alpha = (1f - pressProgress * 0.86f).coerceIn(0.12f, 1f)))
-                },
-            )
-        } else {
-            Modifier
-                .shadow(
-                    elevation = 2.5.dp,
-                    shape = MochiCapsule,
-                    ambientColor = Color.Black.copy(alpha = 0.16f),
-                    spotColor = Color.Black.copy(alpha = 0.16f),
-                )
-                .clip(MochiCapsule)
-                .background(Color.White, MochiCapsule)
-        }
-
-        Box(
-            Modifier
-                .offset { IntOffset(thumbOffsetX, 0) }
-                .size(width = thumbW, height = thumbH)
-                .then(lensMod),
-        )
-    }
-}
-
-/**
- * iOS 26 liquid-glass slider whose pill thumb inflates into a real optical magnifying
- * glass lens (kyant backdrop lens) when pressed or dragged, bending & refracting the track!
- */
-@Composable
-fun OchaGlassSlider(
-    value: Float,
-    onValueChange: (Float) -> Unit,
-    valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-) {
-    val cs = MochiTheme.colorScheme
-    val isDark = cs.isDark
-    val hasWallpaper = LocalHasWallpaper.current
-    val glassOn = MochiTheme.materials.anyGlass
-    val density = LocalDensity.current
-    val latestOnChange by rememberUpdatedState(onValueChange)
-    val latestRange by rememberUpdatedState(valueRange)
-
-    var dragging by remember { mutableStateOf(false) }
-    val pressProgress by animateFloatAsState(
-        targetValue = if (dragging) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.70f, stiffness = 480f),
-        label = "sliderLensPress",
-    )
-    val span = (valueRange.endInclusive - valueRange.start).coerceAtLeast(1e-6f)
-    val fraction = ((value - valueRange.start) / span).coerceIn(0f, 1f)
-
-    val restThumbW = 34.dp
-    val restThumbH = 21.dp
-    val activeThumbW = 46.dp
-    val activeThumbH = 28.dp
-    val thumbW = restThumbW + (activeThumbW - restThumbW) * pressProgress
-    val thumbH = restThumbH + (activeThumbH - restThumbH) * pressProgress
-    val trackHeight = 6.dp + 2.dp * pressProgress
-
-    val inactiveTrack = when {
-        isDark && hasWallpaper -> Color.White.copy(alpha = 0.18f)
-        isDark -> Color(0xFF2D2F3A)
-        hasWallpaper -> Color(0xFF1F2230).copy(alpha = 0.15f)
-        else -> Color(0xFFDFE1E8)
-    }
-    val trackBackdrop = rememberLayerBackdrop()
-
-    BoxWithConstraints(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(38.dp),
-        contentAlignment = Alignment.CenterStart,
-    ) {
-        val totalWPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
-        val thumbWPx = with(density) { thumbW.toPx() }
-        val usableW = (totalWPx - with(density) { restThumbW.toPx() }).coerceAtLeast(1f)
-        val centerX = with(density) { restThumbW.toPx() } / 2f + usableW * fraction
-        val thumbLeftPx = (centerX - thumbWPx / 2f).coerceIn(0f, (totalWPx - thumbWPx).coerceAtLeast(0f)).roundToInt()
-
-        fun updateFromX(x: Float) {
-            val halfRest = with(density) { restThumbW.toPx() } / 2f
-            val f = ((x - halfRest) / usableW).coerceIn(0f, 1f)
-            val r = latestRange
-            latestOnChange(r.start + f * (r.endInclusive - r.start))
-        }
-
-        // Gesture capture layer
-        Box(
-            Modifier
-                .fillMaxSize()
-                .pointerInput(enabled, totalWPx) {
-                    if (!enabled) return@pointerInput
-                    awaitEachGesture {
-                        val down = awaitFirstDown(requireUnconsumed = false)
-                        dragging = true
-                        updateFromX(down.position.x)
-                        while (true) {
-                            val ev = awaitPointerEvent()
-                            val ch = ev.changes.firstOrNull { it.id == down.id }
-                            if (ch == null || !ch.pressed) {
-                                ch?.consume()
-                                dragging = false
-                                break
-                            }
-                            ch.consume()
-                            updateFromX(ch.position.x)
-                        }
-                    }
-                },
-            contentAlignment = Alignment.CenterStart,
-        ) {
-            // Track recorded into backdrop for real optical magnification inside the glass thumb!
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .layerBackdrop(trackBackdrop),
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .height(trackHeight)
-                        .clip(MochiCapsule)
-                        .background(inactiveTrack, MochiCapsule),
-                ) {
-                    Box(
-                        Modifier
-                            .fillMaxHeight()
-                            .fillMaxWidth(fraction.coerceAtLeast(0.01f))
-                            .background(cs.primary, MochiCapsule),
-                    )
-                }
-            }
-
-            // Liquid-glass magnifying pill thumb
-            val thumbMod = if (glassOn && pressProgress > 0.02f) {
-                Modifier.drawBackdrop(
-                    backdrop = trackBackdrop,
-                    shape = { MochiCapsule },
-                    effects = {
-                        val p = pressProgress
-                        lens(
-                            refractionHeight = (10.dp.toPx() * p).coerceAtLeast(0.5f),
-                            refractionAmount = (22.dp.toPx() * p).coerceAtLeast(0.5f),
-                            depthEffect = true,
-                            chromaticAberration = true,
-                        )
-                    },
-                    highlight = { Highlight.Default.copy(alpha = pressProgress) },
-                    shadow = { Shadow.Default },
-                    innerShadow = { InnerShadow.Default.copy(alpha = pressProgress * 0.7f) },
-                    onDrawSurface = {
-                        drawRect(Color.White.copy(alpha = (1f - pressProgress * 0.88f).coerceIn(0.10f, 1f)))
-                    },
-                )
-            } else {
-                Modifier
-                    .shadow(
-                        elevation = 3.dp,
-                        shape = MochiCapsule,
-                        ambientColor = Color.Black.copy(alpha = 0.16f),
-                        spotColor = Color.Black.copy(alpha = 0.16f),
-                    )
-                    .clip(MochiCapsule)
-                    .background(Color.White, MochiCapsule)
-            }
-
-            Box(
-                Modifier
-                    .offset { IntOffset(thumbLeftPx, 0) }
-                    .size(width = thumbW, height = thumbH)
-                    .then(thumbMod),
-            )
-        }
-    }
-}
-
-/**
- * Clean MochiListSection-compatible slider row featuring OchaGlassSlider's magnifying glass thumb.
- */
-@Composable
-fun OchaGlassSliderRow(
-    title: String,
-    valueText: String,
-    value: Float,
-    onValueChange: (Float) -> Unit,
-    valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
-    modifier: Modifier = Modifier,
-) {
-    val cs = MochiTheme.colorScheme
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(title, style = MochiTheme.textStyles.body, color = cs.onSurface)
-            Text(
-                valueText,
-                style = MochiTheme.textStyles.subhead.copy(fontFeatureSettings = "tnum"),
-                color = cs.onSurfaceVariant,
-            )
-        }
-        OchaGlassSlider(
-            value = value,
-            onValueChange = onValueChange,
-            valueRange = valueRange,
-        )
-    }
-}
-
-/**
- * Calm Ocha action button (13dp continuous corners, muted theme accent fill —
- * zero harsh black blocks or chunky generic pills).
- */
 @Composable
 fun OchaActionButton(
     text: String,
@@ -728,54 +355,42 @@ fun OchaActionButton(
     enabled: Boolean = true,
     minHeight: Dp = 42.dp,
 ) {
-    val cs = MochiTheme.colorScheme
-    val colors = if (primary) {
-        ui.feice.mochi.basic.MochiButtonDefaults.colors(MochiButtonStyle.Filled).copy(
-            container = cs.primary,
-            content = Color.White,
-        )
-    } else {
-        ui.feice.mochi.basic.MochiButtonDefaults.colors(MochiButtonStyle.Tonal).copy(
-            container = cs.surfaceContainerHigh,
-            content = cs.onSurface,
-        )
-    }
-    MochiButton(
+    val cs = OchaTheme.colorScheme
+    val fg = if (primary) cs.onPrimary else cs.onSurface
+    OchaButton(
         onClick = onClick,
         enabled = enabled,
-        style = if (primary) MochiButtonStyle.Filled else MochiButtonStyle.Tonal,
-        colors = colors,
+        style = if (primary) OchaButtonStyle.Filled else OchaButtonStyle.Tonal,
+        containerColor = if (primary) cs.primary else cs.surfaceContainerHigh,
+        contentColor = fg,
         cornerRadius = 13.dp,
         minHeight = minHeight,
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
         modifier = modifier,
     ) {
         if (icon != null) {
-            MochiLucideIcon(icon, tint = if (primary) Color.White else cs.onSurface, size = 15.dp)
+            OchaIcon(icon, tint = fg, size = 15.dp)
         }
-        Text(text, style = MochiTheme.textStyles.labelLarge.copy(fontWeight = FontWeight.Medium))
+        OchaText(text, style = OchaTheme.textStyles.labelLarge.copy(fontWeight = FontWeight.Medium), color = fg)
     }
 }
 
-/**
- * Compact pill badge (e.g. "v2.0.0", engine kind).
- */
 @Composable
 fun StatusPill(
     text: String,
-    color: Color = MochiTheme.colorScheme.primary,
+    color: Color = OchaTheme.colorScheme.primary,
     modifier: Modifier = Modifier,
 ) {
-    val isDark = MochiTheme.colorScheme.isDark
+    val isDark = OchaTheme.colorScheme.isDark
     Box(
         modifier = modifier
-            .background(color.copy(alpha = if (isDark) 0.22f else 0.11f), MochiCapsule)
+            .background(color.copy(alpha = if (isDark) 0.22f else 0.11f), OchaCapsule)
             .padding(horizontal = 9.dp, vertical = 3.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
+        OchaText(
             text = text,
-            style = MochiTheme.textStyles.labelSmall.copy(
+            style = OchaTheme.textStyles.labelSmall.copy(
                 fontWeight = FontWeight.SemiBold,
                 letterSpacing = 0.2.sp,
             ),
@@ -785,54 +400,48 @@ fun StatusPill(
     }
 }
 
-/**
- * Fanned glass game-card hero illustration for the empty Library screen.
- * Gives Ocha Chan an unmistakable, refined visual centerpiece.
- */
 @Composable
 fun LibraryEmptyIllustration(accent: Color, modifier: Modifier = Modifier) {
-    val cs = MochiTheme.colorScheme
+    val cs = OchaTheme.colorScheme
     val isDark = cs.isDark
     Box(modifier.size(width = 210.dp, height = 148.dp), contentAlignment = Alignment.Center) {
-        // Left tilted card
         Box(
             Modifier
                 .offset(x = (-42).dp, y = 10.dp)
                 .rotate(-14f)
                 .size(width = 86.dp, height = 112.dp)
-                .shadow(if (isDark) 0.dp else 10.dp, MochiRoundedRectangle(20.dp), ambientColor = Color.Black.copy(0.08f), spotColor = Color.Black.copy(0.08f))
+                .shadow(if (isDark) 0.dp else 10.dp, OchaRoundedRectangle(20.dp), ambientColor = Color.Black.copy(0.08f), spotColor = Color.Black.copy(0.08f))
                 .background(
                     Brush.linearGradient(
                         if (isDark) listOf(Color(0xFF282838), Color(0xFF1A1A26))
                         else listOf(Color(0xFFEDF2FF), Color(0xFFDDE7FF)),
                     ),
-                    MochiRoundedRectangle(20.dp),
+                    OchaRoundedRectangle(20.dp),
                 )
-                .border(0.75.dp, Color.White.copy(alpha = if (isDark) 0.12f else 0.85f), MochiRoundedRectangle(20.dp)),
+                .border(0.75.dp, Color.White.copy(alpha = if (isDark) 0.12f else 0.85f), OchaRoundedRectangle(20.dp)),
         ) {
             Box(
                 Modifier
                     .align(Alignment.BottomStart)
                     .padding(10.dp)
                     .size(width = 36.dp, height = 6.dp)
-                    .background(Color.White.copy(alpha = if (isDark) 0.14f else 0.8f), MochiCapsule),
+                    .background(Color.White.copy(alpha = if (isDark) 0.14f else 0.8f), OchaCapsule),
             )
         }
-        // Right tilted card — dusty sakura rose from ocha_app_icon
         Box(
             Modifier
                 .offset(x = 42.dp, y = 10.dp)
                 .rotate(14f)
                 .size(width = 86.dp, height = 112.dp)
-                .shadow(if (isDark) 0.dp else 10.dp, MochiRoundedRectangle(20.dp), ambientColor = Color.Black.copy(0.06f), spotColor = Color.Black.copy(0.06f))
+                .shadow(if (isDark) 0.dp else 10.dp, OchaRoundedRectangle(20.dp), ambientColor = Color.Black.copy(0.06f), spotColor = Color.Black.copy(0.06f))
                 .background(
                     Brush.linearGradient(
                         if (isDark) listOf(Color(0xFF2D252C), Color(0xFF1E191E))
                         else listOf(Color(0xFFF6ECED), Color(0xFFEBDCDE)),
                     ),
-                    MochiRoundedRectangle(20.dp),
+                    OchaRoundedRectangle(20.dp),
                 )
-                .border(0.75.dp, Color.White.copy(alpha = if (isDark) 0.12f else 0.85f), MochiRoundedRectangle(20.dp)),
+                .border(0.75.dp, Color.White.copy(alpha = if (isDark) 0.12f else 0.85f), OchaRoundedRectangle(20.dp)),
         ) {
             Box(
                 Modifier
@@ -842,40 +451,35 @@ fun LibraryEmptyIllustration(accent: Color, modifier: Modifier = Modifier) {
                     .background(Color.White.copy(alpha = if (isDark) 0.16f else 0.85f), CircleShape),
             )
         }
-        // Center hero card
         Box(
             Modifier
                 .offset(y = (-4).dp)
                 .size(width = 98.dp, height = 128.dp)
-                .shadow(if (isDark) 0.dp else 20.dp, MochiRoundedRectangle(24.dp), ambientColor = accent.copy(0.28f), spotColor = accent.copy(0.28f))
+                .shadow(if (isDark) 0.dp else 20.dp, OchaRoundedRectangle(24.dp), ambientColor = accent.copy(0.28f), spotColor = accent.copy(0.28f))
                 .background(
                     Brush.linearGradient(
                         listOf(lerp(accent, Color.White, 0.22f), accent, lerp(accent, Color.Black, 0.14f)),
                         start = Offset.Zero,
                         end = Offset(100f, 340f),
                     ),
-                    MochiRoundedRectangle(24.dp),
+                    OchaRoundedRectangle(24.dp),
                 )
-                .border(1.dp, Color.White.copy(alpha = 0.42f), MochiRoundedRectangle(24.dp)),
+                .border(1.dp, Color.White.copy(alpha = 0.42f), OchaRoundedRectangle(24.dp)),
             contentAlignment = Alignment.Center,
         ) {
             Box(
                 Modifier
                     .size(46.dp)
-                    .background(Color.White.copy(alpha = 0.22f), MochiRoundedRectangle(15.dp))
-                    .border(0.5.dp, Color.White.copy(alpha = 0.35f), MochiRoundedRectangle(15.dp)),
+                    .background(Color.White.copy(alpha = 0.22f), OchaRoundedRectangle(15.dp))
+                    .border(0.5.dp, Color.White.copy(alpha = 0.35f), OchaRoundedRectangle(15.dp)),
                 contentAlignment = Alignment.Center,
             ) {
-                MochiLucideIcon("gamepad-2", tint = Color.White, size = 25.dp)
+                OchaIcon("gamepad-2", tint = Color.White, size = 25.dp)
             }
         }
     }
 }
 
-/**
- * Unboxed, airy iOS 26 empty state — sits directly on the canvas with generous whitespace
- * rather than trapping content inside a heavy dead white card.
- */
 @Composable
 fun EmptyStateView(
     icon: String,
@@ -888,7 +492,7 @@ fun EmptyStateView(
     illustration: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
-    val cs = MochiTheme.colorScheme
+    val cs = OchaTheme.colorScheme
     val isDark = cs.isDark
     Column(
         modifier = modifier
@@ -916,13 +520,13 @@ fun EmptyStateView(
                     .border(0.75.dp, cs.primary.copy(alpha = 0.14f), CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
-                MochiLucideIcon(icon, tint = cs.primary, size = 28.dp)
+                OchaIcon(icon, tint = cs.primary, size = 28.dp)
             }
             Spacer(Modifier.height(6.dp))
         }
-        Text(
+        OchaText(
             title,
-            style = MochiTheme.textStyles.titleMedium.copy(
+            style = OchaTheme.textStyles.titleMedium.copy(
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 18.sp,
                 textAlign = TextAlign.Center,
@@ -930,9 +534,9 @@ fun EmptyStateView(
             color = cs.onSurface,
         )
         if (!subtitle.isNullOrEmpty()) {
-            Text(
+            OchaText(
                 subtitle,
-                style = MochiTheme.textStyles.subhead.copy(textAlign = TextAlign.Center),
+                style = OchaTheme.textStyles.subhead.copy(textAlign = TextAlign.Center),
                 color = cs.onSurfaceVariant,
                 modifier = Modifier.widthIn(max = 280.dp),
             )
@@ -942,12 +546,12 @@ fun EmptyStateView(
             OchaActionButton(text = actionLabel, onClick = onAction, minHeight = 44.dp)
         }
         if (secondaryLabel != null && onSecondary != null) {
-            MochiButton(
+            OchaButton(
                 onClick = onSecondary,
-                style = MochiButtonStyle.Text,
+                style = OchaButtonStyle.Text,
                 minHeight = 36.dp,
             ) {
-                Text(secondaryLabel, color = cs.primary)
+                OchaText(secondaryLabel, color = cs.primary)
             }
         }
     }

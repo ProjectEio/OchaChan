@@ -27,13 +27,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.IntOffset
-import dev.ocha.core.OverlayKey
-import kotlin.math.min
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -44,11 +37,16 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import dev.ocha.core.ContainerProfile
 import dev.ocha.core.ContainerStorageSnapshot
@@ -56,44 +54,47 @@ import dev.ocha.core.CoverArt
 import dev.ocha.core.InputMode
 import dev.ocha.core.OchaContainer
 import dev.ocha.core.OchaStore
+import dev.ocha.core.OverlayKey
 import dev.ocha.core.PluginKind
 import dev.ocha.core.ScreenDirection
 import dev.ocha.core.SurfaceMode
 import dev.ocha.core.TouchPreset
+import dev.ocha.core.searchPlugins
 import dev.ocha.ui.OchaPickers
 import dev.ocha.ui.components.CoverArtwork
 import dev.ocha.ui.components.OchaActionButton
-import dev.ocha.ui.components.OchaGlassSliderRow
 import dev.ocha.ui.components.OchaGlyph
-import dev.ocha.ui.components.OchaSwitch
 import dev.ocha.ui.components.formatBytes
-import kotlinx.collections.immutable.persistentListOf
+import dev.ocha.ui.kit.OchaBackButton
+import dev.ocha.ui.kit.OchaBarButton
+import dev.ocha.ui.kit.OchaCapsule
+import dev.ocha.ui.kit.OchaCompactTitleScaffold
+import dev.ocha.ui.kit.OchaDialog
+import dev.ocha.ui.kit.OchaDialogAction
+import dev.ocha.ui.kit.OchaDialogActionRole
+import dev.ocha.ui.kit.OchaGlassSliderRow
+import dev.ocha.ui.kit.OchaIcon
+import dev.ocha.ui.kit.OchaListCard
+import dev.ocha.ui.kit.OchaListDivider
+import dev.ocha.ui.kit.OchaListRow
+import dev.ocha.ui.kit.OchaListSection
+import dev.ocha.ui.kit.OchaRoundedRectangle
+import dev.ocha.ui.kit.OchaSearchBar
+import dev.ocha.ui.kit.OchaSegmentedControl
+import dev.ocha.ui.kit.OchaSheet
+import dev.ocha.ui.kit.OchaSheetContent
+import dev.ocha.ui.kit.OchaSheetHeader
+import dev.ocha.ui.kit.OchaSwitch
+import dev.ocha.ui.kit.OchaText
+import dev.ocha.ui.kit.OchaTextField
+import dev.ocha.ui.kit.OchaTheme
+import dev.ocha.ui.kit.OchaToastState
+import dev.ocha.ui.kit.ochaPressScale
+import dev.ocha.ui.kit.rememberOchaSheetState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import ui.feice.mochi.basic.MochiBarButton
-import ui.feice.mochi.basic.MochiDialog
-import ui.feice.mochi.basic.MochiDialogAction
-import ui.feice.mochi.basic.MochiDialogActionRole
-import ui.feice.mochi.basic.MochiSegmentedControl
-import ui.feice.mochi.basic.MochiSheet
-import ui.feice.mochi.basic.MochiSheetContent
-import ui.feice.mochi.basic.MochiSheetHeader
-import ui.feice.mochi.basic.MochiTextField
-import ui.feice.mochi.basic.MochiToastState
-import ui.feice.mochi.basic.Text
-import ui.feice.mochi.basic.rememberMochiSheetState
-import ui.feice.mochi.icons.MochiIconStyle
-import ui.feice.mochi.icons.MochiLucideIcon
-import ui.feice.mochi.list.MochiListCard
-import ui.feice.mochi.list.MochiListLeadingStyle
-import ui.feice.mochi.list.MochiListRow
-import ui.feice.mochi.list.MochiListSection
-import ui.feice.mochi.navigation.MochiBackButton
-import ui.feice.mochi.navigation.MochiCompactTitleScaffold
-import ui.feice.mochi.shape.MochiCapsule
-import ui.feice.mochi.shape.MochiRoundedRectangle
-import ui.feice.mochi.theme.MochiTheme
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 @Composable
@@ -101,23 +102,23 @@ fun ContainerSettingsScreen(
     store: OchaStore,
     initialItem: OchaContainer,
     pickers: OchaPickers,
-    toast: MochiToastState,
+    toast: OchaToastState,
     onBack: () -> Unit,
     onOpenStorage: () -> Unit,
     onEditControls: (ContainerProfile, (ContainerProfile) -> Unit) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    val cs = MochiTheme.colorScheme
+    val cs = OchaTheme.colorScheme
     val isDark = cs.isDark
     var draft by remember(initialItem.id) { mutableStateOf(initialItem) }
     var tabIndex by remember { mutableIntStateOf(0) }
     var storageSnap by remember { mutableStateOf<ContainerStorageSnapshot?>(null) }
     var showSavePrompt by remember { mutableStateOf(false) }
 
-    val nameSheet = rememberMochiSheetState()
-    val coverSheet = rememberMochiSheetState()
-    val groupSheet = rememberMochiSheetState()
-    val engineSheet = rememberMochiSheetState()
+    val nameSheet = rememberOchaSheetState()
+    val coverSheet = rememberOchaSheetState()
+    val groupSheet = rememberOchaSheetState()
+    val engineSheet = rememberOchaSheetState()
 
     val isDirty = draft != initialItem
 
@@ -131,28 +132,25 @@ fun ContainerSettingsScreen(
         draft = draft.copy(profile = transform(draft.profile))
     }
 
-    MochiCompactTitleScaffold(
-        title = "游戏设置",
-        background = dev.ocha.ui.theme.ochaScaffoldBackground(),
+    OchaCompactTitleScaffold(
+        title = "容器设置",
         navigationIcon = {
-            MochiBackButton(onClick = { if (isDirty) showSavePrompt = true else onBack() })
+            OchaBackButton(onClick = { if (isDirty) showSavePrompt = true else onBack() })
         },
         actions = {
             if (isDirty) {
-                MochiBarButton(
+                OchaBarButton(
                     text = "保存",
                     onClick = {
                         store.updateContainer(draft)
                         toast.show("已保存")
                         onBack()
                     },
-                    navId = "container.save",
                 )
             }
         },
         contentSpacing = 18.dp,
     ) {
-        // Editorial Game Identity Hero Card (vertical poster + title + quiet pill actions)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -160,13 +158,13 @@ fun ContainerSettingsScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            val posterShape = MochiRoundedRectangle(14.dp)
+            val posterShape = OchaRoundedRectangle(14.dp)
             Box(
                 modifier = Modifier
                     .width(78.dp)
                     .aspectRatio(0.72f)
                     .shadow(
-                        elevation = if (isDark) 8.dp else 8.dp,
+                        elevation = 8.dp,
                         shape = posterShape,
                         ambientColor = Color.Black.copy(alpha = if (isDark) 0.4f else 0.10f),
                         spotColor = Color.Black.copy(alpha = if (isDark) 0.4f else 0.10f),
@@ -180,17 +178,17 @@ fun ContainerSettingsScreen(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Text(
+                OchaText(
                     draft.name,
-                    style = MochiTheme.textStyles.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    style = OchaTheme.textStyles.titleMedium.copy(fontWeight = FontWeight.Bold),
                     color = cs.onSurface,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.clickable { nameSheet.show() },
                 )
-                Text(
+                OchaText(
                     "${draft.profile.direction.label} · ${draft.group ?: OchaStore.UNGROUPED}",
-                    style = MochiTheme.textStyles.footnote,
+                    style = OchaTheme.textStyles.footnote,
                     color = cs.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -208,11 +206,10 @@ fun ContainerSettingsScreen(
             }
         }
 
-        // Balanced 4-segment bar
-        MochiSegmentedControl(
+        OchaSegmentedControl(
             selectedIndex = tabIndex,
             onSelect = { tabIndex = it },
-            items = persistentListOf("基础", "画面", "操控", "引擎"),
+            items = listOf("基础", "画面", "操控", "引擎"),
             modifier = Modifier.fillMaxWidth(),
         )
 
@@ -228,43 +225,41 @@ fun ContainerSettingsScreen(
                 when (page) {
                     0 -> {
                         val snap = storageSnap
-                        MochiListSection {
-                            MochiListRow(
+                        OchaListSection {
+                            OchaListRow(
                                 title = "名称",
                                 value = draft.name,
-                                leadingStyle = MochiListLeadingStyle.Symbol,
                                 leading = { OchaGlyph("pencil") },
                                 chevron = true,
                                 onClick = { nameSheet.show() },
                             )
-                            MochiListRow(
+                            OchaListDivider(startIndent = 50.dp)
+                            OchaListRow(
                                 title = "分组",
                                 value = draft.group ?: OchaStore.UNGROUPED,
-                                leadingStyle = MochiListLeadingStyle.Symbol,
                                 leading = { OchaGlyph("folder") },
                                 chevron = true,
                                 onClick = { groupSheet.show() },
                             )
-                            MochiListRow(
+                            OchaListDivider(startIndent = 50.dp)
+                            OchaListRow(
                                 title = "存储文件",
                                 value = if (snap == null) "读取中…" else formatBytes(snap.bytes),
-                                leadingStyle = MochiListLeadingStyle.Symbol,
                                 leading = { OchaGlyph("hard-drive") },
                                 loading = snap == null,
                                 chevron = snap != null,
                                 onClick = onOpenStorage,
                             )
                         }
-                        MochiListSection {
-                            MochiListRow(
+                        OchaListSection {
+                            OchaListRow(
                                 title = "记录打开时间",
-                                leadingStyle = MochiListLeadingStyle.Symbol,
                                 leading = { OchaGlyph("clock") },
                                 trailing = { OchaSwitch(draft.profile.recordHistory, { v -> updateProfile { it.copy(recordHistory = v) } }) },
                             )
-                            MochiListRow(
+                            OchaListDivider(startIndent = 50.dp)
+                            OchaListRow(
                                 title = "退出前确认",
-                                leadingStyle = MochiListLeadingStyle.Symbol,
                                 leading = { OchaGlyph("shield-alert") },
                                 trailing = { OchaSwitch(draft.profile.confirmExit, { v -> updateProfile { it.copy(confirmExit = v) } }) },
                             )
@@ -272,7 +267,6 @@ fun ContainerSettingsScreen(
                     }
 
                     1 -> {
-                        // Visual Screen Direction Selector Cards
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             SectionCaption("屏幕方向")
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -287,18 +281,17 @@ fun ContainerSettingsScreen(
                             }
                         }
 
-                        MochiListSection {
-                            MochiListRow(
-                                title = "游戏封面",
+                        OchaListSection {
+                            OchaListRow(
+                                title = "容器封面",
                                 value = draft.cover.origin.label,
-                                leadingStyle = MochiListLeadingStyle.Symbol,
                                 leading = { OchaGlyph("image") },
                                 chevron = true,
                                 onClick = { coverSheet.show() },
                             )
-                            MochiListRow(
+                            OchaListDivider(startIndent = 50.dp)
+                            OchaListRow(
                                 title = "菜单显示标题",
-                                leadingStyle = MochiListLeadingStyle.Symbol,
                                 leading = { OchaGlyph("type") },
                                 trailing = { OchaSwitch(draft.profile.showTitle, { v -> updateProfile { it.copy(showTitle = v) } }) },
                             )
@@ -317,7 +310,6 @@ fun ContainerSettingsScreen(
                         val activeLayout = draft.profile.layout ?: store.touchLayout
                         val hasCustomPos = curMode == InputMode.PRESET && activeLayout.positions[activeLayout.preset]?.isNotEmpty() == true
 
-                        // 1. Touch mode cards
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             SectionCaption("触控模式")
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -334,7 +326,7 @@ fun ContainerSettingsScreen(
                         }
 
                         AnimatedVisibility(visible = draft.profile.pointer == SurfaceMode.TRACKPAD) {
-                            MochiListSection {
+                            OchaListSection {
                                 OchaGlassSliderRow(
                                     value = draft.profile.pointerSpeed,
                                     onValueChange = { v -> updateProfile { it.copy(pointerSpeed = v) } },
@@ -345,10 +337,9 @@ fun ContainerSettingsScreen(
                             }
                         }
 
-                        // 2. Clean 3-mode segmented switch (no dead KEYBOARD lie!)
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             SectionCaption("屏幕按键")
-                            MochiSegmentedControl(
+                            OchaSegmentedControl(
                                 selectedIndex = segIndex,
                                 onSelect = { idx ->
                                     val next = when (idx) {
@@ -363,12 +354,11 @@ fun ContainerSettingsScreen(
                                         )
                                     }
                                 },
-                                items = persistentListOf("关闭", "快捷栏", "虚拟按键"),
+                                items = listOf("关闭", "快捷栏", "虚拟按键"),
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
 
-                        // 3. Tappable Live Preview RIGHT AT TOP when buttons/shortcuts are enabled
                         AnimatedVisibility(visible = segIndex != 0) {
                             Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                                 val keysForPreview = when (curMode) {
@@ -395,7 +385,6 @@ fun ContainerSettingsScreen(
                                     } else null,
                                 )
 
-                                // Preset selector right under the live preview
                                 if (isButtonsMode) {
                                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                         Row(
@@ -403,15 +392,15 @@ fun ContainerSettingsScreen(
                                             horizontalArrangement = Arrangement.SpaceBetween,
                                             verticalAlignment = Alignment.CenterVertically,
                                         ) {
-                                            Text(
+                                            OchaText(
                                                 "按键布局",
-                                                style = MochiTheme.textStyles.footnote.copy(fontWeight = FontWeight.Medium),
+                                                style = OchaTheme.textStyles.footnote.copy(fontWeight = FontWeight.Medium),
                                                 color = cs.onSurfaceVariant,
                                             )
                                             if (hasCustomPos) {
-                                                Text(
+                                                OchaText(
                                                     "恢复默认位置",
-                                                    style = MochiTheme.textStyles.footnote.copy(fontWeight = FontWeight.Medium),
+                                                    style = OchaTheme.textStyles.footnote.copy(fontWeight = FontWeight.Medium),
                                                     color = cs.primary,
                                                     modifier = Modifier.clickable {
                                                         updateProfile { it.copy(layout = activeLayout.reset()) }
@@ -452,7 +441,6 @@ fun ContainerSettingsScreen(
                                     }
                                 }
 
-                                // Toggleable shortcut chips for STRIP mode
                                 if (curMode == InputMode.STRIP) {
                                     ShortcutPickerCard(
                                         selected = draft.profile.shortcuts,
@@ -468,8 +456,7 @@ fun ContainerSettingsScreen(
                                     )
                                 }
 
-                                // Relevant sliders + inline idle-fade chips
-                                MochiListSection(header = "外观") {
+                                OchaListSection(header = "外观") {
                                     OchaGlassSliderRow(
                                         value = draft.profile.opacity,
                                         onValueChange = { v -> updateProfile { it.copy(opacity = v) } },
@@ -478,6 +465,7 @@ fun ContainerSettingsScreen(
                                         valueText = "${(draft.profile.opacity * 100).roundToInt()}%",
                                     )
                                     if (isButtonsMode) {
+                                        OchaListDivider()
                                         OchaGlassSliderRow(
                                             value = draft.profile.buttonScale,
                                             onValueChange = { v -> updateProfile { it.copy(buttonScale = v) } },
@@ -490,7 +478,7 @@ fun ContainerSettingsScreen(
 
                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     SectionCaption("闲置淡化")
-                                    MochiListCard(Modifier.fillMaxWidth()) {
+                                    OchaListCard(Modifier.fillMaxWidth()) {
                                         Row(
                                             Modifier.fillMaxWidth().padding(8.dp),
                                             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -509,14 +497,14 @@ fun ContainerSettingsScreen(
                                                     Modifier
                                                         .weight(1f)
                                                         .height(36.dp)
-                                                        .clip(MochiRoundedRectangle(10.dp))
-                                                        .background(bg, MochiRoundedRectangle(10.dp))
+                                                        .clip(OchaRoundedRectangle(10.dp))
+                                                        .background(bg, OchaRoundedRectangle(10.dp))
                                                         .clickable { updateProfile { it.copy(fadeDelay = delay) } },
                                                     contentAlignment = Alignment.Center,
                                                 ) {
-                                                    Text(
+                                                    OchaText(
                                                         if (delay == 0) "关闭" else "${delay}s",
-                                                        style = MochiTheme.textStyles.footnote.copy(
+                                                        style = OchaTheme.textStyles.footnote.copy(
                                                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                                                         ),
                                                         color = fg,
@@ -533,24 +521,24 @@ fun ContainerSettingsScreen(
 
                     else -> {
                         val curEngine = store.engineFor(draft.id)
-                        MochiListSection(header = "运行引擎") {
-                            MochiListRow(
+                        OchaListSection(header = "运行引擎") {
+                            OchaListRow(
                                 title = curEngine?.label ?: "未选择",
-                                subtitle = curEngine?.let { "v${it.version}" } ?: "点击选择运行引擎",
-                                leadingStyle = MochiListLeadingStyle.Symbol,
+                                subtitle = curEngine?.let { "v${it.version}" },
                                 leading = { OchaGlyph("cpu", tint = if (curEngine != null) cs.primary else cs.onSurfaceVariant) },
                                 chevron = true,
                                 onClick = { engineSheet.show() },
                             )
                         }
                         val featurePlugins = store.available.filter { it.kind == PluginKind.PLUGINS }
-                        MochiListSection(header = "扩展插件") {
+                        OchaListSection(header = "扩展插件") {
                             if (featurePlugins.isEmpty()) {
-                                MochiListRow(title = "暂无扩展插件", enabled = false)
+                                OchaListRow(title = "暂无扩展插件", enabled = false)
                             } else {
-                                for (p in featurePlugins) {
+                                featurePlugins.forEachIndexed { idx, p ->
+                                    if (idx > 0) OchaListDivider()
                                     val on = store.pluginEnabled(p.id, draft.id)
-                                    MochiListRow(
+                                    OchaListRow(
                                         title = p.label,
                                         subtitle = "v${p.version}",
                                         trailing = {
@@ -566,12 +554,11 @@ fun ContainerSettingsScreen(
         }
     }
 
-    // Name edit sheet
-    MochiSheet(state = nameSheet) {
+    OchaSheet(state = nameSheet) {
         var text by remember(draft.name) { mutableStateOf(draft.name) }
-        MochiSheetHeader(title = "名称")
-        MochiSheetContent {
-            MochiTextField(
+        OchaSheetHeader(title = "名称")
+        OchaSheetContent {
+            OchaTextField(
                 value = text,
                 onValueChange = { if (it.length <= 80) text = it },
                 placeholder = "输入名称",
@@ -586,14 +573,12 @@ fun ContainerSettingsScreen(
         }
     }
 
-    // Cover sheet
-    MochiSheet(state = coverSheet) {
-        MochiSheetHeader(title = "封面")
-        MochiSheetContent {
-            MochiListSection {
-                MochiListRow(
+    OchaSheet(state = coverSheet) {
+        OchaSheetHeader(title = "封面")
+        OchaSheetContent {
+            OchaListSection {
+                OchaListRow(
                     title = "从相册选择",
-                    leadingStyle = MochiListLeadingStyle.Symbol,
                     leading = { OchaGlyph("image-plus") },
                     chevron = true,
                     onClick = {
@@ -609,18 +594,18 @@ fun ContainerSettingsScreen(
                         }
                     },
                 )
-                MochiListRow(
+                OchaListDivider(startIndent = 50.dp)
+                OchaListRow(
                     title = "自动匹配封面",
-                    leadingStyle = MochiListLeadingStyle.Symbol,
                     leading = { OchaGlyph("sparkles") },
                     onClick = {
                         draft = draft.copy(chosenCover = null)
                         coverSheet.hide()
                     },
                 )
-                MochiListRow(
+                OchaListDivider(startIndent = 50.dp)
+                OchaListRow(
                     title = "使用默认插画",
-                    leadingStyle = MochiListLeadingStyle.Symbol,
                     leading = { OchaGlyph("palette") },
                     onClick = {
                         draft = draft.copy(chosenCover = CoverArt.DEFAULT)
@@ -631,18 +616,18 @@ fun ContainerSettingsScreen(
         }
     }
 
-    // Group picker sheet
-    MochiSheet(state = groupSheet) {
-        MochiSheetHeader(title = "分组")
-        MochiSheetContent {
-            MochiListSection {
-                MochiListRow(
+    OchaSheet(state = groupSheet) {
+        OchaSheetHeader(title = "分组")
+        OchaSheetContent {
+            OchaListSection {
+                OchaListRow(
                     title = OchaStore.UNGROUPED,
                     checked = draft.group == null,
                     onClick = { draft = draft.copy(group = null); groupSheet.hide() },
                 )
                 for (g in store.groups) {
-                    MochiListRow(
+                    OchaListDivider()
+                    OchaListRow(
                         title = g,
                         checked = draft.group == g,
                         onClick = { draft = draft.copy(group = g); groupSheet.hide() },
@@ -652,38 +637,64 @@ fun ContainerSettingsScreen(
         }
     }
 
-    // Engine picker sheet
-    MochiSheet(state = engineSheet) {
-        val engines = store.available.filter { it.kind == PluginKind.ENGINES }
+    // Searchable Engine Picker Sheet (handles 95+ engines smoothly and updates reactively!)
+    OchaSheet(state = engineSheet) {
+        var engineQuery by remember { mutableStateOf("") }
         val currentId = store.engineFor(draft.id)?.id
-        MochiSheetHeader(title = "选择引擎")
-        MochiSheetContent {
-            MochiListSection {
-                MochiListRow(
-                    title = "不使用",
-                    checked = currentId == null,
-                    onClick = { store.setContainerEngine(draft.id, null); engineSheet.hide() },
+        val engines = remember(store.available, engineQuery, currentId) {
+            val all = store.available.filter { it.kind == PluginKind.ENGINES }
+            val filtered = searchPlugins(all, engineQuery) { Triple(it.id, it.label, it.description) }
+            filtered.sortedWith(
+                compareByDescending<dev.ocha.core.OchaPlugin> { it.id == currentId }
+                    .thenBy { it.label.lowercase() },
+            )
+        }
+        OchaSheetHeader(title = "选择引擎")
+        OchaSheetContent {
+            if (store.available.count { it.kind == PluginKind.ENGINES } > 6) {
+                OchaSearchBar(
+                    query = engineQuery,
+                    onQueryChange = { engineQuery = it },
+                    placeholder = "搜索引擎名称",
                 )
-                for (e in engines) {
-                    MochiListRow(
+            }
+            OchaListSection {
+                if (engineQuery.isBlank()) {
+                    OchaListRow(
+                        title = "不使用",
+                        checked = currentId == null,
+                        onClick = {
+                            store.setContainerEngine(draft.id, null)
+                            toast.show("已取消引擎")
+                            engineSheet.hide()
+                        },
+                    )
+                }
+                engines.forEachIndexed { idx, e ->
+                    if (engineQuery.isBlank() || idx > 0) OchaListDivider()
+                    OchaListRow(
                         title = e.label,
                         subtitle = "v${e.version}",
                         checked = currentId == e.id,
-                        onClick = { store.setContainerEngine(draft.id, e.id); engineSheet.hide() },
+                        onClick = {
+                            store.setContainerEngine(draft.id, e.id)
+                            toast.show("已切换至 ${e.label}")
+                            engineSheet.hide()
+                        },
                     )
                 }
             }
         }
     }
 
-    MochiDialog(
+    OchaDialog(
         visible = showSavePrompt,
         onDismissRequest = { showSavePrompt = false },
         title = "保存更改？",
-        actions = persistentListOf(
-            MochiDialogAction("放弃", MochiDialogActionRole.Destructive) { onBack() },
-            MochiDialogAction("取消", MochiDialogActionRole.Cancel),
-            MochiDialogAction("保存", MochiDialogActionRole.Primary) {
+        actions = listOf(
+            OchaDialogAction("放弃", OchaDialogActionRole.Destructive) { onBack() },
+            OchaDialogAction("取消", OchaDialogActionRole.Cancel),
+            OchaDialogAction("保存", OchaDialogActionRole.Primary) {
                 store.updateContainer(draft)
                 onBack()
             },
@@ -697,30 +708,32 @@ private fun HeroMiniPill(
     label: String,
     onClick: () -> Unit,
 ) {
-    val cs = MochiTheme.colorScheme
-    val hasWallpaper = dev.ocha.ui.theme.LocalHasWallpaper.current
+    val cs = OchaTheme.colorScheme
+    val hasWallpaper = OchaTheme.glass.hasWallpaper
+    val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     Row(
         modifier = Modifier
-            .height(32.dp)
-            .clip(MochiCapsule)
+            .height(34.dp)
+            .ochaPressScale(interaction, pressedScale = 0.94f)
+            .clip(OchaCapsule)
             .background(
                 when {
                     hasWallpaper -> cs.surface
                     cs.isDark -> cs.surfaceContainerHigh
                     else -> Color(0xFFE7E7EC)
                 },
-                MochiCapsule,
+                OchaCapsule,
             )
-            .border(0.6.dp, cs.outlineVariant, MochiCapsule)
-            .clickable(onClick = onClick)
+            .border(0.6.dp, cs.outlineVariant, OchaCapsule)
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
-        MochiLucideIcon(icon, style = MochiIconStyle.Outline, tint = cs.onSurface, size = 14.dp)
-        Text(
+        OchaIcon(icon, tint = cs.onSurface, size = 14.dp)
+        OchaText(
             label,
-            style = MochiTheme.textStyles.footnote.copy(fontWeight = FontWeight.Medium),
+            style = OchaTheme.textStyles.footnote.copy(fontWeight = FontWeight.Medium),
             color = cs.onSurface,
         )
     }
@@ -728,10 +741,10 @@ private fun HeroMiniPill(
 
 @Composable
 private fun SectionCaption(text: String) {
-    Text(
+    OchaText(
         text,
-        style = MochiTheme.textStyles.footnote.copy(fontWeight = FontWeight.Medium),
-        color = MochiTheme.colorScheme.onSurfaceVariant,
+        style = OchaTheme.textStyles.footnote.copy(fontWeight = FontWeight.Medium),
+        color = OchaTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(horizontal = 6.dp),
     )
 }
@@ -743,7 +756,7 @@ private fun DirectionTile(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val cs = MochiTheme.colorScheme
+    val cs = OchaTheme.colorScheme
     val isDark = cs.isDark
     val bg by animateColorAsState(
         when {
@@ -756,35 +769,37 @@ private fun DirectionTile(
         if (selected) cs.primary else cs.onSurfaceVariant,
         label = "dirFg",
     )
-    val shape = MochiRoundedRectangle(18.dp)
+    val shape = OchaRoundedRectangle(18.dp)
+    val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     Column(
         modifier = modifier
+            .ochaPressScale(interaction, pressedScale = 0.96f)
             .clip(shape)
             .background(bg, shape)
-            .clickable(onClick = onClick)
+            .border(0.6.dp, if (selected) cs.primary.copy(0.35f) else cs.outlineVariant, shape)
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
             .padding(vertical = 14.dp, horizontal = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        // Mini visual orientation diagram
         Box(Modifier.height(26.dp), contentAlignment = Alignment.Center) {
             when (direction) {
                 ScreenDirection.LANDSCAPE -> Box(
                     Modifier
                         .size(width = 34.dp, height = 22.dp)
-                        .border(1.8.dp, fg, MochiRoundedRectangle(5.dp)),
+                        .border(1.8.dp, fg, OchaRoundedRectangle(5.dp)),
                 )
                 ScreenDirection.PORTRAIT -> Box(
                     Modifier
                         .size(width = 18.dp, height = 26.dp)
-                        .border(1.8.dp, fg, MochiRoundedRectangle(5.dp)),
+                        .border(1.8.dp, fg, OchaRoundedRectangle(5.dp)),
                 )
-                ScreenDirection.AUTO -> MochiLucideIcon("rotate-cw", style = MochiIconStyle.Outline, tint = fg, size = 20.dp)
+                ScreenDirection.AUTO -> OchaIcon("rotate-cw", tint = fg, size = 20.dp)
             }
         }
-        Text(
+        OchaText(
             direction.label,
-            style = MochiTheme.textStyles.footnote.copy(
+            style = OchaTheme.textStyles.footnote.copy(
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
             ),
             color = if (selected) cs.onSurface else cs.onSurfaceVariant,
@@ -801,7 +816,7 @@ private fun OptionTile(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val cs = MochiTheme.colorScheme
+    val cs = OchaTheme.colorScheme
     val isDark = cs.isDark
     val bg by animateColorAsState(
         when {
@@ -814,20 +829,23 @@ private fun OptionTile(
         if (selected) cs.primary else cs.onSurfaceVariant,
         label = "optFg",
     )
-    val shape = MochiRoundedRectangle(18.dp)
+    val shape = OchaRoundedRectangle(18.dp)
+    val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     Column(
         modifier = modifier
+            .ochaPressScale(interaction, pressedScale = 0.96f)
             .clip(shape)
             .background(bg, shape)
-            .clickable(onClick = onClick)
+            .border(0.6.dp, if (selected) cs.primary.copy(0.35f) else cs.outlineVariant, shape)
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
             .padding(vertical = 14.dp, horizontal = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(7.dp),
     ) {
-        MochiLucideIcon(icon, style = MochiIconStyle.Outline, tint = fg, size = 20.dp)
-        Text(
+        OchaIcon(icon, tint = fg, size = 20.dp)
+        OchaText(
             label,
-            style = MochiTheme.textStyles.footnote.copy(
+            style = OchaTheme.textStyles.footnote.copy(
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
             ),
             color = if (selected) cs.onSurface else cs.onSurfaceVariant,
@@ -863,7 +881,7 @@ private fun ShortcutPickerCard(
     selected: List<String>,
     onToggle: (String) -> Unit,
 ) {
-    val cs = MochiTheme.colorScheme
+    val cs = OchaTheme.colorScheme
     val isDark = cs.isDark
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
@@ -871,18 +889,18 @@ private fun ShortcutPickerCard(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
+            OchaText(
                 "快捷键位",
-                style = MochiTheme.textStyles.footnote.copy(fontWeight = FontWeight.Medium),
+                style = OchaTheme.textStyles.footnote.copy(fontWeight = FontWeight.Medium),
                 color = cs.onSurfaceVariant,
             )
-            Text(
+            OchaText(
                 "已选 ${selected.size} / 8",
-                style = MochiTheme.textStyles.labelSmall,
+                style = OchaTheme.textStyles.labelSmall,
                 color = cs.onSurfaceVariant,
             )
         }
-        MochiListCard(Modifier.fillMaxWidth()) {
+        OchaListCard(Modifier.fillMaxWidth()) {
             FlowRow(
                 modifier = Modifier.fillMaxWidth().padding(12.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -902,15 +920,15 @@ private fun ShortcutPickerCard(
                     Box(
                         modifier = Modifier
                             .height(34.dp)
-                            .clip(MochiCapsule)
-                            .background(bg, MochiCapsule)
+                            .clip(OchaCapsule)
+                            .background(bg, OchaCapsule)
                             .clickable { onToggle(code) }
                             .padding(horizontal = 14.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text(
+                        OchaText(
                             label,
-                            style = MochiTheme.textStyles.footnote.copy(
+                            style = OchaTheme.textStyles.footnote.copy(
                                 fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                             ),
                             color = fg,
@@ -933,10 +951,10 @@ private fun OverlaySchematicCard(
     onOpenEditor: (() -> Unit)?,
 ) {
     val density = LocalDensity.current
-    val cs = MochiTheme.colorScheme
+    val cs = OchaTheme.colorScheme
     val isDark = cs.isDark
     val canvasBg = if (isDark) Color(0xFF14161D) else Color(0xFF1E212B)
-    val shape = MochiRoundedRectangle(18.dp)
+    val shape = OchaRoundedRectangle(18.dp)
     val isPortrait = direction == ScreenDirection.PORTRAIT
     val cardAspect = if (isPortrait) 3f / 4f else 16f / 9f
 
@@ -966,15 +984,15 @@ private fun OverlaySchematicCard(
                         Box(
                             modifier = Modifier
                                 .height(22.dp)
-                                .clip(MochiCapsule)
-                                .background(Color.White.copy(alpha = 0.16f), MochiCapsule)
-                                .border(0.5.dp, Color.White.copy(alpha = 0.28f), MochiCapsule)
+                                .clip(OchaCapsule)
+                                .background(Color.White.copy(alpha = 0.16f), OchaCapsule)
+                                .border(0.5.dp, Color.White.copy(alpha = 0.28f), OchaCapsule)
                                 .padding(horizontal = 8.dp),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Text(
+                            OchaText(
                                 shortcutLabel(code),
-                                style = MochiTheme.textStyles.labelSmall,
+                                style = OchaTheme.textStyles.labelSmall,
                                 color = Color.White.copy(alpha = 0.92f),
                                 maxLines = 1,
                             )
@@ -990,7 +1008,7 @@ private fun OverlaySchematicCard(
                     val khPx = with(density) { khDp.toPx() }
                     val x = ((wPx - kwPx) * k.x).roundToInt()
                     val y = ((hPx - khPx) * k.y).roundToInt()
-                    val keyShape = if (k.circle) CircleShape else MochiRoundedRectangle(6.dp)
+                    val keyShape = if (k.circle) CircleShape else OchaRoundedRectangle(6.dp)
                     Box(
                         modifier = Modifier
                             .offset { IntOffset(x, y) }
@@ -1011,9 +1029,9 @@ private fun OverlaySchematicCard(
                                 drawLine(Color.White.copy(0.85f), Offset(cx - r, cy), Offset(cx + r, cy), sw, StrokeCap.Round)
                             }
                         } else {
-                            Text(
+                            OchaText(
                                 k.label,
-                                style = MochiTheme.textStyles.labelSmall,
+                                style = OchaTheme.textStyles.labelSmall,
                                 color = Color.White.copy(alpha = 0.92f),
                                 maxLines = 1,
                             )
@@ -1022,24 +1040,23 @@ private fun OverlaySchematicCard(
                 }
             }
 
-            // Crisp corner CTA pill to jump straight into full-screen interactive drag editor
             if (onOpenEditor != null) {
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(10.dp)
                         .height(28.dp)
-                        .clip(MochiCapsule)
-                        .background(Color(0x99FFFFFF), MochiCapsule)
+                        .clip(OchaCapsule)
+                        .background(Color(0x99FFFFFF), OchaCapsule)
                         .clickable(onClick = onOpenEditor)
                         .padding(horizontal = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    MochiLucideIcon("move", style = MochiIconStyle.Outline, tint = Color(0xFF181A22), size = 12.dp)
-                    Text(
+                    OchaIcon("move", tint = Color(0xFF181A22), size = 12.dp)
+                    OchaText(
                         "拖动调整",
-                        style = MochiTheme.textStyles.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        style = OchaTheme.textStyles.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                         color = Color(0xFF181A22),
                     )
                 }

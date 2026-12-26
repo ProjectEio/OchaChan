@@ -6,6 +6,7 @@ import android.view.HapticFeedbackConstants
 import android.view.View
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -94,8 +95,9 @@ class OchaStore(val context: Context) {
     var backgroundBlur by mutableFloatStateOf(10f)
         private set
 
-    var version by mutableStateOf(0)
+    var version by mutableIntStateOf(0)
         private set
+    private var pluginRevision by mutableIntStateOf(0)
 
     private var pendingSave = false
     private val pluginScopes = mutableMapOf<String, PluginScope>()
@@ -533,18 +535,29 @@ class OchaStore(val context: Context) {
 
     // Plugin scopes & configs
     fun pluginEnabled(pluginId: String, containerId: String): Boolean {
+        @Suppress("UNUSED_EXPRESSION")
+        pluginRevision
         val ps = pluginScopes[pluginId] ?: return false
         return ps.includes(containerId)
     }
 
-    fun enabledCount(pluginId: String): Int =
-        containers.count { pluginEnabled(pluginId, it.id) }
+    fun enabledCount(pluginId: String): Int {
+        @Suppress("UNUSED_EXPRESSION")
+        pluginRevision
+        return containers.count { pluginEnabled(pluginId, it.id) }
+    }
 
-    fun enabledPluginsFor(containerId: String): List<String> =
-        available.filter { pluginEnabled(it.id, containerId) }.map { it.id }
+    fun enabledPluginsFor(containerId: String): List<String> {
+        @Suppress("UNUSED_EXPRESSION")
+        pluginRevision
+        return available.filter { pluginEnabled(it.id, containerId) }.map { it.id }
+    }
 
-    fun engineFor(containerId: String): OchaPlugin? =
-        available.firstOrNull { it.kind == PluginKind.ENGINES && pluginEnabled(it.id, containerId) }
+    fun engineFor(containerId: String): OchaPlugin? {
+        @Suppress("UNUSED_EXPRESSION")
+        pluginRevision
+        return available.firstOrNull { it.kind == PluginKind.ENGINES && pluginEnabled(it.id, containerId) }
+    }
 
     fun setPluginEnabled(pluginId: String, containerId: String, enabled: Boolean) {
         val plugin = available.firstOrNull { it.id == pluginId }
@@ -557,6 +570,7 @@ class OchaStore(val context: Context) {
         }
         val ps = pluginScopes.getOrPut(pluginId) { PluginScope(mutableSetOf(), includeNew = false) }
         ps.set(containerId, enabled)
+        pluginRevision++
         save()
     }
 
@@ -567,6 +581,7 @@ class OchaStore(val context: Context) {
                 ps.set(containerId, p.id == engineId)
             }
         }
+        pluginRevision++
         save()
     }
 
@@ -575,23 +590,22 @@ class OchaStore(val context: Context) {
         withContext(Dispatchers.Main) {
             available = available.filterNot { it.id == id }
             pluginScopes.remove(id)
+            pluginRevision++
             save()
         }
     }
 
-    suspend fun moveEngine(id: String, delta: Int) = withContext(Dispatchers.IO) {
-        val next = storage.moveEngine(id, delta)
-        withContext(Dispatchers.Main) {
-            available = next
-            version++
-        }
+    fun globalPluginConfig(pluginId: String): Map<Int, Int> {
+        @Suppress("UNUSED_EXPRESSION")
+        pluginRevision
+        return globalPluginConfig[pluginId]?.toMap() ?: emptyMap()
     }
 
-    fun globalPluginConfig(pluginId: String): Map<Int, Int> =
-        globalPluginConfig[pluginId]?.toMap() ?: emptyMap()
-
     fun clearGlobalPluginConfig(pluginId: String) {
-        if (globalPluginConfig.remove(pluginId) != null) save()
+        if (globalPluginConfig.remove(pluginId) != null) {
+            pluginRevision++
+            save()
+        }
     }
 
     fun setContainerPluginConfig(item: OchaContainer, pluginId: String, id: Int, value: Int) {

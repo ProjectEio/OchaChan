@@ -19,37 +19,36 @@ import dev.ocha.ui.components.EmptyStateView
 import dev.ocha.ui.components.OchaActionButton
 import dev.ocha.ui.components.OchaGlyph
 import dev.ocha.ui.components.formatSyncTime
-import kotlinx.collections.immutable.persistentListOf
+import dev.ocha.ui.kit.OchaActivityIndicator
+import dev.ocha.ui.kit.OchaBarIconButton
+import dev.ocha.ui.kit.OchaDownloadButton
+import dev.ocha.ui.kit.OchaDownloadState
+import dev.ocha.ui.kit.OchaIcon
+import dev.ocha.ui.kit.OchaLargeTitleScaffold
+import dev.ocha.ui.kit.OchaListDivider
+import dev.ocha.ui.kit.OchaListRow
+import dev.ocha.ui.kit.OchaListSection
+import dev.ocha.ui.kit.OchaSearchBar
+import dev.ocha.ui.kit.OchaSegmentedControl
+import dev.ocha.ui.kit.OchaTheme
+import dev.ocha.ui.kit.OchaToastState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import ui.feice.mochi.basic.MochiActivityIndicator
-import ui.feice.mochi.basic.MochiBarIconButton
-import ui.feice.mochi.basic.MochiDownloadButton
-import ui.feice.mochi.basic.MochiDownloadState
-import ui.feice.mochi.basic.MochiSearchBar
-import ui.feice.mochi.basic.MochiSegmentedControl
-import ui.feice.mochi.basic.MochiToastState
-import ui.feice.mochi.icons.MochiLucideIcon
-import ui.feice.mochi.ios.LocalIosPalette
-import ui.feice.mochi.list.MochiListLeadingStyle
-import ui.feice.mochi.list.MochiListRow
-import ui.feice.mochi.list.MochiListSection
-import ui.feice.mochi.navigation.MochiLargeTitleScaffold
 
 @Composable
 fun WorkshopScreen(
     store: OchaStore,
-    toast: MochiToastState,
+    toast: OchaToastState,
     active: Boolean,
 ) {
     val scope = rememberCoroutineScope()
-    val ios = LocalIosPalette.current
+    val cs = OchaTheme.colorScheme
     var query by remember { mutableStateOf("") }
     var selectedKind by remember { mutableStateOf(PluginKind.ENGINES) }
     var syncing by remember { mutableStateOf(false) }
     var syncError by remember { mutableStateOf<String?>(null) }
-    val downloadStates = remember { mutableStateMapOf<String, MochiDownloadState>() }
+    val downloadStates = remember { mutableStateMapOf<String, OchaDownloadState>() }
 
     suspend fun sync() {
         if (syncing) return
@@ -83,18 +82,18 @@ fun WorkshopScreen(
     }
 
     fun installListing(listing: StorePlugin) {
-        downloadStates[listing.id] = MochiDownloadState.Waiting
+        downloadStates[listing.id] = OchaDownloadState.Waiting
         scope.launch {
             try {
                 val file = store.updates.downloadPlugin(listing) { p ->
-                    downloadStates[listing.id] = MochiDownloadState.Loading(p)
+                    downloadStates[listing.id] = OchaDownloadState.Loading(p)
                 }
                 try {
                     withContext(Dispatchers.IO) {
                         store.storage.installPluginFile(file.absolutePath, download = listing, replaceExisting = true)
                     }
                     store.reloadPlugins()
-                    downloadStates[listing.id] = MochiDownloadState.Done
+                    downloadStates[listing.id] = OchaDownloadState.Done
                     toast.show("已安装 ${listing.name}")
                 } finally {
                     file.delete()
@@ -106,45 +105,41 @@ fun WorkshopScreen(
         }
     }
 
-    MochiLargeTitleScaffold(
+    OchaLargeTitleScaffold(
         title = "工坊",
         subtitle = store.updates.lastSyncedAt.takeIf { it > 0L }?.let { "${formatSyncTime(it)} 更新" },
-        background = dev.ocha.ui.theme.ochaScaffoldBackground(),
         actions = {
-            MochiBarIconButton(
+            OchaBarIconButton(
                 onClick = { scope.launch { sync() } },
                 enabled = !syncing,
-                navId = "workshop.refresh",
-                contentKey = "refresh",
             ) {
-                if (syncing) MochiActivityIndicator()
-                else MochiLucideIcon("refresh-cw", size = 20.dp, contentDescription = "刷新")
+                if (syncing) OchaActivityIndicator(size = 18.dp)
+                else OchaIcon("refresh-cw", tint = cs.onSurface, size = 19.dp, contentDescription = "刷新")
             }
         },
         searchBar = if (allListings.isNotEmpty()) {
             {
-                MochiSearchBar(
+                OchaSearchBar(
                     query = query,
                     onQueryChange = { query = it },
-                    placeholder = "搜索名称、引擎或格式",
+                    placeholder = "搜索插件",
                 )
             }
         } else null,
-        onRefresh = { sync() },
-        contentSpacing = 18.dp,
+        contentSpacing = 16.dp,
     ) {
         if (allListings.isNotEmpty()) {
-            MochiSegmentedControl(
+            OchaSegmentedControl(
                 selectedIndex = if (selectedKind == PluginKind.ENGINES) 0 else 1,
                 onSelect = { selectedKind = if (it == 0) PluginKind.ENGINES else PluginKind.PLUGINS },
-                items = persistentListOf("引擎 $engineCount", "功能 $pluginCount"),
+                items = listOf("引擎 $engineCount", "功能 $pluginCount"),
                 modifier = Modifier.fillMaxWidth(),
             )
         }
 
         if (syncing && allListings.isEmpty()) {
-            MochiListSection {
-                MochiListRow(title = "加载中…", loading = true)
+            OchaListSection {
+                OchaListRow(title = "加载中…", loading = true)
             }
         } else if (syncError != null && allListings.isEmpty()) {
             EmptyStateView(
@@ -165,30 +160,30 @@ fun WorkshopScreen(
         }
 
         if (filtered.isNotEmpty()) {
-            MochiListSection(header = if (selectedKind == PluginKind.ENGINES) "引擎插件" else "功能插件") {
-                for (listing in filtered) {
+            OchaListSection(header = if (selectedKind == PluginKind.ENGINES) "引擎插件" else "功能插件") {
+                filtered.forEachIndexed { idx, listing ->
+                    if (idx > 0) OchaListDivider(startIndent = 50.dp)
                     val cur = installedMap[listing.id]
                     val hasUpdate = cur != null && listing.newerThan(cur.version)
-                    val dlState = downloadStates[listing.id] ?: if (cur != null && !hasUpdate) MochiDownloadState.Done else MochiDownloadState.Idle
+                    val dlState = downloadStates[listing.id] ?: if (cur != null && !hasUpdate) OchaDownloadState.Done else OchaDownloadState.Idle
                     val kb = (listing.size / 1024L).coerceAtLeast(1L)
-                    MochiListRow(
+                    OchaListRow(
                         title = listing.name,
                         subtitle = "v${listing.version} · $kb KB · ${listing.description}",
-                        leadingStyle = MochiListLeadingStyle.Symbol,
                         leading = {
                             OchaGlyph(
                                 icon = if (listing.kind == PluginKind.ENGINES.id) "cpu" else "blocks",
-                                tint = if (listing.kind == PluginKind.ENGINES.id) store.accent.primary else ios.green,
+                                tint = if (listing.kind == PluginKind.ENGINES.id) cs.primary else cs.green,
                             )
                         },
                         trailing = {
-                            MochiDownloadButton(
+                            OchaDownloadButton(
                                 state = dlState,
                                 label = if (hasUpdate) "更新" else "安装",
                                 doneLabel = "已安装",
-                                enabled = dlState != MochiDownloadState.Done,
+                                enabled = dlState != OchaDownloadState.Done,
                                 onClick = {
-                                    if (dlState == MochiDownloadState.Idle) installListing(listing)
+                                    if (dlState == OchaDownloadState.Idle) installListing(listing)
                                 },
                             )
                         },
@@ -198,8 +193,7 @@ fun WorkshopScreen(
         } else if (!syncing && syncError == null && allListings.isNotEmpty()) {
             EmptyStateView(
                 icon = "search-x",
-                title = "没有找到插件",
-                subtitle = "尝试切换分类或更改关键词",
+                title = "无匹配插件",
             )
         }
     }

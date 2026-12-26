@@ -149,22 +149,6 @@ class Storage(
         return ids.joinToString(",")
     }
 
-    fun moveEngine(id: String, delta: Int): List<OchaPlugin> {
-        require(delta == 1 || delta == -1) { "无法调整引擎顺序" }
-        val ids = activeIds()
-        val sel = selected(ids)
-        val engines = sel.entries.filter { it.value.kind == PluginKind.ENGINES.id }.map { it.key }
-        val idx = engines.indexOf(id)
-        val target = idx + delta
-        require(idx >= 0 && target in engines.indices) { "无法调整引擎顺序" }
-        val a = ids.indexOf(id)
-        val b = ids.indexOf(engines[target])
-        ids[a] = ids[b]
-        ids[b] = id
-        saveActiveIds(ids)
-        return catalogFor(sel.keys)
-    }
-
     fun removePlugin(id: String) {
         requirePluginId(id)
         val ids = activeIds()

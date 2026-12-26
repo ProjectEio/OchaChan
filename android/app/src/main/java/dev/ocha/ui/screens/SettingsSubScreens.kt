@@ -2,6 +2,8 @@ package dev.ocha.ui.screens
 
 import android.app.Activity
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -34,44 +36,50 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.ocha.core.AppInfo
 import dev.ocha.core.CoverApi
+import dev.ocha.core.OchaAccentPreset
 import dev.ocha.core.OchaBackgroundType
 import dev.ocha.core.OchaStore
+import dev.ocha.core.ThemeMode
 import dev.ocha.core.Updates
 import dev.ocha.core.parseCoverUrl
 import dev.ocha.ui.OchaPickers
-import dev.ocha.ui.components.OchaGlassSliderRow
 import dev.ocha.ui.components.OchaGlyph
+import dev.ocha.ui.components.StatusPill
 import dev.ocha.ui.components.formatBytes
 import dev.ocha.ui.components.rememberBlurredFileBitmap
+import dev.ocha.ui.kit.OchaBackButton
+import dev.ocha.ui.kit.OchaBarButton
+import dev.ocha.ui.kit.OchaCapsule
+import dev.ocha.ui.kit.OchaCompactTitleScaffold
+import dev.ocha.ui.kit.OchaDialog
+import dev.ocha.ui.kit.OchaDialogAction
+import dev.ocha.ui.kit.OchaDialogActionRole
+import dev.ocha.ui.kit.OchaGlassSliderRow
+import dev.ocha.ui.kit.OchaIcon
+import dev.ocha.ui.kit.OchaListCard
+import dev.ocha.ui.kit.OchaListDivider
+import dev.ocha.ui.kit.OchaListRow
+import dev.ocha.ui.kit.OchaListSection
+import dev.ocha.ui.kit.OchaProgressBar
+import dev.ocha.ui.kit.OchaRoundedRectangle
+import dev.ocha.ui.kit.OchaSegmentedControl
+import dev.ocha.ui.kit.OchaSwitch
+import dev.ocha.ui.kit.OchaText
+import dev.ocha.ui.kit.OchaTextField
+import dev.ocha.ui.kit.OchaTheme
+import dev.ocha.ui.kit.OchaToastState
+import dev.ocha.ui.kit.ochaPressScale
 import dev.ocha.ui.theme.ochaWallpaperVeilAlpha
-import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import ui.feice.mochi.basic.MochiBarButton
-import ui.feice.mochi.basic.MochiDialog
-import ui.feice.mochi.basic.MochiDialogAction
-import ui.feice.mochi.basic.MochiDialogActionRole
-import ui.feice.mochi.basic.MochiProgressBar
-import ui.feice.mochi.basic.MochiTextField
-import ui.feice.mochi.basic.MochiToastState
-import ui.feice.mochi.basic.Text
-import ui.feice.mochi.icons.MochiIconStyle
-import ui.feice.mochi.icons.MochiLucideIcon
-import ui.feice.mochi.list.MochiListCard
-import ui.feice.mochi.list.MochiListLeadingStyle
-import ui.feice.mochi.list.MochiListRow
-import ui.feice.mochi.list.MochiListSection
-import ui.feice.mochi.navigation.MochiBackButton
-import ui.feice.mochi.navigation.MochiCompactTitleScaffold
-import ui.feice.mochi.shape.MochiCapsule
-import ui.feice.mochi.shape.MochiRoundedRectangle
-import ui.feice.mochi.theme.MochiTheme
 import kotlin.math.roundToInt
 
 private val blurPresets = listOf(
@@ -82,16 +90,224 @@ private val blurPresets = listOf(
 )
 
 @Composable
+fun ThemeSettingsScreen(
+    store: OchaStore,
+    onBack: () -> Unit,
+) {
+    val view = LocalView.current
+    val cs = OchaTheme.colorScheme
+
+    OchaCompactTitleScaffold(
+        title = "主题色调",
+        navigationIcon = { OchaBackButton(onClick = onBack) },
+        contentSpacing = 26.dp,
+    ) {
+        // Editorial visual appearance mode selector (no fake AI demo widget!)
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            OchaText(
+                "外观",
+                style = OchaTheme.textStyles.footnote.copy(fontWeight = FontWeight.Medium),
+                color = cs.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                for (mode in ThemeMode.entries) {
+                    val selected = store.themeMode == mode
+                    val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .ochaPressScale(interaction, pressedScale = 0.96f)
+                            .clickable(
+                                interactionSource = interaction,
+                                indication = null,
+                            ) {
+                                store.haptic(view)
+                                store.setAppThemeMode(mode)
+                            },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(9.dp),
+                    ) {
+                        val previewShape = OchaRoundedRectangle(18.dp)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(0.76f)
+                                .then(
+                                    if (selected) Modifier.border(2.dp, cs.primary, previewShape)
+                                    else Modifier.border(0.6.dp, cs.outlineVariant, previewShape),
+                                )
+                                .padding(if (selected) 3.dp else 0.dp)
+                                .clip(OchaRoundedRectangle(if (selected) 15.dp else 18.dp)),
+                        ) {
+                            when (mode) {
+                                ThemeMode.LIGHT -> MiniAppearanceMockup(dark = false, accent = store.accent.primary)
+                                ThemeMode.DARK -> MiniAppearanceMockup(dark = true, accent = store.accent.primary)
+                                ThemeMode.SYSTEM -> {
+                                    Row(Modifier.fillMaxSize()) {
+                                        Box(Modifier.weight(1f).fillMaxSize()) {
+                                            MiniAppearanceMockup(dark = false, accent = store.accent.primary, half = true)
+                                        }
+                                        Box(Modifier.weight(1f).fillMaxSize()) {
+                                            MiniAppearanceMockup(dark = true, accent = store.accent.primary, half = true)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        OchaText(
+                            mode.label,
+                            style = OchaTheme.textStyles.footnote.copy(
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            ),
+                            color = if (selected) cs.onSurface else cs.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
+
+        // Unboxed mineral accent swatches
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            OchaText(
+                "强调色",
+                style = OchaTheme.textStyles.footnote.copy(fontWeight = FontWeight.Medium),
+                color = cs.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
+            OchaListCard(Modifier.fillMaxWidth()) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 16.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    for (preset in OchaAccentPreset.entries) {
+                        val selected = store.accent == preset
+                        val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+                        val ringScale by animateFloatAsState(
+                            if (selected) 1.08f else 1f,
+                            animationSpec = spring(dampingRatio = 0.7f, stiffness = 500f),
+                            label = "swatchScale",
+                        )
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .ochaPressScale(interaction, pressedScale = 0.92f)
+                                .clip(OchaRoundedRectangle(14.dp))
+                                .clickable(
+                                    interactionSource = interaction,
+                                    indication = null,
+                                ) {
+                                    store.haptic(view)
+                                    store.setAccentPreset(preset)
+                                }
+                                .padding(vertical = 6.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .graphicsLayer { scaleX = ringScale; scaleY = ringScale }
+                                    .then(
+                                        if (selected) Modifier.border(2.dp, preset.primary, CircleShape)
+                                        else Modifier,
+                                    )
+                                    .padding(3.5.dp)
+                                    .clip(CircleShape)
+                                    .background(preset.primary, CircleShape),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (selected) {
+                                    OchaIcon("check", tint = Color.White, size = 14.dp)
+                                }
+                            }
+                            OchaText(
+                                preset.label,
+                                style = OchaTheme.textStyles.labelSmall.copy(
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                ),
+                                color = if (selected) cs.onSurface else cs.onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MiniAppearanceMockup(
+    dark: Boolean,
+    accent: Color,
+    half: Boolean = false,
+) {
+    val bg = if (dark) Color(0xFF101116) else Color(0xFFF3F4F7)
+    val card = if (dark) Color(0xFF1E2029) else Color.White
+    val bar = if (dark) Color(0xFF2B2E3A) else Color(0xFFE6E8EE)
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(bg)
+            .padding(horizontal = if (half) 6.dp else 10.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(7.dp),
+    ) {
+        Box(
+            Modifier
+                .fillMaxWidth(0.55f)
+                .height(6.dp)
+                .background(if (dark) Color.White.copy(0.24f) else Color.Black.copy(0.16f), OchaCapsule),
+        )
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(28.dp)
+                .background(card, OchaRoundedRectangle(7.dp))
+                .padding(6.dp),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            Box(
+                Modifier
+                    .fillMaxWidth(0.65f)
+                    .height(5.dp)
+                    .background(bar, OchaCapsule),
+            )
+        }
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(18.dp)
+                .background(accent.copy(alpha = if (dark) 0.85f else 0.92f), OchaRoundedRectangle(6.dp)),
+        )
+        Spacer(Modifier.weight(1f))
+        Box(
+            Modifier
+                .align(Alignment.CenterHorizontally)
+                .fillMaxWidth(0.75f)
+                .height(8.dp)
+                .background(card, OchaCapsule),
+        )
+    }
+}
+
+@Composable
 fun BackgroundSettingsScreen(
     store: OchaStore,
     pickers: OchaPickers,
-    toast: MochiToastState,
+    toast: OchaToastState,
     onBack: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    val cs = MochiTheme.colorScheme
+    val cs = OchaTheme.colorScheme
     val isDark = cs.isDark
-    // Shares the exact pre-blurred bitmap cache entry with OchaWallpaperLayer (0ms hit, zero GPU blur hitch!)
     val bgBmp = rememberBlurredFileBitmap(
         path = if (store.backgroundType == OchaBackgroundType.IMAGE) store.backgroundPath else null,
         blurDp = store.backgroundBlur,
@@ -100,7 +316,6 @@ fun BackgroundSettingsScreen(
     val veilColor = if (isDark) Color(0xFF0C0D12) else Color(0xFFF4F4F7)
     val veilAlpha = ochaWallpaperVeilAlpha(store.backgroundOpacity)
 
-    // Debounce persistence so slider drags stay silky 120fps without blocking SharedPreferences/JSON
     LaunchedEffect(store.backgroundOpacity, store.backgroundBlur) {
         if (!hasCustom) return@LaunchedEffect
         delay(220)
@@ -110,27 +325,24 @@ fun BackgroundSettingsScreen(
         onDispose { store.flushPendingSave() }
     }
 
-    MochiCompactTitleScaffold(
+    OchaCompactTitleScaffold(
         title = "界面背景",
-        background = dev.ocha.ui.theme.ochaScaffoldBackground(),
-        navigationIcon = { MochiBackButton(onClick = onBack) },
+        navigationIcon = { OchaBackButton(onClick = onBack) },
         actions = {
             if (hasCustom) {
-                MochiBarButton(
+                OchaBarButton(
                     text = "恢复默认",
                     onClick = {
                         store.setGlobalBg(null, null)
                         toast.show("已恢复默认氛围")
                     },
-                    navId = "bg.reset",
                 )
             }
         },
         contentSpacing = 18.dp,
     ) {
-        // Live vertical phone-screen mockup showing real blur, opacity, adaptive veil, and card legibility!
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            val frameShape = MochiRoundedRectangle(26.dp)
+            val frameShape = OchaRoundedRectangle(26.dp)
             Box(
                 modifier = Modifier
                     .width(194.dp)
@@ -145,7 +357,6 @@ fun BackgroundSettingsScreen(
                     .background(cs.background)
                     .border(0.75.dp, cs.outlineVariant, frameShape),
             ) {
-                // Wallpaper layer inside mini phone
                 when {
                     bgBmp != null -> {
                         Image(
@@ -169,7 +380,7 @@ fun BackgroundSettingsScreen(
                                 ),
                             contentAlignment = Alignment.Center,
                         ) {
-                            MochiLucideIcon("film", style = MochiIconStyle.Outline, tint = Color.White.copy(0.85f), size = 34.dp)
+                            OchaIcon("film", tint = Color.White.copy(0.85f), size = 34.dp)
                         }
                     }
                     else -> {
@@ -189,14 +400,13 @@ fun BackgroundSettingsScreen(
                     }
                 }
 
-                // Mini mock app UI resting on top to test readability honestly
                 Column(
                     modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 22.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Text(
+                    OchaText(
                         "容器",
-                        style = MochiTheme.textStyles.titleMedium.copy(fontWeight = FontWeight.Bold, fontSize = 16.sp),
+                        style = OchaTheme.textStyles.titleMedium.copy(fontWeight = FontWeight.Bold, fontSize = 16.sp),
                         color = cs.onSurface,
                     )
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -205,9 +415,9 @@ fun BackgroundSettingsScreen(
                                 Modifier
                                     .weight(1f)
                                     .aspectRatio(0.72f)
-                                    .clip(MochiRoundedRectangle(10.dp))
+                                    .clip(OchaRoundedRectangle(10.dp))
                                     .background(cs.surface.copy(alpha = if (hasCustom) 0.72f else 0.92f))
-                                    .border(0.5.dp, Color.White.copy(alpha = if (isDark) 0.12f else 0.65f), MochiRoundedRectangle(10.dp)),
+                                    .border(0.5.dp, Color.White.copy(alpha = if (isDark) 0.12f else 0.65f), OchaRoundedRectangle(10.dp)),
                             )
                         }
                     }
@@ -215,19 +425,18 @@ fun BackgroundSettingsScreen(
                         Modifier
                             .fillMaxWidth()
                             .height(26.dp)
-                            .clip(MochiRoundedRectangle(8.dp))
+                            .clip(OchaRoundedRectangle(8.dp))
                             .background(cs.surface.copy(alpha = if (hasCustom) 0.66f else 0.88f)),
                     )
                     Spacer(Modifier.weight(1f))
-                    // Mini bottom liquid-glass capsule pill
                     Row(
                         modifier = Modifier
                             .align(Alignment.CenterHorizontally)
                             .fillMaxWidth(0.88f)
                             .height(24.dp)
-                            .clip(MochiCapsule)
+                            .clip(OchaCapsule)
                             .background(cs.surface.copy(alpha = if (isDark) 0.72f else 0.82f))
-                            .border(0.5.dp, Color.White.copy(alpha = if (isDark) 0.14f else 0.7f), MochiCapsule)
+                            .border(0.5.dp, Color.White.copy(alpha = if (isDark) 0.14f else 0.7f), OchaCapsule)
                             .padding(horizontal = 10.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
@@ -247,15 +456,14 @@ fun BackgroundSettingsScreen(
             }
         }
 
-        MochiListSection {
-            MochiListRow(
-                title = if (hasCustom) "更换背景素材" else "导入图片或视频",
-                subtitle = when (store.backgroundType) {
-                    OchaBackgroundType.IMAGE -> "已应用图片背景"
-                    OchaBackgroundType.VIDEO -> "已应用动态视频"
-                    null -> "支持图片或短视频"
+        OchaListSection {
+            OchaListRow(
+                title = if (hasCustom) "更换背景" else "选择背景",
+                value = when (store.backgroundType) {
+                    OchaBackgroundType.IMAGE -> "图片"
+                    OchaBackgroundType.VIDEO -> "视频"
+                    null -> null
                 },
-                leadingStyle = MochiListLeadingStyle.Symbol,
                 leading = { OchaGlyph("image-plus") },
                 chevron = true,
                 onClick = {
@@ -275,13 +483,13 @@ fun BackgroundSettingsScreen(
 
         if (hasCustom) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
+                OchaText(
                     "氛围预设",
-                    style = MochiTheme.textStyles.footnote.copy(fontWeight = FontWeight.Medium),
+                    style = OchaTheme.textStyles.footnote.copy(fontWeight = FontWeight.Medium),
                     color = cs.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 6.dp),
                 )
-                MochiListCard(Modifier.fillMaxWidth()) {
+                OchaListCard(Modifier.fillMaxWidth()) {
                     Row(
                         Modifier.fillMaxWidth().padding(8.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -300,14 +508,14 @@ fun BackgroundSettingsScreen(
                                 Modifier
                                     .weight(1f)
                                     .height(36.dp)
-                                    .clip(MochiRoundedRectangle(10.dp))
-                                    .background(bg, MochiRoundedRectangle(10.dp))
+                                    .clip(OchaRoundedRectangle(10.dp))
+                                    .background(bg, OchaRoundedRectangle(10.dp))
                                     .clickable { store.setGlobalBgBlur(value) },
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Text(
+                                OchaText(
                                     label,
-                                    style = MochiTheme.textStyles.footnote.copy(
+                                    style = OchaTheme.textStyles.footnote.copy(
                                         fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                                     ),
                                     color = fg,
@@ -318,7 +526,7 @@ fun BackgroundSettingsScreen(
                 }
             }
 
-            MochiListSection {
+            OchaListSection {
                 OchaGlassSliderRow(
                     value = store.backgroundOpacity,
                     onValueChange = { store.setGlobalBgOpacity(it, persist = false) },
@@ -326,6 +534,7 @@ fun BackgroundSettingsScreen(
                     title = "背景浓度",
                     valueText = "${(store.backgroundOpacity * 100).roundToInt()}%",
                 )
+                OchaListDivider()
                 OchaGlassSliderRow(
                     value = store.backgroundBlur,
                     onValueChange = { store.setGlobalBgBlur(it, persist = false) },
@@ -341,20 +550,20 @@ fun BackgroundSettingsScreen(
 @Composable
 fun CoverSettingsScreen(
     store: OchaStore,
-    toast: MochiToastState,
+    toast: OchaToastState,
     onBack: () -> Unit,
 ) {
     var showCustomDialog by remember { mutableStateOf(false) }
     var draftUrl by remember { mutableStateOf(store.customCoverUrl) }
 
-    MochiCompactTitleScaffold(
-        title = "游戏封面",
-        background = dev.ocha.ui.theme.ochaScaffoldBackground(),
-        navigationIcon = { MochiBackButton(onClick = onBack) },
+    OchaCompactTitleScaffold(
+        title = "容器封面",
+        navigationIcon = { OchaBackButton(onClick = onBack) },
     ) {
-        MochiListSection(footer = "自动拉取仅请求所选地址本身，不会附加游戏 ID 或名称。") {
-            for (api in CoverApi.entries) {
-                MochiListRow(
+        OchaListSection {
+            CoverApi.entries.forEachIndexed { idx, api ->
+                if (idx > 0) OchaListDivider()
+                OchaListRow(
                     title = api.label,
                     subtitle = if (api == CoverApi.CUSTOM && store.customCoverUrl.isNotEmpty()) store.customCoverUrl else null,
                     checked = store.coverApi == api,
@@ -372,20 +581,20 @@ fun CoverSettingsScreen(
     }
 
     val urlValid = draftUrl.isNotBlank() && parseCoverUrl(draftUrl.trim()) != null
-    MochiDialog(
+    OchaDialog(
         visible = showCustomDialog,
         onDismissRequest = { showCustomDialog = false },
         title = "自定义封面接口",
-        message = "直链返回 PNG / JPEG / WebP（≤ 8 MB），仅支持 HTTPS。",
-        actions = persistentListOf(
-            MochiDialogAction("取消", MochiDialogActionRole.Cancel),
-            MochiDialogAction("保存", MochiDialogActionRole.Primary, enabled = urlValid) {
+        message = "仅支持 HTTPS 图片直链",
+        actions = listOf(
+            OchaDialogAction("取消", OchaDialogActionRole.Cancel),
+            OchaDialogAction("保存", OchaDialogActionRole.Primary, enabled = urlValid) {
                 store.setCoverSettings(CoverApi.CUSTOM, draftUrl.trim())
                 toast.show("已保存自定义接口")
             },
         ),
         content = {
-            MochiTextField(
+            OchaTextField(
                 value = draftUrl,
                 onValueChange = { draftUrl = it },
                 placeholder = "https://example.com/random.php",
@@ -401,7 +610,7 @@ fun AppUpdateDialog(
     visible: Boolean,
     updates: Updates,
     activity: Activity,
-    toast: MochiToastState,
+    toast: OchaToastState,
     onDismiss: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -410,17 +619,18 @@ fun AppUpdateDialog(
     var progress by remember { mutableFloatStateOf(0f) }
     var error by remember { mutableStateOf<String?>(null) }
 
-    MochiDialog(
+    OchaDialog(
         visible = visible,
         onDismissRequest = { if (!downloading) onDismiss() },
         title = "发现新版本 ${ch.app.version}",
         message = "当前版本 ${AppInfo.displayVersion} · ${formatBytes(ch.app.size)}",
-        actions = persistentListOf(
-            MochiDialogAction("稍后", MochiDialogActionRole.Cancel, enabled = !downloading),
-            MochiDialogAction(
+        actions = listOf(
+            OchaDialogAction("稍后", OchaDialogActionRole.Cancel, enabled = !downloading),
+            OchaDialogAction(
                 label = if (error != null) "重试" else "下载更新",
-                role = MochiDialogActionRole.Primary,
+                role = OchaDialogActionRole.Primary,
                 enabled = !downloading,
+                dismissOnClick = false,
             ) {
                 downloading = true
                 error = null
@@ -437,9 +647,9 @@ fun AppUpdateDialog(
         content = if (downloading || error != null) {
             {
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (downloading) MochiProgressBar(progress = progress)
+                    if (downloading) OchaProgressBar(progress = progress)
                     error?.let {
-                        Text(it, style = MochiTheme.textStyles.footnote, color = MochiTheme.colorScheme.error)
+                        OchaText(it, style = OchaTheme.textStyles.footnote, color = OchaTheme.colorScheme.error)
                     }
                 }
             }

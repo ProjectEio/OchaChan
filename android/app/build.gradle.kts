@@ -96,8 +96,5 @@ dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
-    implementation("io.github.feice11:mochi-compose:0.7.0")
-    implementation("io.github.feice11:mochi-ios:0.7.0")
-    implementation("io.github.feice11:mochi-icons:0.7.0")
     implementation("io.github.kyant0:backdrop:1.0.6")
 }

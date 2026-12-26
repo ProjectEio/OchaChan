@@ -2,16 +2,6 @@ package dev.ocha.ui
 
 import android.app.Activity
 import android.net.Uri
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -21,50 +11,44 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.unit.IntOffset
-import kotlin.math.abs
-import kotlin.math.roundToInt
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.zIndex
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import dev.ocha.core.ContainerProfile
-import dev.ocha.core.OchaContainer
-import dev.ocha.core.OchaStore
-import dev.ocha.ui.screens.ControlsEditorScreen
-import dev.ocha.ui.theme.OchaWallpaperLayer
-import dev.ocha.ui.theme.ochaScaffoldBackground
-import dev.ocha.ui.screens.BackgroundSettingsScreen
-import dev.ocha.ui.screens.ContainerSettingsScreen
-import dev.ocha.ui.screens.ContainerStorageScreen
-import dev.ocha.ui.screens.CoverSettingsScreen
-import dev.ocha.ui.screens.ImporterSheet
-import dev.ocha.ui.screens.LibraryScreen
-import dev.ocha.ui.screens.ShelfDragBridge
-import dev.ocha.ui.screens.ShelfDropZone
-import dev.ocha.ui.screens.PluginSettingsScreen
-import dev.ocha.ui.screens.PluginsScreen
-import dev.ocha.ui.screens.RuntimeScreen
-import dev.ocha.ui.screens.SettingsScreen
-import dev.ocha.ui.screens.WorkshopScreen
-import dev.ocha.ui.screens.AppUpdateDialog
-import dev.ocha.ui.theme.OchaIosTheme
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kyant.backdrop.drawBackdrop
@@ -72,19 +56,52 @@ import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.highlight.Highlight
 import com.kyant.backdrop.shadow.InnerShadow
 import com.kyant.backdrop.shadow.Shadow
-import kotlinx.collections.immutable.persistentListOf
+import dev.ocha.core.ContainerProfile
+import dev.ocha.core.OchaBackgroundType
+import dev.ocha.core.OchaContainer
+import dev.ocha.core.OchaStore
+import dev.ocha.ui.components.CoverArtwork
+import dev.ocha.ui.kit.LocalOchaBackdrop
+import dev.ocha.ui.kit.LocalOchaOverlayRegistry
+import dev.ocha.ui.kit.LocalOchaRootBackdrop
+import dev.ocha.ui.kit.OCHA_TAB_BAR_HEIGHT
+import dev.ocha.ui.kit.OchaCapsule
+import dev.ocha.ui.kit.OchaIcon
+import dev.ocha.ui.kit.OchaNavHost
+import dev.ocha.ui.kit.OchaOverlayHost
+import dev.ocha.ui.kit.OchaOverlayRegistry
+import dev.ocha.ui.kit.OchaRoundedRectangle
+import dev.ocha.ui.kit.OchaTabItem
+import dev.ocha.ui.kit.OchaTabScaffold
+import dev.ocha.ui.kit.OchaText
+import dev.ocha.ui.kit.OchaTheme
+import dev.ocha.ui.kit.OchaToastHost
+import dev.ocha.ui.kit.rememberOchaNavigator
+import dev.ocha.ui.kit.rememberOchaSheetState
+import dev.ocha.ui.kit.rememberOchaTabScaffoldState
+import dev.ocha.ui.kit.rememberOchaToastState
+import dev.ocha.ui.screens.AppUpdateDialog
+import dev.ocha.ui.screens.BackgroundSettingsScreen
+import dev.ocha.ui.screens.ContainerSettingsScreen
+import dev.ocha.ui.screens.ContainerStorageScreen
+import dev.ocha.ui.screens.ControlsEditorScreen
+import dev.ocha.ui.screens.CoverSettingsScreen
+import dev.ocha.ui.screens.ImporterSheet
+import dev.ocha.ui.screens.LibraryScreen
+import dev.ocha.ui.screens.PluginSettingsScreen
+import dev.ocha.ui.screens.PluginsScreen
+import dev.ocha.ui.screens.RuntimeScreen
+import dev.ocha.ui.screens.SettingsScreen
+import dev.ocha.ui.screens.ShelfDragBridge
+import dev.ocha.ui.screens.ShelfDropZone
+import dev.ocha.ui.screens.ThemeSettingsScreen
+import dev.ocha.ui.screens.WorkshopScreen
+import dev.ocha.ui.theme.OchaAmbientCanvas
+import dev.ocha.ui.theme.OchaIosTheme
+import dev.ocha.ui.theme.OchaWallpaperLayer
 import kotlinx.coroutines.launch
-import ui.feice.mochi.basic.MochiTabItem
-import ui.feice.mochi.basic.MochiToastHost
-import ui.feice.mochi.basic.rememberMochiSheetState
-import ui.feice.mochi.basic.rememberMochiToastState
-import ui.feice.mochi.icons.MochiIconStyle
-import ui.feice.mochi.icons.MochiLucideIcon
-import ui.feice.mochi.navigation.MochiNavHost
-import ui.feice.mochi.navigation.MochiTabScaffold
-import ui.feice.mochi.navigation.rememberMochiNavigator
-import ui.feice.mochi.navigation.rememberMochiTabScaffoldState
-import ui.feice.mochi.shape.MochiCapsule
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 class OchaPickers(
     val pickGame: (onPicked: (Uri) -> Unit) -> Unit,
@@ -101,10 +118,10 @@ fun OchaApp(
     val context = LocalContext.current
     val activity = context as? Activity
     val scope = rememberCoroutineScope()
-    val toast = rememberMochiToastState()
-    val nav = rememberMochiNavigator("home")
-    val tabState = rememberMochiTabScaffoldState()
-    val importerSheet = rememberMochiSheetState()
+    val toast = rememberOchaToastState()
+    val nav = rememberOchaNavigator("home")
+    val tabState = rememberOchaTabScaffoldState()
+    val importerSheet = rememberOchaSheetState()
     var showUpdateDialog by remember { mutableStateOf(false) }
     var activeRuntime by remember { mutableStateOf<OchaContainer?>(null) }
     var activeControlsEditor by remember { mutableStateOf<Pair<ContainerProfile, (ContainerProfile) -> Unit>?>(null) }
@@ -124,23 +141,27 @@ fun OchaApp(
     }
 
     val tabs = remember {
-        persistentListOf(
-            MochiTabItem(
+        listOf(
+            OchaTabItem(
                 label = "容器",
-                selectedIcon = { tint -> MochiLucideIcon("layout-grid", tint = tint, style = MochiIconStyle.Filled) },
-            ) { tint -> MochiLucideIcon("layout-grid", tint = tint) },
-            MochiTabItem(
+                selectedIcon = { tint -> OchaIcon("layout-grid", tint = tint, filled = true) },
+                icon = { tint -> OchaIcon("layout-grid", tint = tint) },
+            ),
+            OchaTabItem(
                 label = "插件",
-                selectedIcon = { tint -> MochiLucideIcon("puzzle", tint = tint, style = MochiIconStyle.Filled) },
-            ) { tint -> MochiLucideIcon("puzzle", tint = tint) },
-            MochiTabItem(
+                selectedIcon = { tint -> OchaIcon("puzzle", tint = tint, filled = true) },
+                icon = { tint -> OchaIcon("puzzle", tint = tint) },
+            ),
+            OchaTabItem(
                 label = "工坊",
-                selectedIcon = { tint -> MochiLucideIcon("store", tint = tint, style = MochiIconStyle.Filled) },
-            ) { tint -> MochiLucideIcon("store", tint = tint) },
-            MochiTabItem(
+                selectedIcon = { tint -> OchaIcon("store", tint = tint, filled = true) },
+                icon = { tint -> OchaIcon("store", tint = tint) },
+            ),
+            OchaTabItem(
                 label = "设置",
-                selectedIcon = { tint -> MochiLucideIcon("settings", tint = tint, style = MochiIconStyle.Filled) },
-            ) { tint -> MochiLucideIcon("settings", tint = tint) },
+                selectedIcon = { tint -> OchaIcon("settings", tint = tint, filled = true) },
+                icon = { tint -> OchaIcon("settings", tint = tint) },
+            ),
         )
     }
 
@@ -150,19 +171,18 @@ fun OchaApp(
     }
 
     OchaIosTheme(store = store) {
-        val isDark = ui.feice.mochi.theme.MochiTheme.colorScheme.isDark
-        val hasWallpaper = store.backgroundPath != null && store.backgroundType != null
-        val scaffoldBg = ochaScaffoldBackground()
-        val normalTabColors = ui.feice.mochi.basic.MochiTabBarDefaults.colors()
-        val dragTabColors = ui.feice.mochi.basic.MochiTabBarDefaults.colors(
-            indicator = Color.Transparent,
-            selectedContent = Color.Transparent,
-            content = Color.Transparent,
-        )
-        Box(Modifier.fillMaxSize().background(ui.feice.mochi.theme.MochiTheme.colorScheme.background)) {
-            // Only keep a single root video player behind MochiNavHost; image wallpapers render
-            // cleanly per-route from the 0ms pre-blurred cache so push/pop transitions never flash gray.
-            if (store.backgroundType == dev.ocha.core.OchaBackgroundType.VIDEO && store.backgroundPath != null) {
+        val isDark = OchaTheme.colorScheme.isDark
+        val rootBackdrop = rememberLayerBackdrop()
+        val overlayRegistry = remember { OchaOverlayRegistry() }
+        CompositionLocalProvider(
+            LocalOchaRootBackdrop provides rootBackdrop,
+            LocalOchaOverlayRegistry provides overlayRegistry,
+        ) {
+        Box(Modifier.fillMaxSize().background(OchaTheme.colorScheme.background)) {
+            // Everything inside this Box is captured into rootBackdrop so floating liquid-glass
+            // sheets, dialogs, dropdown menus, and toasts genuinely refract the entire live app!
+            Box(Modifier.fillMaxSize().layerBackdrop(rootBackdrop)) {
+            if (store.backgroundType == OchaBackgroundType.VIDEO && store.backgroundPath != null) {
                 OchaWallpaperLayer(
                     backgroundPath = store.backgroundPath,
                     backgroundType = store.backgroundType,
@@ -172,58 +192,47 @@ fun OchaApp(
                     isDark = isDark,
                 )
             }
-            MochiNavHost(nav) { route ->
+            OchaNavHost(nav) { route ->
                 when {
                     route == "home" -> OchaSubPageSurface(store, isDark, isSubPage = false) {
                         val isShelfDragging = dragBridge.isDragging && tabState.selectedIndex == 0
-                        val curMaterials = ui.feice.mochi.theme.MochiTheme.materials
-                        val scopedMaterials = remember(curMaterials, isShelfDragging, hasWallpaper) {
-                            if (isShelfDragging && !hasWallpaper) {
-                                curMaterials.copy(bar = curMaterials.bar?.copy(adaptive = false))
-                            } else {
-                                curMaterials
-                            }
-                        }
-                        ui.feice.mochi.theme.MochiMaterialsScope(scopedMaterials) {
-                            MochiTabScaffold(
-                                items = tabs,
-                                state = tabState,
-                                colors = if (isShelfDragging) dragTabColors else normalTabColors,
-                                background = scaffoldBg,
-                                collapseOnScroll = true,
-                                swipeBetweenTabs = true,
-                            ) { index ->
-                                when (index) {
-                                    0 -> LibraryScreen(
-                                        store = store,
-                                        pickers = pickers,
-                                        toast = toast,
-                                        dragBridge = dragBridge,
-                                        onImport = { importerSheet.show() },
-                                        onOpen = { openRuntime(it) },
-                                        onOpenSettings = { nav.push("container/${it.id}") },
-                                        onOpenWorkshop = { tabState.select(2) },
-                                    )
-                                    1 -> PluginsScreen(
-                                        store = store,
-                                        pickers = pickers,
-                                        toast = toast,
-                                        onOpenPlugin = { nav.push("plugin/${it.id}") },
-                                        onOpenWorkshop = { tabState.select(2) },
-                                    )
-                                    2 -> WorkshopScreen(
-                                        store = store,
-                                        toast = toast,
-                                        active = tabState.selectedIndex == 2,
-                                    )
-                                    else -> SettingsScreen(
-                                        store = store,
-                                        toast = toast,
-                                        onOpenBackground = { nav.push("settings/background") },
-                                        onOpenCover = { nav.push("settings/cover") },
-                                        onShowUpdate = { showUpdateDialog = true },
-                                    )
-                                }
+                        OchaTabScaffold(
+                            items = tabs,
+                            state = tabState,
+                            hideTabContent = isShelfDragging,
+                            swipeBetweenTabs = true,
+                        ) { index ->
+                            when (index) {
+                                0 -> LibraryScreen(
+                                    store = store,
+                                    pickers = pickers,
+                                    toast = toast,
+                                    dragBridge = dragBridge,
+                                    onImport = { importerSheet.show() },
+                                    onOpen = { openRuntime(it) },
+                                    onOpenSettings = { nav.push("container/${it.id}") },
+                                    onOpenWorkshop = { tabState.select(2) },
+                                )
+                                1 -> PluginsScreen(
+                                    store = store,
+                                    pickers = pickers,
+                                    toast = toast,
+                                    onOpenPlugin = { nav.push("plugin/${it.id}") },
+                                    onOpenWorkshop = { tabState.select(2) },
+                                )
+                                2 -> WorkshopScreen(
+                                    store = store,
+                                    toast = toast,
+                                    active = tabState.selectedIndex == 2,
+                                )
+                                else -> SettingsScreen(
+                                    store = store,
+                                    toast = toast,
+                                    onOpenTheme = { nav.push("settings/theme") },
+                                    onOpenBackground = { nav.push("settings/background") },
+                                    onOpenCover = { nav.push("settings/cover") },
+                                    onShowUpdate = { showUpdateDialog = true },
+                                )
                             }
                         }
                     }
@@ -279,6 +288,13 @@ fun OchaApp(
                         }
                     }
 
+                    route == "settings/theme" -> OchaSubPageSurface(store, isDark) {
+                        ThemeSettingsScreen(
+                            store = store,
+                            onBack = { nav.pop() },
+                        )
+                    }
+
                     route == "settings/background" -> OchaSubPageSurface(store, isDark) {
                         BackgroundSettingsScreen(
                             store = store,
@@ -298,7 +314,7 @@ fun OchaApp(
                 }
             }
 
-            // Morphed bottom navigation bar during shelf drag — replaces tabs in-place with 设置 / (移出) / 删除
+            // Morphed bottom navigation bar during shelf drag — replaces tabs in-place with 设置 / 删除
             AnimatedVisibility(
                 visible = dragBridge.isDragging && nav.current == "home" && tabState.selectedIndex == 0,
                 enter = fadeIn(spring(stiffness = 600f)) + scaleIn(initialScale = 0.96f, animationSpec = spring(stiffness = 600f)),
@@ -313,8 +329,9 @@ fun OchaApp(
                 BottomDragActionBar(dragBridge = dragBridge)
             }
 
-            // Full-screen runtime sits above MochiNavHost so exiting a landscape game
-            // never plays a squished horizontal slide animation during rotation.
+            RootDragGhostLayer(dragBridge = dragBridge)
+            } // end rootBackdrop capture layer
+
             activeRuntime?.let { item ->
                 RuntimeScreen(
                     store = store,
@@ -353,7 +370,12 @@ fun OchaApp(
                 )
             }
 
-            MochiToastHost(toast)
+            // Full-screen overlay host ABOVE nav, tab bar, and runtime so ALL sheets/dialogs/menus
+            // sit on top cleanly and refract the live rootBackdrop!
+            OchaOverlayHost(overlayRegistry)
+
+            OchaToastHost(toast)
+        }
         }
     }
 }
@@ -365,38 +387,42 @@ private fun OchaSubPageSurface(
     isSubPage: Boolean = true,
     content: @Composable () -> Unit,
 ) {
+    val surfaceBackdrop = rememberLayerBackdrop()
     Box(Modifier.fillMaxSize()) {
-        val bgPath = store.backgroundPath
-        val bgType = store.backgroundType
-        if (bgPath != null && bgType != null) {
-            if (bgType == dev.ocha.core.OchaBackgroundType.IMAGE || isSubPage) {
-                OchaWallpaperLayer(
-                    backgroundPath = bgPath,
-                    backgroundType = bgType,
-                    opacity = store.backgroundOpacity,
-                    blurDp = store.backgroundBlur,
-                    accent = store.accent.primary,
-                    isDark = isDark,
-                    allowVideo = false,
-                )
+        Box(Modifier.fillMaxSize().layerBackdrop(surfaceBackdrop)) {
+            val bgPath = store.backgroundPath
+            val bgType = store.backgroundType
+            if (bgPath != null && bgType != null) {
+                if (bgType == OchaBackgroundType.IMAGE || isSubPage) {
+                    OchaWallpaperLayer(
+                        backgroundPath = bgPath,
+                        backgroundType = bgType,
+                        opacity = store.backgroundOpacity,
+                        blurDp = store.backgroundBlur,
+                        accent = store.accent.primary,
+                        isDark = isDark,
+                        allowVideo = false,
+                    )
+                }
+            } else {
+                OchaAmbientCanvas(accent = store.accent.primary, isDark = isDark)
             }
-        } else {
-            dev.ocha.ui.theme.OchaAmbientCanvas(accent = store.accent.primary, isDark = isDark)
         }
-        content()
+        CompositionLocalProvider(LocalOchaBackdrop provides surfaceBackdrop) {
+            content()
+        }
     }
 }
 
 @Composable
 private fun BottomDragActionBar(dragBridge: ShelfDragBridge) {
-    val cs = ui.feice.mochi.theme.MochiTheme.colorScheme
+    val cs = OchaTheme.colorScheme
     val isDark = cs.isDark
-    val glassOn = ui.feice.mochi.theme.MochiTheme.materials.anyGlass
-    val barHeight = ui.feice.mochi.basic.MochiTabBarDefaults.behavior().height
+    val glassOn = OchaTheme.glass.glassEnabled
+    val barHeight = OCHA_TAB_BAR_HEIGHT
     val hovered = dragBridge.hoveredZone
     val lensActive = hovered == ShelfDropZone.SETTINGS || hovered == ShelfDropZone.DELETE
 
-    // Real optical backdrop capturing the 设置 / 删除 bar so the sliding lens genuinely refracts & magnifies them!
     val barBackdrop = rememberLayerBackdrop()
     var barLeftRoot by remember { mutableStateOf(0f) }
     val lensPosX = remember { Animatable(0f) }
@@ -428,7 +454,6 @@ private fun BottomDragActionBar(dragBridge: ShelfDragBridge) {
         val segWidthPx = constraints.maxWidth / 2f
         val maxLensOffset = segWidthPx.coerceAtLeast(0f)
 
-        // 1:1 finger-following spring tracking inside the bar bounds
         LaunchedEffect(dragBridge.pointerRootX, lensActive, maxLensOffset) {
             if (!lensActive || maxLensOffset <= 0f) return@LaunchedEffect
             val rawX = (dragBridge.pointerRootX - barLeftRoot - segWidthPx / 2f)
@@ -444,7 +469,6 @@ private fun BottomDragActionBar(dragBridge: ShelfDragBridge) {
             lastTargetX = rawX
         }
 
-        // 1. Labels layer recorded into barBackdrop so the lens ON TOP genuinely refracts & magnifies them!
         Row(
             modifier = Modifier
                 .fillMaxSize()
@@ -469,31 +493,30 @@ private fun BottomDragActionBar(dragBridge: ShelfDragBridge) {
             )
         }
 
-        // 2. Real optical liquid-glass magnifying lens floating ON TOP of 设置 / 删除 (matching MochiGlassTabBar!)
         if (lensProgress > 0.01f) {
-            val stretch = (1f + abs(lensPosX.velocity) * 0.00016f).coerceAtMost(1.10f)
-            val scaleXVal = (0.90f + 0.18f * lensProgress) * stretch
-            val scaleYVal = (0.90f + 0.22f * lensProgress) / (1f + (stretch - 1f) * 0.45f)
+            val stretch = (1f + abs(lensPosX.velocity) * 0.00014f).coerceAtMost(1.08f)
+            val scaleXVal = (0.94f + 0.08f * lensProgress) * stretch
+            val scaleYVal = (0.94f + 0.10f * lensProgress) / (1f + (stretch - 1f) * 0.45f)
             val lensMod = if (glassOn) {
                 Modifier.drawBackdrop(
                     backdrop = barBackdrop,
-                    shape = { MochiCapsule },
+                    shape = { OchaCapsule },
                     effects = {
                         val p = lensProgress
                         lens(
-                            refractionHeight = (12.dp.toPx() * p).coerceAtLeast(0.5f),
-                            refractionAmount = (24.dp.toPx() * p).coerceAtLeast(0.5f),
+                            refractionHeight = (10.dp.toPx() * p).coerceAtLeast(0.5f),
+                            refractionAmount = (18.dp.toPx() * p).coerceAtLeast(0.5f),
                             depthEffect = true,
                             chromaticAberration = true,
                         )
                     },
                     highlight = { Highlight.Default.copy(alpha = lensProgress) },
                     shadow = { Shadow.Default.copy(alpha = lensProgress) },
-                    innerShadow = { InnerShadow.Default.copy(alpha = lensProgress * 0.75f) },
+                    innerShadow = { InnerShadow.Default.copy(alpha = lensProgress * 0.70f) },
                     onDrawSurface = { drawRect(lensTint) },
                 )
             } else {
-                Modifier.background(lensTint, MochiCapsule)
+                Modifier.background(lensTint, OchaCapsule)
             }
             Box(
                 modifier = Modifier
@@ -512,6 +535,126 @@ private fun BottomDragActionBar(dragBridge: ShelfDragBridge) {
 }
 
 @Composable
+private fun RootDragGhostLayer(dragBridge: ShelfDragBridge) {
+    val density = LocalDensity.current
+    var rootOrigin by remember { mutableStateOf(Offset.Zero) }
+    val liftAnim = remember { Animatable(0f) }
+    val settleProgress = remember { Animatable(0f) }
+
+    val activeDrag = dragBridge.draggingItem
+    LaunchedEffect(activeDrag?.id) {
+        if (activeDrag != null) {
+            liftAnim.snapTo(0f)
+            liftAnim.animateTo(1f, spring(dampingRatio = 0.72f, stiffness = 460f))
+        }
+    }
+
+    val settling = dragBridge.settlingItem
+    LaunchedEffect(dragBridge.settleToken) {
+        if (dragBridge.settlingItem != null) {
+            settleProgress.snapTo(0f)
+            settleProgress.animateTo(1f, spring(dampingRatio = 0.80f, stiffness = 460f))
+            dragBridge.settlingItem = null
+        }
+    }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .zIndex(45f)
+            .onGloballyPositioned { rootOrigin = it.positionInRoot() },
+    ) {
+        if (activeDrag != null) {
+            val targetScale = if (dragBridge.overTarget) 0.56f else (1f - 0.08f * liftAnim.value)
+            val ghostScale by animateFloatAsState(
+                targetScale,
+                animationSpec = spring(dampingRatio = 0.72f, stiffness = 460f),
+                label = "rootGhostScale",
+            )
+            val ghostAlpha by animateFloatAsState(
+                if (dragBridge.overTarget) 0.74f else 0.98f,
+                animationSpec = spring(stiffness = 500f),
+                label = "rootGhostAlpha",
+            )
+            val ghostElevation = (6f + 16f * liftAnim.value).dp
+            val widthDp = with(density) { dragBridge.dragCardSize.width.toDp().coerceAtLeast(120.dp) }
+            val ghostShape = OchaRoundedRectangle(20.dp)
+            Box(
+                Modifier
+                    .offset {
+                        val pos = dragBridge.dragRootPos - dragBridge.dragGrabOffset - rootOrigin
+                        IntOffset(pos.x.roundToInt(), pos.y.roundToInt())
+                    }
+                    .width(widthDp)
+                    .graphicsLayer {
+                        scaleX = ghostScale
+                        scaleY = ghostScale
+                        alpha = ghostAlpha
+                    },
+            ) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(0.72f)
+                        .shadow(
+                            ghostElevation,
+                            ghostShape,
+                            ambientColor = Color.Black.copy(alpha = 0.22f),
+                            spotColor = Color.Black.copy(alpha = 0.22f),
+                        )
+                        .clip(ghostShape),
+                ) {
+                    CoverArtwork(activeDrag, Modifier.fillMaxSize(), cornerRadius = 20.dp)
+                    if (dragBridge.showMergeBadge) {
+                        Box(
+                            Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = 10.dp)
+                                .background(Color.Black.copy(alpha = 0.62f), OchaCapsule)
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                        ) {
+                            OchaText(
+                                "放入分组",
+                                style = OchaTheme.textStyles.labelSmall,
+                                color = Color.White,
+                            )
+                        }
+                    }
+                }
+            }
+        } else if (settling != null) {
+            val p = settleProgress.value.coerceIn(0f, 1f)
+            val from = dragBridge.settleFromRoot - rootOrigin
+            val to = dragBridge.settleToRoot - rootOrigin
+            val x = from.x + (to.x - from.x) * p
+            val y = from.y + (to.y - from.y) * p
+            val scale = 0.92f + 0.08f * p
+            val widthDp = with(density) { dragBridge.settleCardSize.width.toDp().coerceAtLeast(120.dp) }
+            val ghostShape = OchaRoundedRectangle(20.dp)
+            Box(
+                Modifier
+                    .offset { IntOffset(x.roundToInt(), y.roundToInt()) }
+                    .width(widthDp)
+                    .graphicsLayer {
+                        scaleX = scale
+                        scaleY = scale
+                    },
+            ) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(0.72f)
+                        .shadow(10.dp, ghostShape, ambientColor = Color.Black.copy(alpha = 0.14f), spotColor = Color.Black.copy(alpha = 0.14f))
+                        .clip(ghostShape),
+                ) {
+                    CoverArtwork(settling, Modifier.fillMaxSize(), cornerRadius = 20.dp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun BottomDragSegment(
     icon: String,
     label: String,
@@ -520,7 +663,7 @@ private fun BottomDragSegment(
     onBounds: (androidx.compose.ui.geometry.Rect) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val cs = ui.feice.mochi.theme.MochiTheme.colorScheme
+    val cs = OchaTheme.colorScheme
     val fg by animateColorAsState(
         when {
             isDestructive -> cs.error
@@ -542,10 +685,10 @@ private fun BottomDragSegment(
         horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        MochiLucideIcon(icon, tint = fg, size = 18.dp, optical = false)
-        ui.feice.mochi.basic.Text(
+        OchaIcon(icon, tint = fg, size = 18.dp)
+        OchaText(
             label,
-            style = ui.feice.mochi.theme.MochiTheme.textStyles.subhead.copy(fontWeight = FontWeight.SemiBold),
+            style = OchaTheme.textStyles.subhead.copy(fontWeight = FontWeight.SemiBold),
             color = fg,
             maxLines = 1,
         )

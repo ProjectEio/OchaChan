@@ -1,14 +1,21 @@
 package dev.ocha.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -19,47 +26,53 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.ocha.core.GamePreview
 import dev.ocha.core.OchaStore
 import dev.ocha.ui.OchaPickers
 import dev.ocha.ui.components.OchaActionButton
+import dev.ocha.ui.components.OchaGlyph
+import dev.ocha.ui.components.StatusPill
 import dev.ocha.ui.components.formatBytes
 import dev.ocha.ui.components.rememberFileBitmap
+import dev.ocha.ui.kit.OchaActivityIndicator
+import dev.ocha.ui.kit.OchaIcon
+import dev.ocha.ui.kit.OchaIconButton
+import dev.ocha.ui.kit.OchaListCard
+import dev.ocha.ui.kit.OchaListDivider
+import dev.ocha.ui.kit.OchaListRow
+import dev.ocha.ui.kit.OchaListSection
+import dev.ocha.ui.kit.OchaProgressBar
+import dev.ocha.ui.kit.OchaRoundedRectangle
+import dev.ocha.ui.kit.OchaSheet
+import dev.ocha.ui.kit.OchaSheetContent
+import dev.ocha.ui.kit.OchaSheetHeader
+import dev.ocha.ui.kit.OchaSheetState
+import dev.ocha.ui.kit.OchaText
+import dev.ocha.ui.kit.OchaTextField
+import dev.ocha.ui.kit.OchaTheme
+import dev.ocha.ui.kit.OchaToastState
+import dev.ocha.ui.kit.ochaPressScale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import ui.feice.mochi.basic.MochiActivityIndicator
-import ui.feice.mochi.basic.MochiBarIconButton
-import ui.feice.mochi.basic.MochiButton
-import ui.feice.mochi.basic.MochiButtonStyle
-import ui.feice.mochi.basic.MochiProgressBar
-import ui.feice.mochi.basic.MochiSheet
-import ui.feice.mochi.basic.MochiSheetContent
-import ui.feice.mochi.basic.MochiSheetHeader
-import ui.feice.mochi.basic.MochiSheetState
-import ui.feice.mochi.basic.MochiTextField
-import ui.feice.mochi.basic.MochiToastState
-import ui.feice.mochi.basic.Text
-import ui.feice.mochi.icons.MochiLucideIcon
-import ui.feice.mochi.list.MochiListRow
-import ui.feice.mochi.list.MochiListSection
-import ui.feice.mochi.shape.MochiRoundedRectangle
-import ui.feice.mochi.theme.MochiTheme
 import java.io.File
 
 @Composable
 fun ImporterSheet(
-    state: MochiSheetState,
+    state: OchaSheetState,
     store: OchaStore,
     pickers: OchaPickers,
-    toast: MochiToastState,
+    toast: OchaToastState,
 ) {
     val scope = rememberCoroutineScope()
-    val cs = MochiTheme.colorScheme
+    val cs = OchaTheme.colorScheme
 
     var preview by remember { mutableStateOf<GamePreview?>(null) }
+    var draftName by remember { mutableStateOf("") }
     var tempFile by remember { mutableStateOf<File?>(null) }
     var coverPath by remember { mutableStateOf<String?>(null) }
     var showPathInput by remember { mutableStateOf(false) }
@@ -82,6 +95,7 @@ fun ImporterSheet(
     fun reset() {
         cleanupTemp()
         preview = null
+        draftName = ""
         coverPath?.let { store.covers.discard(it) }
         coverPath = null
         errorText = null
@@ -91,27 +105,29 @@ fun ImporterSheet(
         loading = false
     }
 
-    MochiSheet(
+    OchaSheet(
         state = state,
         onDismiss = { if (!importing) reset() },
     ) {
-        MochiSheetHeader(
+        OchaSheetHeader(
             title = "导入容器",
-            navigationIcon = {
-                MochiBarIconButton(onClick = { if (!importing) state.hide() }) {
-                    MochiLucideIcon("x", contentDescription = "关闭")
+            actions = {
+                OchaIconButton(
+                    onClick = { if (!importing) { state.hide(); reset() } },
+                    enabled = !importing,
+                    size = 32.dp,
+                ) {
+                    OchaIcon("x", tint = cs.onSurfaceVariant, size = 16.dp, contentDescription = "关闭")
                 }
             },
         )
-        MochiSheetContent {
+        OchaSheetContent {
             val current = preview
             if (current == null) {
-                MochiListSection(footer = "支持未加密的 ZIP 游戏包或已安装引擎声明的原始格式文件。") {
-                    MochiListRow(
+                OchaListSection {
+                    OchaListRow(
                         title = "选择文件",
-                        subtitle = "从系统文件管理器选取",
-                        leadingStyle = ui.feice.mochi.list.MochiListLeadingStyle.Symbol,
-                        leading = { dev.ocha.ui.components.OchaGlyph("file-archive", cs.primary) },
+                        leading = { OchaGlyph("file-archive", cs.primary) },
                         chevron = true,
                         enabled = !loading,
                         onClick = {
@@ -129,9 +145,10 @@ fun ImporterSheet(
                                         }
                                         val stem = displayName.substringBeforeLast('.').ifEmpty { p.name }
                                         preview = p.copy(name = stem)
+                                        draftName = stem
                                     } catch (e: Exception) {
                                         cleanupTemp()
-                                        errorText = e.message ?: "无法读取所选文件"
+                                        errorText = e.message ?: "无法读取文件"
                                     } finally {
                                         loading = false
                                     }
@@ -139,27 +156,26 @@ fun ImporterSheet(
                             }
                         },
                     )
-                    MochiListRow(
-                        title = "输入路径",
-                        subtitle = "直接从本地路径读取",
-                        leadingStyle = ui.feice.mochi.list.MochiListLeadingStyle.Symbol,
-                        leading = { dev.ocha.ui.components.OchaGlyph("folder-input") },
+                    OchaListDivider(startIndent = 50.dp)
+                    OchaListRow(
+                        title = "从本地路径导入",
+                        leading = { OchaGlyph("folder-input") },
                         chevron = true,
                         enabled = !loading,
                         onClick = { showPathInput = !showPathInput },
                     )
                 }
 
-                if (showPathInput) {
+                AnimatedVisibility(visible = showPathInput) {
                     Row(
                         Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        MochiTextField(
+                        OchaTextField(
                             value = manualPath,
                             onValueChange = { manualPath = it },
-                            placeholder = "/sdcard/Download/game.zip",
+                            placeholder = "/sdcard/Download/...",
                             modifier = Modifier.weight(1f),
                         )
                         OchaActionButton(
@@ -173,6 +189,7 @@ fun ImporterSheet(
                                             store.storage.inspectGame(manualPath.trim())
                                         }
                                         preview = p
+                                        draftName = p.name
                                     } catch (e: Exception) {
                                         errorText = e.message ?: "无法读取文件"
                                     } finally {
@@ -188,70 +205,114 @@ fun ImporterSheet(
 
                 if (loading) {
                     Row(
-                        Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                        Modifier.fillMaxWidth().padding(vertical = 10.dp),
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        MochiActivityIndicator()
+                        OchaActivityIndicator(size = 18.dp)
                         Spacer(Modifier.size(10.dp))
-                        Text("正在解析文件…", color = cs.onSurfaceVariant)
+                        OchaText("解析中…", style = OchaTheme.textStyles.subhead, color = cs.onSurfaceVariant)
                     }
                 }
             } else {
-                MochiListSection {
-                    MochiListRow(
-                        title = current.name,
-                        subtitle = "${current.fileCount} 个文件 · ${formatBytes(current.totalBytes)}" +
-                            (current.engine?.let { " · ${it.name}" } ?: ""),
-                        leading = { MochiLucideIcon("package", tint = cs.primary) },
-                    )
-                    val coverBmp = rememberFileBitmap(coverPath)
-                    MochiListRow(
-                        title = if (coverPath == null) "选择封面" else "更换封面",
-                        subtitle = if (coverPath == null) "默认使用游戏封面或自动插画" else "手动选择",
-                        leading = if (coverBmp != null) {
-                            {
+                val coverBmp = rememberFileBitmap(coverPath)
+                OchaListCard(Modifier.fillMaxWidth(), cornerRadius = 20.dp) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        // Tappable vertical poster cover slot
+                        val coverShape = OchaRoundedRectangle(12.dp)
+                        Box(
+                            modifier = Modifier
+                                .size(width = 68.dp, height = 94.dp)
+                                .clip(coverShape)
+                                .background(cs.surfaceContainerHigh, coverShape)
+                                .border(0.6.dp, cs.outlineVariant, coverShape)
+                                .clickable(enabled = !importing) {
+                                    pickers.pickCover { uri ->
+                                        scope.launch {
+                                            runCatching {
+                                                val next = store.covers.importFromUri(uri)
+                                                store.covers.discard(coverPath)
+                                                coverPath = next
+                                            }.onFailure { errorText = it.message ?: "无法读取封面" }
+                                        }
+                                    }
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (coverBmp != null) {
                                 Image(
                                     bitmap = coverBmp,
                                     contentDescription = null,
                                     contentScale = ContentScale.Crop,
-                                    modifier = Modifier.size(36.dp).clip(MochiRoundedRectangle(8.dp)),
+                                    modifier = Modifier.fillMaxSize(),
                                 )
-                            }
-                        } else {
-                            { MochiLucideIcon("image-plus", tint = cs.primary) }
-                        },
-                        trailing = if (coverPath != null && !importing) {
-                            {
-                                MochiButton(
-                                    onClick = { store.covers.discard(coverPath); coverPath = null },
-                                    style = MochiButtonStyle.Text,
-                                    minHeight = 32.dp,
-                                ) { Text("恢复自动") }
-                            }
-                        } else null,
-                        chevron = coverPath == null,
-                        enabled = !importing,
-                        onClick = {
-                            pickers.pickCover { uri ->
-                                scope.launch {
-                                    runCatching {
-                                        val next = store.covers.importFromUri(uri)
-                                        store.covers.discard(coverPath)
-                                        coverPath = next
-                                    }.onFailure { errorText = it.message ?: "无法读取封面" }
+                                if (!importing) {
+                                    Box(
+                                        Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(4.dp)
+                                            .size(20.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.Black.copy(0.55f), CircleShape)
+                                            .clickable {
+                                                store.covers.discard(coverPath)
+                                                coverPath = null
+                                            },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        OchaIcon("x", tint = Color.White, size = 11.dp)
+                                    }
+                                }
+                            } else {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    OchaIcon("image-plus", tint = cs.onSurfaceVariant, size = 18.dp)
+                                    OchaText("封面", style = OchaTheme.textStyles.labelSmall, color = cs.onSurfaceVariant)
                                 }
                             }
-                        },
-                    )
+                        }
+
+                        Column(
+                            Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            OchaTextField(
+                                value = draftName,
+                                onValueChange = { if (it.length <= 80) draftName = it },
+                                placeholder = "容器名称",
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                OchaText(
+                                    "${current.fileCount} 文件 · ${formatBytes(current.totalBytes)}",
+                                    style = OchaTheme.textStyles.footnote,
+                                    color = cs.onSurfaceVariant,
+                                    maxLines = 1,
+                                )
+                                current.engine?.let { eng ->
+                                    StatusPill(text = eng.name, color = cs.primary)
+                                }
+                            }
+                        }
+                    }
                 }
 
                 if (importing) {
-                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        MochiProgressBar(progress = progress)
-                        Text(
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OchaProgressBar(progress = progress)
+                        OchaText(
                             progressText.ifEmpty { "正在导入…" },
-                            style = MochiTheme.textStyles.footnote,
+                            style = OchaTheme.textStyles.footnote,
                             color = cs.onSurfaceVariant,
                             maxLines = 1,
                         )
@@ -267,22 +328,23 @@ fun ImporterSheet(
                         modifier = Modifier.weight(1f),
                     )
                     OchaActionButton(
-                        text = if (importing) "导入中…" else "确认导入",
+                        text = if (importing) "导入中…" else "导入",
                         onClick = {
+                            val finalPreview = current.copy(name = draftName.trim().ifEmpty { current.name })
                             errorText = null
                             importing = true
                             progress = 0f
                             scope.launch {
                                 try {
                                     val result = withContext(Dispatchers.IO) {
-                                        store.storage.importGame(current) { prog ->
+                                        store.storage.importGame(finalPreview) { prog ->
                                             val pct = if (prog.total > 0) (prog.bytes.toDouble() / prog.total.toDouble()).toFloat() else 0f
                                             progress = pct.coerceIn(0f, 1f)
-                                            progressText = "${(pct * 100).toInt()}% · ${formatBytes(prog.bytes)} / ${formatBytes(prog.total)} · ${prog.file}"
+                                            progressText = "${(pct * 100).toInt()}% · ${formatBytes(prog.bytes)} / ${formatBytes(prog.total)}"
                                         }
                                     }
                                     val item = store.addContainer(result, coverPath)
-                                    coverPath = null // owned by store now
+                                    coverPath = null
                                     scope.launch { store.fillCoverIfNeeded(item) }
                                     cleanupTemp()
                                     toast.show("已导入 ${item.name}")
@@ -302,8 +364,8 @@ fun ImporterSheet(
             }
 
             errorText?.let { err ->
-                Spacer(Modifier.height(4.dp))
-                Text(err, style = MochiTheme.textStyles.footnote, color = cs.error)
+                Spacer(Modifier.height(2.dp))
+                OchaText(err, style = OchaTheme.textStyles.footnote, color = cs.error)
             }
         }
     }

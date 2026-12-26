@@ -54,21 +54,16 @@ import dev.ocha.core.InputMode
 import dev.ocha.core.OchaStore
 import dev.ocha.core.OverlayKey
 import dev.ocha.core.ScreenDirection
-import dev.ocha.ui.components.OchaGlassSlider
-import ui.feice.mochi.basic.Text
-import ui.feice.mochi.icons.MochiIconStyle
-import ui.feice.mochi.icons.MochiLucideIcon
-import ui.feice.mochi.shape.MochiCapsule
-import ui.feice.mochi.shape.MochiRoundedRectangle
-import ui.feice.mochi.theme.MochiTheme
+import dev.ocha.ui.kit.OchaCapsule
+import dev.ocha.ui.kit.OchaGlassSlider
+import dev.ocha.ui.kit.OchaIcon
+import dev.ocha.ui.kit.OchaRoundedRectangle
+import dev.ocha.ui.kit.OchaText
+import dev.ocha.ui.kit.OchaTheme
 import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-/**
- * Full-screen interactive WYSIWYG overlay editor matching the container's real
- * orientation and exact 1:1 coordinate math from RuntimeScreen.OverlayControlsLayer.
- */
 @Composable
 fun ControlsEditorScreen(
     store: OchaStore,
@@ -80,7 +75,7 @@ fun ControlsEditorScreen(
     val activity = context as? MainActivity
     val view = LocalView.current
     val density = LocalDensity.current
-    val cs = MochiTheme.colorScheme
+    val cs = OchaTheme.colorScheme
 
     var workingProfile by remember { mutableStateOf(initialProfile) }
     var activeKeyId by remember { mutableStateOf<String?>(null) }
@@ -136,7 +131,6 @@ fun ControlsEditorScreen(
     BackHandler { finish(save = false) }
 
     Box(Modifier.fillMaxSize().background(Color(0xFF101218))) {
-        // Subtle alignment grid only while dragging for clean zero-clutter canvas
         AnimatedVisibility(
             visible = isDragging,
             enter = fadeIn(),
@@ -156,7 +150,6 @@ fun ControlsEditorScreen(
             }
         }
 
-        // Exact 1:1 draggable button canvas
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val areaW = with(density) { maxWidth.toPx() }
             val areaH = with(density) { maxHeight.toPx() }
@@ -172,7 +165,7 @@ fun ControlsEditorScreen(
                 val px = (availW * k.x).roundToInt()
                 val py = (availH * k.y).roundToInt()
                 val selected = activeKeyId == k.id
-                val shape = if (k.circle) CircleShape else MochiRoundedRectangle(14.dp)
+                val shape = if (k.circle) CircleShape else OchaRoundedRectangle(14.dp)
 
                 Box(
                     modifier = Modifier
@@ -241,9 +234,9 @@ fun ControlsEditorScreen(
                             drawCircle(col, radius = 3.dp.toPx(), center = Offset(cx, cy))
                         }
                     } else {
-                        Text(
+                        OchaText(
                             k.label,
-                            style = MochiTheme.textStyles.footnote.copy(fontWeight = FontWeight.SemiBold),
+                            style = OchaTheme.textStyles.footnote.copy(fontWeight = FontWeight.SemiBold),
                             color = Color.White,
                             maxLines = 1,
                         )
@@ -252,7 +245,6 @@ fun ControlsEditorScreen(
             }
         }
 
-        // Top floating editor toolbar inside safe area
         Row(
             modifier = Modifier
                 .align(Alignment.TopCenter)
@@ -290,22 +282,21 @@ fun ControlsEditorScreen(
                 Box(
                     modifier = Modifier
                         .height(36.dp)
-                        .clip(MochiCapsule)
-                        .background(cs.primary, MochiCapsule)
+                        .clip(OchaCapsule)
+                        .background(cs.primary, OchaCapsule)
                         .clickable { finish(save = true) }
                         .padding(horizontal = 16.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(
+                    OchaText(
                         "完成",
-                        style = MochiTheme.textStyles.footnote.copy(fontWeight = FontWeight.SemiBold),
-                        color = Color.White,
+                        style = OchaTheme.textStyles.footnote.copy(fontWeight = FontWeight.SemiBold),
+                        color = cs.onPrimary,
                     )
                 }
             }
         }
 
-        // Optional compact live tuning strip (toggleable so canvas stays uncluttered!)
         AnimatedVisibility(
             visible = showTuneBar && !isDragging,
             enter = fadeIn(),
@@ -317,9 +308,9 @@ fun ControlsEditorScreen(
         ) {
             Row(
                 modifier = Modifier
-                    .clip(MochiRoundedRectangle(16.dp))
-                    .background(Color(0xCC161822), MochiRoundedRectangle(16.dp))
-                    .border(0.6.dp, Color.White.copy(alpha = 0.16f), MochiRoundedRectangle(16.dp))
+                    .clip(OchaRoundedRectangle(16.dp))
+                    .background(Color(0xCC161822), OchaRoundedRectangle(16.dp))
+                    .border(0.6.dp, Color.White.copy(alpha = 0.16f), OchaRoundedRectangle(16.dp))
                     .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(18.dp),
@@ -328,7 +319,7 @@ fun ControlsEditorScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text("大小 ${(scale * 100).roundToInt()}%", style = MochiTheme.textStyles.labelSmall, color = Color.White.copy(0.85f))
+                    OchaText("大小 ${(scale * 100).roundToInt()}%", style = OchaTheme.textStyles.labelSmall, color = Color.White.copy(0.85f))
                     Box(Modifier.width(120.dp)) {
                         OchaGlassSlider(
                             value = scale,
@@ -341,7 +332,7 @@ fun ControlsEditorScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text("透明 ${(opacity * 100).roundToInt()}%", style = MochiTheme.textStyles.labelSmall, color = Color.White.copy(0.85f))
+                    OchaText("透明 ${(opacity * 100).roundToInt()}%", style = OchaTheme.textStyles.labelSmall, color = Color.White.copy(0.85f))
                     Box(Modifier.width(120.dp)) {
                         OchaGlassSlider(
                             value = opacity,
@@ -353,16 +344,15 @@ fun ControlsEditorScreen(
             }
         }
 
-        // Whisper-quiet hint text only when idle and tune bar hidden
         AnimatedVisibility(
             visible = !isDragging && !showTuneBar,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.align(Alignment.Center),
         ) {
-            Text(
+            OchaText(
                 "拖动任意按键调整位置",
-                style = MochiTheme.textStyles.footnote,
+                style = OchaTheme.textStyles.footnote,
                 color = Color.White.copy(alpha = 0.34f),
             )
         }
@@ -378,18 +368,18 @@ private fun EditorPillButton(
     Row(
         modifier = Modifier
             .height(36.dp)
-            .clip(MochiCapsule)
-            .background(Color(0x99191C26), MochiCapsule)
-            .border(0.6.dp, Color.White.copy(alpha = 0.18f), MochiCapsule)
+            .clip(OchaCapsule)
+            .background(Color(0x99191C26), OchaCapsule)
+            .border(0.6.dp, Color.White.copy(alpha = 0.18f), OchaCapsule)
             .clickable(onClick = onClick)
             .padding(horizontal = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
-        MochiLucideIcon(icon, style = MochiIconStyle.Outline, tint = Color.White.copy(0.92f), size = 14.dp)
-        Text(
+        OchaIcon(icon, tint = Color.White.copy(0.92f), size = 14.dp)
+        OchaText(
             label,
-            style = MochiTheme.textStyles.footnote.copy(fontWeight = FontWeight.Medium),
+            style = OchaTheme.textStyles.footnote.copy(fontWeight = FontWeight.Medium),
             color = Color.White.copy(0.92f),
         )
     }

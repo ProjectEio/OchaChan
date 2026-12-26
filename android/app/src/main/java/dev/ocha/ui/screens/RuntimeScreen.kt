@@ -73,38 +73,33 @@ import dev.ocha.core.OverlayKey
 import dev.ocha.core.ScreenDirection
 import dev.ocha.core.SurfaceMode
 import dev.ocha.ui.components.BootSceneBackdrop
-import dev.ocha.ui.components.OchaSwitch
-import kotlinx.collections.immutable.persistentListOf
+import dev.ocha.ui.kit.OchaActivityIndicator
+import dev.ocha.ui.kit.OchaButton
+import dev.ocha.ui.kit.OchaButtonStyle
+import dev.ocha.ui.kit.OchaCapsule
+import dev.ocha.ui.kit.OchaDialog
+import dev.ocha.ui.kit.OchaDialogAction
+import dev.ocha.ui.kit.OchaDialogActionRole
+import dev.ocha.ui.kit.OchaGlassSlider
+import dev.ocha.ui.kit.OchaIcon
+import dev.ocha.ui.kit.OchaIconButton
+import dev.ocha.ui.kit.OchaListDivider
+import dev.ocha.ui.kit.OchaListRow
+import dev.ocha.ui.kit.OchaListSection
+import dev.ocha.ui.kit.OchaRoundedRectangle
+import dev.ocha.ui.kit.OchaSegmentedControl
+import dev.ocha.ui.kit.OchaSheet
+import dev.ocha.ui.kit.OchaSheetContent
+import dev.ocha.ui.kit.OchaSheetHeader
+import dev.ocha.ui.kit.OchaSwitch
+import dev.ocha.ui.kit.OchaText
+import dev.ocha.ui.kit.OchaTheme
+import dev.ocha.ui.kit.OchaToastState
+import dev.ocha.ui.kit.rememberOchaSheetState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import ui.feice.mochi.basic.MochiActivityIndicator
-import ui.feice.mochi.basic.MochiButton
-import ui.feice.mochi.basic.MochiButtonStyle
-import ui.feice.mochi.basic.MochiDialog
-import ui.feice.mochi.basic.MochiDialogAction
-import ui.feice.mochi.basic.MochiDialogActionRole
-import ui.feice.mochi.basic.MochiIconButton
-import ui.feice.mochi.basic.MochiSegmentedControl
-import ui.feice.mochi.basic.MochiSheet
-import ui.feice.mochi.basic.MochiSheetContent
-import ui.feice.mochi.basic.MochiSheetHeader
-import ui.feice.mochi.basic.MochiSlider
-import ui.feice.mochi.basic.MochiToastState
-import ui.feice.mochi.basic.Text
-import ui.feice.mochi.basic.rememberMochiSheetState
-import ui.feice.mochi.effect.glass.MochiGlassCapsule
-import ui.feice.mochi.effect.glass.rememberMochiBackdrop
-import ui.feice.mochi.icons.MochiIconStyle
-import ui.feice.mochi.icons.MochiLucideIcon
-import ui.feice.mochi.list.MochiListRow
-import ui.feice.mochi.list.MochiListSection
-import ui.feice.mochi.shape.MochiCapsule
-import ui.feice.mochi.shape.MochiRoundedRectangle
-import ui.feice.mochi.theme.MochiGlass
-import ui.feice.mochi.theme.MochiGlassStyle
-import ui.feice.mochi.theme.MochiTheme
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -112,7 +107,7 @@ import kotlin.math.roundToInt
 fun RuntimeScreen(
     store: OchaStore,
     container: OchaContainer,
-    toast: MochiToastState,
+    toast: OchaToastState,
     onExit: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -136,7 +131,7 @@ fun RuntimeScreen(
     var lastTouchAt by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var controlsIdle by remember { mutableStateOf(false) }
     var surfaceState by remember { mutableStateOf<Triple<android.view.Surface, Int, Int>?>(null) }
-    val menuSheet = rememberMochiSheetState()
+    val menuSheet = rememberOchaSheetState()
 
     val profile = container.profile
     var activePointer by remember { mutableStateOf(profile.pointer) }
@@ -172,7 +167,6 @@ fun RuntimeScreen(
         onExit()
     }
 
-    // Apply requested screen orientation and immersive sticky system bars
     DisposableEffect(profile.direction, fullscreen) {
         val act = activity
         if (act != null) {
@@ -213,7 +207,6 @@ fun RuntimeScreen(
         NativeBridge.nativeSubmit(id, type, phase, 1, controlId, value, p.revision, null, 0f, 0f, NativeBridge.REQ_POST)
     }
 
-    // Attach surface as soon as both sessionId and SurfaceView are ready (prevents launch race condition)
     LaunchedEffect(sessionId, surfaceState) {
         val id = sessionId
         val (surface, w, h) = surfaceState ?: return@LaunchedEffect
@@ -222,79 +215,78 @@ fun RuntimeScreen(
         }
     }
 
-    // Start native session
     DisposableEffect(container.id) {
         var activeId = 0L
         scope.launch(Dispatchers.IO) {
-                try {
-                    val enabledIds = store.enabledPluginsFor(container.id)
-                    val selected = store.storage.sessionPlugins(enabledIds)
-                    val gamePath = store.storage.gameDir(container.id).absolutePath
-                    val codePath = store.storage.codeDir.absolutePath
+            try {
+                val enabledIds = store.enabledPluginsFor(container.id)
+                val selected = store.storage.sessionPlugins(enabledIds)
+                val gamePath = store.storage.gameDir(container.id).absolutePath
+                val codePath = store.storage.codeDir.absolutePath
 
-                    var lastTexts: List<NativeBridge.FrameText> = emptyList()
-                    var lastPanel: NativeBridge.PluginPanel? = null
+                var lastTexts: List<NativeBridge.FrameText> = emptyList()
+                var lastPanel: NativeBridge.PluginPanel? = null
 
-                    val cb = object : NativeBridge.SessionCallback {
-                        override fun onEvent(id: Long, delivery: Int, flags: Int, events: Int, data: ByteArray?) {
-                            try {
-                                val frame = NativeBridge.decodeFrame(flags, data, lastTexts, lastPanel)
-                                frame.texts?.let { lastTexts = it }
-                                frame.panel?.let { lastPanel = it }
-                                scope.launch(Dispatchers.Main) {
-                                    when (delivery) {
-                                        NativeBridge.DELIVERY_OPENED -> {
-                                            eventMask = NativeBridge.Event.dispatchMask(events)
-                                            texts = lastTexts
-                                            panel = lastPanel
-                                            ready = true
-                                            if (events and (NativeBridge.Event.bit(NativeBridge.Event.FRAME) or NativeBridge.Event.bit(NativeBridge.Event.TIMER)) != 0) {
-                                                NativeBridge.nativeSubmit(id, NativeBridge.Event.START_CLOCK, 0, 0, 0, 0, 0, null, 0f, 0f, NativeBridge.REQ_POST)
-                                            }
-                                        }
-                                        NativeBridge.DELIVERY_UPDATE -> {
-                                            if (frame.texts != null) texts = lastTexts
-                                            if (frame.panel != null) panel = lastPanel
-                                        }
-                                        NativeBridge.DELIVERY_CLOSED -> {
-                                            sessionId = 0L
+                val cb = object : NativeBridge.SessionCallback {
+                    override fun onEvent(id: Long, delivery: Int, flags: Int, events: Int, data: ByteArray?) {
+                        try {
+                            val frame = NativeBridge.decodeFrame(flags, data, lastTexts, lastPanel)
+                            frame.texts?.let { lastTexts = it }
+                            frame.panel?.let { lastPanel = it }
+                            scope.launch(Dispatchers.Main) {
+                                when (delivery) {
+                                    NativeBridge.DELIVERY_OPENED -> {
+                                        eventMask = NativeBridge.Event.dispatchMask(events)
+                                        texts = lastTexts
+                                        panel = lastPanel
+                                        ready = true
+                                        if (events and (NativeBridge.Event.bit(NativeBridge.Event.FRAME) or NativeBridge.Event.bit(NativeBridge.Event.TIMER)) != 0) {
+                                            NativeBridge.nativeSubmit(id, NativeBridge.Event.START_CLOCK, 0, 0, 0, 0, 0, null, 0f, 0f, NativeBridge.REQ_POST)
                                         }
                                     }
-                                    for (notice in frame.notices) {
-                                        when (notice.kind) {
-                                            "message" -> toast.show(notice.value)
-                                            "fullscreen" -> fullscreen = notice.value != "0"
-                                            "close_game" -> if (notice.value == "1") exitCleanly()
-                                            "haptic" -> store.haptic(view, strong = notice.value == "3")
-                                            "local_web" -> localWebEntry = notice.value
-                                            "open_player" -> {
-                                                val eng = notice.engine.orEmpty()
-                                                activity?.launchPlayer(container.id, eng, notice.value) { res ->
-                                                    res.onFailure { toast.show(it.message ?: "启动播放器失败") }
-                                                    exitCleanly()
-                                                }
+                                    NativeBridge.DELIVERY_UPDATE -> {
+                                        if (frame.texts != null) texts = lastTexts
+                                        if (frame.panel != null) panel = lastPanel
+                                    }
+                                    NativeBridge.DELIVERY_CLOSED -> {
+                                        sessionId = 0L
+                                    }
+                                }
+                                for (notice in frame.notices) {
+                                    when (notice.kind) {
+                                        "message" -> toast.show(notice.value)
+                                        "fullscreen" -> fullscreen = notice.value != "0"
+                                        "close_game" -> if (notice.value == "1") exitCleanly()
+                                        "haptic" -> store.haptic(view, strong = notice.value == "3")
+                                        "local_web" -> localWebEntry = notice.value
+                                        "open_player" -> {
+                                            val eng = notice.engine.orEmpty()
+                                            activity?.launchPlayer(container.id, eng, notice.value) { res ->
+                                                res.onFailure { toast.show(it.message ?: "启动播放器失败") }
+                                                exitCleanly()
                                             }
                                         }
                                     }
                                 }
-                            } catch (e: Exception) {
-                                scope.launch(Dispatchers.Main) {
-                                    errorMessage = e.message ?: "会话错误"
-                                }
+                            }
+                        } catch (e: Exception) {
+                            scope.launch(Dispatchers.Main) {
+                                errorMessage = e.message ?: "会话错误"
                             }
                         }
                     }
-
-                    val started = NativeBridge.nativeStart(codePath, gamePath, selected, cb)
-                    activeId = started
-                    withContext(Dispatchers.Main) {
-                        sessionId = started
-                        if (started == 0L) errorMessage = "无法启动原生会话"
-                    }
-                } catch (e: Exception) {
-                    withContext(Dispatchers.Main) { errorMessage = e.message ?: "启动失败" }
                 }
+
+                val started = NativeBridge.nativeStart(codePath, gamePath, selected, cb)
+                activeId = started
+                withContext(Dispatchers.Main) {
+                    sessionId = started
+                    if (started == 0L) errorMessage = "无法启动原生会话"
+                }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) { errorMessage = e.message ?: "启动失败" }
             }
+        }
         onDispose {
             val id = activeId
             if (id > 0L) {
@@ -367,57 +359,55 @@ fun RuntimeScreen(
                                     if (sessionId > 0L) MainActivity.nativeSetSurface(sessionId, null, 0, 0)
                                 }
                             })
-                                    setOnTouchListener { v, ev ->
-                                        val id = sessionId
-                                        if (id <= 0L || eventMask and NativeBridge.Event.bit(NativeBridge.Event.TOUCH) == 0) {
-                                            false
-                                        } else {
-                                            val phase = when (ev.actionMasked) {
-                                                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> 1
-                                                MotionEvent.ACTION_MOVE -> 2
-                                                MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> 0
-                                                MotionEvent.ACTION_CANCEL -> 3
-                                                else -> -1
-                                            }
-                                            if (phase >= 0 && v.width > 0 && v.height > 0) {
-                                                val nx = (ev.x / v.width).coerceIn(0f, 1f)
-                                                val ny = (ev.y / v.height).coerceIn(0f, 1f)
-                                                NativeBridge.nativeSubmit(id, NativeBridge.Event.TOUCH, phase, 1, 0, 0, 0, null, nx, ny, NativeBridge.REQ_POST)
-                                            }
-                                            true
-                                        }
+                            setOnTouchListener { v, ev ->
+                                val id = sessionId
+                                if (id <= 0L || eventMask and NativeBridge.Event.bit(NativeBridge.Event.TOUCH) == 0) {
+                                    false
+                                } else {
+                                    val phase = when (ev.actionMasked) {
+                                        MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> 1
+                                        MotionEvent.ACTION_MOVE -> 2
+                                        MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> 0
+                                        MotionEvent.ACTION_CANCEL -> 3
+                                        else -> -1
                                     }
+                                    if (phase >= 0 && v.width > 0 && v.height > 0) {
+                                        val nx = (ev.x / v.width).coerceIn(0f, 1f)
+                                        val ny = (ev.y / v.height).coerceIn(0f, 1f)
+                                        NativeBridge.nativeSubmit(id, NativeBridge.Event.TOUCH, phase, 1, 0, 0, 0, null, nx, ny, NativeBridge.REQ_POST)
+                                    }
+                                    true
                                 }
-                            },
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
-
-                    // FrameText logical 1280x720 overlay
-                    if (texts.isNotEmpty()) {
-                        Canvas(Modifier.fillMaxSize()) {
-                            val sx = size.width / 1280f
-                            val sy = size.height / 720f
-                            val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
-                            for (t in texts) {
-                                paint.color = t.color
-                                paint.textSize = t.size * sy
-                                paint.textAlign = if (t.centered) android.graphics.Paint.Align.CENTER else android.graphics.Paint.Align.LEFT
-                                drawContext.canvas.nativeCanvas.drawText(t.text, t.x * sx, t.y * sy, paint)
                             }
                         }
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+
+            if (texts.isNotEmpty()) {
+                Canvas(Modifier.fillMaxSize()) {
+                    val sx = size.width / 1280f
+                    val sy = size.height / 720f
+                    val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+                    for (t in texts) {
+                        paint.color = t.color
+                        paint.textSize = t.size * sy
+                        paint.textAlign = if (t.centered) android.graphics.Paint.Align.CENTER else android.graphics.Paint.Align.LEFT
+                        drawContext.canvas.nativeCanvas.drawText(t.text, t.x * sx, t.y * sy, paint)
                     }
+                }
+            }
         }
 
-        // Loading / Error indicator (PLAY mode)
         if (!ready && errorMessage == null) {
             Column(
                 Modifier.align(Alignment.Center),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                MochiActivityIndicator()
-                Text("正在启动 ${container.name}…", color = Color.White.copy(alpha = 0.85f))
+                OchaActivityIndicator()
+                OchaText("正在启动 ${container.name}…", color = Color.White.copy(alpha = 0.85f))
             }
         }
         errorMessage?.let { err ->
@@ -426,15 +416,14 @@ fun RuntimeScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text(err, color = Color(0xFFFF8A8A))
-                MochiButton(
+                OchaText(err, color = Color(0xFFFF8A8A))
+                OchaButton(
                     onClick = { exitCleanly() },
-                    style = MochiButtonStyle.Tonal,
-                ) { Text("返回") }
+                    style = OchaButtonStyle.Tonal,
+                ) { OchaText("返回") }
             }
         }
 
-        // Virtual controls overlay
         if (!controlsHidden && hasOverlayControls) {
             val keysToDraw = when (profile.inputMode) {
                 InputMode.LAYOUT -> profile.customKeys
@@ -467,9 +456,9 @@ fun RuntimeScreen(
                         Box(
                             modifier = Modifier
                                 .height(34.dp)
-                                .clip(MochiCapsule)
-                                .background(Color(0x6B151822), MochiCapsule)
-                                .border(0.75.dp, Color.White.copy(alpha = 0.24f), MochiCapsule)
+                                .clip(OchaCapsule)
+                                .background(Color(0x6B151822), OchaCapsule)
+                                .border(0.75.dp, Color.White.copy(alpha = 0.24f), OchaCapsule)
                                 .clickable {
                                     sendInput(code, 1)
                                     sendInput(code, 0)
@@ -477,9 +466,9 @@ fun RuntimeScreen(
                                 .padding(horizontal = 14.dp),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Text(
+                            OchaText(
                                 label,
-                                style = MochiTheme.textStyles.footnote.copy(fontWeight = FontWeight.Medium),
+                                style = OchaTheme.textStyles.footnote.copy(fontWeight = FontWeight.Medium),
                                 color = Color.White.copy(alpha = 0.94f),
                             )
                         }
@@ -488,7 +477,7 @@ fun RuntimeScreen(
             }
         }
 
-        // Top-right sidebar toggle handle when plugin exposes controls
+        // Plugin-registered runtime UI toggle handle (populated by plugin via ocha_ui C ABI)
         if (panel?.items?.isNotEmpty() == true) {
             Box(
                 modifier = Modifier
@@ -502,11 +491,11 @@ fun RuntimeScreen(
                     .clickable { sidebarOpen = !sidebarOpen },
                 contentAlignment = Alignment.Center,
             ) {
-                MochiLucideIcon("sliders-horizontal", style = MochiIconStyle.Outline, tint = Color.White, size = 18.dp)
+                OchaIcon("sliders-horizontal", tint = Color.White, size = 18.dp)
             }
         }
 
-        // Plugin control sidebar
+        // Plugin-registered control sidebar
         if (sidebarOpen && panel != null) {
             val p = panel!!
             Box(
@@ -527,19 +516,20 @@ fun RuntimeScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("插件控制", color = Color.White, style = MochiTheme.textStyles.titleMedium)
-                        MochiIconButton(onClick = { sidebarOpen = false }, style = MochiButtonStyle.Text, size = 32.dp) {
-                            MochiLucideIcon("x", tint = Color.White, size = 18.dp)
+                        OchaText("插件控制", color = Color.White, style = OchaTheme.textStyles.titleMedium)
+                        OchaIconButton(onClick = { sidebarOpen = false }, style = OchaButtonStyle.Text, size = 32.dp) {
+                            OchaIcon("x", tint = Color.White, size = 18.dp)
                         }
                     }
                     for (ctrl in p.items) {
                         when (ctrl.kind) {
                             NativeBridge.ControlKind.BUTTON -> {
-                                MochiButton(
+                                OchaButton(
                                     onClick = { sendControl(ctrl.id, 1); sendControl(ctrl.id, 0) },
-                                    style = MochiButtonStyle.Tonal,
+                                    style = OchaButtonStyle.Tonal,
+                                    containerColor = Color(0xFF282C38),
                                     modifier = Modifier.fillMaxWidth(),
-                                ) { Text(ctrl.label) }
+                                ) { OchaText(ctrl.label, color = Color.White) }
                             }
                             NativeBridge.ControlKind.TOGGLE -> {
                                 Row(
@@ -547,7 +537,7 @@ fun RuntimeScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Text(ctrl.label, color = Color.White)
+                                    OchaText(ctrl.label, color = Color.White)
                                     OchaSwitch(
                                         checked = ctrl.value != 0,
                                         onCheckedChange = { on ->
@@ -560,8 +550,8 @@ fun RuntimeScreen(
                             }
                             NativeBridge.ControlKind.SLIDER -> {
                                 Column {
-                                    Text("${ctrl.label}: ${ctrl.value}", color = Color.White)
-                                    MochiSlider(
+                                    OchaText("${ctrl.label}: ${ctrl.value}", color = Color.White, style = OchaTheme.textStyles.subhead)
+                                    OchaGlassSlider(
                                         value = ctrl.value.toFloat().coerceIn(ctrl.min.toFloat(), ctrl.max.toFloat()),
                                         onValueChange = { v ->
                                             val i = v.roundToInt()
@@ -575,14 +565,15 @@ fun RuntimeScreen(
                             NativeBridge.ControlKind.SELECT -> {
                                 if (ctrl.options.isNotEmpty()) {
                                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Text(ctrl.label, color = Color.White)
-                                        MochiSegmentedControl(
+                                        OchaText(ctrl.label, color = Color.White, style = OchaTheme.textStyles.subhead)
+                                        OchaSegmentedControl(
                                             selectedIndex = ctrl.value.coerceIn(0, ctrl.options.lastIndex),
                                             onSelect = { idx ->
                                                 sendControl(ctrl.id, idx, isConfig = true)
                                                 store.setContainerPluginConfig(container, p.plugin, ctrl.id, idx)
                                             },
-                                            items = persistentListOf(*ctrl.options.toTypedArray()),
+                                            items = ctrl.options,
+                                            modifier = Modifier.fillMaxWidth(),
                                         )
                                     }
                                 }
@@ -593,15 +584,7 @@ fun RuntimeScreen(
             }
         }
 
-        // Liquid-glass menu handle inside safe area
-        val glassBackdrop = rememberMochiBackdrop(Color(0xFF14161B))
-        val glassMaterial = remember {
-            MochiGlass(
-                style = MochiGlassStyle.Regular,
-                tint = Color(0x381A1C24),
-                adaptive = false,
-            )
-        }
+        // Translucent frosted menu handle inside safe area
         Box(
             modifier = Modifier
                 .align(Alignment.TopStart)
@@ -609,34 +592,24 @@ fun RuntimeScreen(
                 .padding(start = 16.dp, top = 14.dp)
                 .size(38.dp)
                 .clip(CircleShape)
+                .background(Color(0x66191B24), CircleShape)
+                .border(0.75.dp, Color.White.copy(alpha = 0.24f), CircleShape)
                 .clickable { menuSheet.show() },
             contentAlignment = Alignment.Center,
         ) {
-            MochiGlassCapsule(
-                backdrop = glassBackdrop,
-                material = glassMaterial,
-                modifier = Modifier.matchParentSize(),
-            ) {}
-            Box(
-                Modifier
-                    .matchParentSize()
-                    .background(Color(0x4D1E2028), CircleShape),
-            )
-            MochiLucideIcon(
+            OchaIcon(
                 name = "menu",
-                style = MochiIconStyle.Outline,
                 tint = Color.White.copy(alpha = 0.92f),
                 size = 18.dp,
             )
         }
     }
 
-    // Session menu sheet (landscape-safe compact grid so nothing ever clips off-screen!)
-    MochiSheet(state = menuSheet) {
-        MochiSheetHeader(title = if (profile.showTitle) container.name else "菜单")
-        MochiSheetContent {
+    OchaSheet(state = menuSheet) {
+        OchaSheetHeader(title = if (profile.showTitle) container.name else "菜单")
+        OchaSheetContent {
+            val cs = OchaTheme.colorScheme
             if (isLandscape) {
-                val cs = MochiTheme.colorScheme
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -681,68 +654,65 @@ fun RuntimeScreen(
                     )
                 }
             } else {
-                Column(Modifier.verticalScroll(rememberScrollState())) {
-                    MochiListSection {
-                        MochiListRow(
-                            title = "继续",
-                            leading = { MochiLucideIcon("play", style = MochiIconStyle.Outline, tint = MochiTheme.colorScheme.primary) },
-                            onClick = { menuSheet.hide() },
-                        )
-                        MochiListRow(
-                            title = if (controlsHidden) "显示按键" else "隐藏按键",
-                            leading = {
-                                MochiLucideIcon(
-                                    if (controlsHidden) "eye" else "eye-off",
-                                    style = MochiIconStyle.Outline,
-                                    tint = MochiTheme.colorScheme.onSurfaceVariant,
-                                )
-                            },
-                            onClick = { controlsHidden = !controlsHidden; menuSheet.hide() },
-                        )
-                        MochiListRow(
-                            title = "触控模式",
-                            value = activePointer.label,
-                            leading = {
-                                MochiLucideIcon(
-                                    activePointer.iconName,
-                                    style = MochiIconStyle.Outline,
-                                    tint = MochiTheme.colorScheme.onSurfaceVariant,
-                                )
-                            },
-                            onClick = {
-                                val all = SurfaceMode.entries
-                                activePointer = all[(all.indexOf(activePointer) + 1) % all.size]
-                            },
-                        )
-                        MochiListRow(
-                            title = "退出游戏",
-                            destructive = true,
-                            leading = {
-                                MochiLucideIcon(
-                                    "log-out",
-                                    style = MochiIconStyle.Outline,
-                                    tint = MochiTheme.colorScheme.error,
-                                )
-                            },
-                            onClick = {
-                                menuSheet.hide()
-                                if (profile.confirmExit) showConfirmExit = true
-                                else exitCleanly()
-                            },
-                        )
-                    }
+                OchaListSection {
+                    OchaListRow(
+                        title = "继续",
+                        leading = { OchaIcon("play", tint = cs.primary, size = 19.dp) },
+                        onClick = { menuSheet.hide() },
+                    )
+                    OchaListDivider(startIndent = 50.dp)
+                    OchaListRow(
+                        title = if (controlsHidden) "显示按键" else "隐藏按键",
+                        leading = {
+                            OchaIcon(
+                                if (controlsHidden) "eye" else "eye-off",
+                                tint = cs.onSurfaceVariant,
+                                size = 19.dp,
+                            )
+                        },
+                        onClick = { controlsHidden = !controlsHidden; menuSheet.hide() },
+                    )
+                    OchaListDivider(startIndent = 50.dp)
+                    OchaListRow(
+                        title = "触控模式",
+                        value = activePointer.label,
+                        leading = {
+                            OchaIcon(
+                                activePointer.iconName,
+                                tint = cs.onSurfaceVariant,
+                                size = 19.dp,
+                            )
+                        },
+                        onClick = {
+                            val all = SurfaceMode.entries
+                            activePointer = all[(all.indexOf(activePointer) + 1) % all.size]
+                        },
+                    )
+                    OchaListDivider(startIndent = 50.dp)
+                    OchaListRow(
+                        title = "退出游戏",
+                        destructive = true,
+                        leading = {
+                            OchaIcon("log-out", tint = cs.error, size = 19.dp)
+                        },
+                        onClick = {
+                            menuSheet.hide()
+                            if (profile.confirmExit) showConfirmExit = true
+                            else exitCleanly()
+                        },
+                    )
                 }
             }
         }
     }
 
-    MochiDialog(
+    OchaDialog(
         visible = showConfirmExit,
         onDismissRequest = { showConfirmExit = false },
         title = "退出「${container.name}」？",
-        actions = persistentListOf(
-            MochiDialogAction("取消", MochiDialogActionRole.Cancel),
-            MochiDialogAction("退出", MochiDialogActionRole.Destructive) { exitCleanly() },
+        actions = listOf(
+            OchaDialogAction("取消", OchaDialogActionRole.Cancel),
+            OchaDialogAction("退出", OchaDialogActionRole.Destructive) { exitCleanly() },
         ),
     )
 }
@@ -756,7 +726,7 @@ private fun LandscapeMenuTile(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val cs = MochiTheme.colorScheme
+    val cs = OchaTheme.colorScheme
     val bg = when {
         destructive -> cs.error.copy(alpha = if (cs.isDark) 0.18f else 0.10f)
         else -> if (cs.isDark) Color(0xFF272830) else Color(0xFFF0F1F5)
@@ -764,17 +734,17 @@ private fun LandscapeMenuTile(
     Column(
         modifier = modifier
             .height(74.dp)
-            .clip(MochiRoundedRectangle(16.dp))
-            .background(bg, MochiRoundedRectangle(16.dp))
+            .clip(OchaRoundedRectangle(16.dp))
+            .background(bg, OchaRoundedRectangle(16.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
     ) {
-        MochiLucideIcon(icon, style = MochiIconStyle.Outline, tint = tint, size = 20.dp)
-        Text(
+        OchaIcon(icon, tint = tint, size = 20.dp)
+        OchaText(
             label,
-            style = MochiTheme.textStyles.footnote.copy(fontWeight = FontWeight.Medium),
+            style = OchaTheme.textStyles.footnote.copy(fontWeight = FontWeight.Medium),
             color = if (destructive) cs.error else cs.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -805,7 +775,7 @@ private fun OverlayControlsLayer(
                 animationSpec = spring(stiffness = 700f),
                 label = "keyPress",
             )
-            val shape = if (k.circle) CircleShape else MochiRoundedRectangle(14.dp)
+            val shape = if (k.circle) CircleShape else OchaRoundedRectangle(14.dp)
             Box(
                 modifier = Modifier
                     .offset { IntOffset(x, y) }
@@ -876,9 +846,9 @@ private fun OverlayControlsLayer(
                         drawCircle(col, radius = 3.dp.toPx(), center = Offset(cx, cy))
                     }
                 } else {
-                    Text(
+                    OchaText(
                         k.label,
-                        style = MochiTheme.textStyles.footnote.copy(fontWeight = FontWeight.SemiBold),
+                        style = OchaTheme.textStyles.footnote.copy(fontWeight = FontWeight.SemiBold),
                         color = if (pressed) Color(0xFF141720) else Color.White.copy(alpha = 0.94f),
                         maxLines = 1,
                     )
