@@ -159,23 +159,17 @@ fun OchaButton(
     content: @Composable RowScope.() -> Unit,
 ) {
     val cs = OchaTheme.colorScheme
+    val inGlass = LocalInGlassOverlay.current
     val interaction = remember { MutableInteractionSource() }
     val bg = when {
         containerColor != Color.Unspecified -> containerColor
         style == OchaButtonStyle.Filled -> cs.primary
+        style == OchaButtonStyle.Tonal && inGlass ->
+            if (cs.isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.055f)
         style == OchaButtonStyle.Tonal -> cs.surfaceContainerHigh
         else -> Color.Transparent
     }
     val shape = OchaRoundedRectangle(cornerRadius)
-    val rimMod = when (style) {
-        OchaButtonStyle.Filled -> Modifier.border(
-            0.6.dp,
-            Color.White.copy(alpha = if (cs.isDark) 0.16f else 0.28f),
-            shape,
-        )
-        OchaButtonStyle.Tonal -> Modifier.border(0.6.dp, cs.outlineVariant, shape)
-        OchaButtonStyle.Text -> Modifier
-    }
     Row(
         modifier = modifier
             .defaultMinSize(minHeight = minHeight)
@@ -183,7 +177,6 @@ fun OchaButton(
             .alpha(if (enabled) 1f else 0.45f)
             .clip(shape)
             .background(bg, shape)
-            .then(rimMod)
             .clickable(
                 interactionSource = interaction,
                 indication = null,
@@ -202,20 +195,33 @@ fun OchaIconButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    style: OchaButtonStyle = OchaButtonStyle.Tonal,
+    style: OchaButtonStyle = OchaButtonStyle.Text,
     size: Dp = 36.dp,
     content: @Composable () -> Unit,
 ) {
     val cs = OchaTheme.colorScheme
+    val inGlass = LocalInGlassOverlay.current
     val interaction = remember { MutableInteractionSource() }
-    val bg = when (style) {
+    val pressed by interaction.collectIsPressedAsState()
+    val restingBg = when (style) {
         OchaButtonStyle.Filled -> cs.primary
-        OchaButtonStyle.Tonal -> cs.surfaceContainerHigh
+        OchaButtonStyle.Tonal ->
+            if (inGlass) {
+                if (cs.isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.055f)
+            } else {
+                cs.surfaceContainerHigh
+            }
         OchaButtonStyle.Text -> Color.Transparent
     }
-    val rimMod = if (style == OchaButtonStyle.Tonal) {
-        Modifier.border(0.6.dp, cs.outlineVariant, CircleShape)
-    } else Modifier
+    val bg by animateColorAsState(
+        targetValue = if (pressed && enabled && style == OchaButtonStyle.Text) {
+            if (cs.isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.06f)
+        } else {
+            restingBg
+        },
+        animationSpec = tween(if (pressed) 40 else 150),
+        label = "iconBtnBg",
+    )
     Box(
         modifier = modifier
             .size(size)
@@ -223,7 +229,6 @@ fun OchaIconButton(
             .alpha(if (enabled) 1f else 0.4f)
             .clip(CircleShape)
             .background(bg, CircleShape)
-            .then(rimMod)
             .clickable(
                 interactionSource = interaction,
                 indication = null,
@@ -434,6 +439,9 @@ fun OchaTextField(
     modifier: Modifier = Modifier,
     placeholder: String = "",
     error: String? = null,
+    visualTransformation: androidx.compose.ui.text.input.VisualTransformation = androidx.compose.ui.text.input.VisualTransformation.None,
+    leading: (@Composable () -> Unit)? = null,
+    trailing: (@Composable () -> Unit)? = null,
 ) {
     val cs = OchaTheme.colorScheme
     val inGlass = LocalInGlassOverlay.current
@@ -444,7 +452,7 @@ fun OchaTextField(
         else -> cs.surfaceContainerHigh
     }
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Box(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 44.dp)
@@ -454,19 +462,25 @@ fun OchaTextField(
                     if (error != null) Modifier.border(1.dp, cs.error, shape) else Modifier,
                 )
                 .padding(horizontal = 14.dp, vertical = 11.dp),
-            contentAlignment = Alignment.CenterStart,
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            if (value.isEmpty() && placeholder.isNotEmpty()) {
-                OchaText(placeholder, style = OchaTheme.textStyles.body, color = cs.onSurfaceVariant, maxLines = 1)
+            if (leading != null) leading()
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                if (value.isEmpty() && placeholder.isNotEmpty()) {
+                    OchaText(placeholder, style = OchaTheme.textStyles.body, color = cs.onSurfaceVariant, maxLines = 1)
+                }
+                BasicTextField(
+                    value = value,
+                    onValueChange = onValueChange,
+                    singleLine = true,
+                    visualTransformation = visualTransformation,
+                    textStyle = OchaTheme.textStyles.body.copy(color = cs.onSurface),
+                    cursorBrush = SolidColor(cs.primary),
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
-            BasicTextField(
-                value = value,
-                onValueChange = onValueChange,
-                singleLine = true,
-                textStyle = OchaTheme.textStyles.body.copy(color = cs.onSurface),
-                cursorBrush = SolidColor(cs.primary),
-                modifier = Modifier.fillMaxWidth(),
-            )
+            if (trailing != null) trailing()
         }
         if (!error.isNullOrEmpty()) {
             OchaText(error, style = OchaTheme.textStyles.labelSmall, color = cs.error, modifier = Modifier.padding(horizontal = 4.dp))
@@ -1002,26 +1016,19 @@ fun OchaListCard(
     val inGlassOverlay = LocalInGlassOverlay.current
     val shape = OchaRoundedRectangle(cornerRadius)
     val cardBg = when {
-        inGlassOverlay && cs.isDark -> Color.White.copy(alpha = 0.08f)
-        inGlassOverlay -> Color.White.copy(alpha = 0.54f)
+        inGlassOverlay && cs.isDark -> Color.White.copy(alpha = 0.06f)
+        inGlassOverlay -> Color.Black.copy(alpha = 0.035f)
         else -> cs.surface
     }
-    // Modern borderless grouped surface on plain canvas; luminous specular rim ONLY over wallpaper or glass overlays
-    val borderMod = when {
-        inGlassOverlay -> Modifier.border(
-            0.5.dp,
-            if (cs.isDark) Brush.verticalGradient(listOf(Color.White.copy(0.16f), Color.White.copy(0.04f)))
-            else Brush.verticalGradient(listOf(Color.White.copy(0.88f), Color.Black.copy(0.03f))),
-            shape,
-        )
-        hasWallpaper -> Modifier.border(
+    // Borderless grouped surface on plain canvas and inside glass sheets; subtle specular rim only over wallpaper
+    val borderMod = if (!inGlassOverlay && hasWallpaper) {
+        Modifier.border(
             0.5.dp,
             if (cs.isDark) Brush.verticalGradient(listOf(Color.White.copy(0.15f), Color.White.copy(0.03f)))
             else Brush.verticalGradient(listOf(Color.White.copy(0.82f), Color.Black.copy(0.03f))),
             shape,
         )
-        else -> Modifier
-    }
+    } else Modifier
     Column(
         modifier = modifier
             .clip(shape)
@@ -1497,10 +1504,13 @@ fun OchaDialog(
     actions: List<OchaDialogAction>,
     content: (@Composable () -> Unit)? = null,
 ) {
+    val latestVisible by rememberUpdatedState(visible)
+    val latestTitle by rememberUpdatedState(title)
+    val latestMessage by rememberUpdatedState(message)
     val latestOnDismiss by rememberUpdatedState(onDismissRequest)
     val latestActions by rememberUpdatedState(actions)
     val latestContent by rememberUpdatedState(content)
-    BackHandler(enabled = visible) { latestOnDismiss() }
+    BackHandler(enabled = latestVisible) { latestOnDismiss() }
 
     OchaOverlayPortal(zOrder = 20f) {
         val cs = OchaTheme.colorScheme
@@ -1509,7 +1519,7 @@ fun OchaDialog(
         val rootBackdrop = LocalOchaRootBackdrop.current
 
         AnimatedVisibility(
-            visible = visible,
+            visible = latestVisible,
             enter = fadeIn(tween(180)),
             exit = fadeOut(tween(150)),
             modifier = Modifier.fillMaxSize(),
@@ -1525,7 +1535,7 @@ fun OchaDialog(
         }
 
         AnimatedVisibility(
-            visible = visible,
+            visible = latestVisible,
             enter = scaleIn(
                 initialScale = 1.12f,
                 animationSpec = spring(dampingRatio = 0.78f, stiffness = 460f),
@@ -1594,12 +1604,13 @@ fun OchaDialog(
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         OchaText(
-                            text = title,
+                            text = latestTitle,
                             style = OchaTheme.textStyles.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                             color = cs.onSurface,
                         )
-                        if (!message.isNullOrEmpty()) {
-                            OchaText(text = message, style = OchaTheme.textStyles.subhead, color = cs.onSurfaceVariant)
+                        val msg = latestMessage
+                        if (!msg.isNullOrEmpty()) {
+                            OchaText(text = msg, style = OchaTheme.textStyles.subhead, color = cs.onSurfaceVariant)
                         }
                         latestContent?.invoke()
                         Spacer(Modifier.height(4.dp))
@@ -1664,11 +1675,13 @@ fun OchaDropdownMenu(
     onItemClick: (Int) -> Unit,
     anchorBounds: androidx.compose.ui.geometry.Rect? = null,
 ) {
+    val latestExpanded by rememberUpdatedState(expanded)
     val latestOnDismiss by rememberUpdatedState(onDismissRequest)
     val latestItems by rememberUpdatedState(items)
     val latestOnItemClick by rememberUpdatedState(onItemClick)
+    val latestAnchorBounds by rememberUpdatedState(anchorBounds)
 
-    BackHandler(enabled = expanded) { latestOnDismiss() }
+    BackHandler(enabled = latestExpanded) { latestOnDismiss() }
 
     OchaOverlayPortal(zOrder = 15f) {
         val cs = OchaTheme.colorScheme
@@ -1689,7 +1702,7 @@ fun OchaDropdownMenu(
                 .onGloballyPositioned { hostOrigin = it.positionInRoot() },
         ) {
             AnimatedVisibility(
-                visible = expanded,
+                visible = latestExpanded,
                 enter = fadeIn(tween(120)),
                 exit = fadeOut(tween(120)),
                 modifier = Modifier.fillMaxSize(),
@@ -1705,7 +1718,7 @@ fun OchaDropdownMenu(
 
             val maxWPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
             val minTopPx = with(density) { 54.dp.toPx() }
-            val validAnchor = anchorBounds?.takeIf { it.width > 1f && it.right > 0f && it.left < maxWPx }
+            val validAnchor = latestAnchorBounds?.takeIf { it.width > 1f && it.right > 0f && it.left < maxWPx }
             val targetX = if (validAnchor != null) {
                 (validAnchor.right - hostOrigin.x - menuWidthPx)
                     .coerceIn(edgePadPx, (maxWPx - menuWidthPx - edgePadPx).coerceAtLeast(edgePadPx))
@@ -1719,7 +1732,7 @@ fun OchaDropdownMenu(
             }
 
             AnimatedVisibility(
-                visible = expanded,
+                visible = latestExpanded,
                 enter = scaleIn(
                     initialScale = 0.72f,
                     transformOrigin = TransformOrigin(0.92f, 0.0f),

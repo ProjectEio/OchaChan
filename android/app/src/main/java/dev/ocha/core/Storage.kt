@@ -5,6 +5,9 @@ import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
 import dev.ocha.NativeBridge
+import net.lingala.zip4j.ZipFile as Zip4jFile
+import net.lingala.zip4j.exception.ZipException
+import net.lingala.zip4j.model.FileHeader
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -31,6 +34,7 @@ data class GamePreview(
     val engineIds: List<String>,
     val engine: EngineHint?,
     val uriString: String? = null,
+    val encrypted: Boolean = false,
 )
 
 data class ContainerStorageEntry(
@@ -55,6 +59,7 @@ private val EXT_REGEX = Regex("^[a-z0-9]{1,16}(\\.[a-z0-9]{1,12})?$")
 private val BUILTIN_ENTRY_REGEX = Regex("^[a-z][a-z0-9_-]{0,59}\\.ocha$")
 private val COVER_EXTS = listOf(".png", ".jpg", ".jpeg", ".webp")
 private val GBK_CHARSET: Charset = runCatching { Charset.forName("GBK") }.getOrDefault(StandardCharsets.ISO_8859_1)
+private val SHIFT_JIS_CHARSET: Charset = runCatching { Charset.forName("Shift_JIS") }.getOrDefault(StandardCharsets.ISO_8859_1)
 
 class Storage(
     val context: Context,
@@ -308,13 +313,22 @@ class Storage(
             return GamePreview(title, path, 1, len, file.lastModified(), ids, hint)
         }
 
-        val entries = scanZipEntries(file, 0L, plugin = false)
-        val total = entries.sumOf { it.unpacked }
-        val hint = previewEngineFromZip(file, entries, rules)
-        return GamePreview(title, path, entries.size, total, file.lastModified(), ids, hint)
+        val (zf, entries) = openContainerZip(file)
+        return try {
+            val encrypted = entries.any { it.first.isEncrypted }
+            val total = entries.sumOf { it.first.uncompressedSize.coerceAtLeast(0L) }
+            val hint = previewEngineFromZip4j(zf, entries, rules, encrypted)
+            GamePreview(title, path, entries.size, total, file.lastModified(), ids, hint, encrypted = encrypted)
+        } finally {
+            runCatching { zf.close() }
+        }
     }
 
-    fun importGame(info: GamePreview, onProgress: (ImportProgress) -> Unit): Map<String, String> {
+    fun importGame(
+        info: GamePreview,
+        password: String? = null,
+        onProgress: (ImportProgress) -> Unit,
+    ): Map<String, String> {
         val sel = selected(info.engineIds)
         requireTrust(sel.size == info.engineIds.size, "引擎已变更，请重新选择文件")
         val file = File(info.path)
@@ -351,12 +365,18 @@ class Storage(
                     filesForCover[file.name.lowercase()] = file.name
                 }
             } else {
-                val entries = extractZipOffset(file, 0L, dataDir, plugin = false, totalBytes = info.totalBytes, onProgress = onProgress)
-                for (e in entries) {
-                    indexSb.append(e.unpacked).append('\t').append(e.name).append('\n')
-                    val lower = e.name.lowercase()
-                    if (COVER_EXTS.any { lower.endsWith(it) } && e.unpacked in 1..(24L shl 20)) {
-                        filesForCover[lower] = e.name
+                val extracted = extractContainerZip(
+                    file = file,
+                    destDir = dataDir,
+                    password = password,
+                    totalBytes = info.totalBytes,
+                    onProgress = onProgress,
+                )
+                for ((name, written) in extracted) {
+                    indexSb.append(written).append('\t').append(name).append('\n')
+                    val lower = name.lowercase()
+                    if (COVER_EXTS.any { lower.endsWith(it) } && written in 1..(24L shl 20)) {
+                        filesForCover[lower] = name
                     }
                 }
             }
@@ -523,62 +543,224 @@ class Storage(
         return null
     }
 
-    private fun previewEngineFromZip(file: File, entries: List<ZipEntryMeta>, rules: List<NativeBridge.FormatRule>): EngineHint? {
+    private fun normalizeZipEntryName(raw: String): String {
+        var s = raw.replace('\\', '/')
+        while (s.contains("//")) s = s.replace("//", "/")
+        while (s.startsWith("./")) s = s.removePrefix("./")
+        s = s.trimStart('/')
+        return s
+    }
+
+    private fun openContainerZip(
+        file: File,
+        password: String? = null,
+    ): Pair<Zip4jFile, List<Pair<FileHeader, String>>> {
+        fun readWithCharset(cs: Charset): Pair<Zip4jFile, List<FileHeader>> {
+            val zf = if (password != null) Zip4jFile(file, password.toCharArray()) else Zip4jFile(file)
+            zf.charset = cs
+            return zf to zf.fileHeaders
+        }
+
+        val initial = try {
+            readWithCharset(StandardCharsets.UTF_8)
+        } catch (e: ZipException) {
+            throw mapZipException(e, encrypted = !password.isNullOrEmpty())
+        }
+        var zf = initial.first
+        var headers = initial.second
+
+        val needsFallback = headers.any { !it.isFileNameUTF8Encoded && it.fileName.contains('\uFFFD') }
+        if (needsFallback) {
+            runCatching { zf.close() }
+            val gbk = readWithCharset(GBK_CHARSET)
+            val gbkBad = gbk.second.any { !it.isFileNameUTF8Encoded && it.fileName.contains('\uFFFD') }
+            if (gbkBad) {
+                runCatching { gbk.first.close() }
+                val sjis = readWithCharset(SHIFT_JIS_CHARSET)
+                zf = sjis.first
+                headers = sjis.second
+            } else {
+                zf = gbk.first
+                headers = gbk.second
+            }
+        }
+
+        val entries = ArrayList<Pair<FileHeader, String>>(headers.size)
+        val seen = HashSet<String>()
+        var totalUnpacked = 0L
+        try {
+            for (fh in headers) {
+                if (fh.isDirectory) continue
+                val extAttr = fh.externalFileAttributes
+                val isLink = if (extAttr != null && extAttr.size >= 4) {
+                    val mode = ((extAttr[2].toInt() and 0xFF) or ((extAttr[3].toInt() and 0xFF) shl 8))
+                    (mode and 0xF000) == 0xA000
+                } else false
+                if (isLink) continue
+
+                val norm = normalizeZipEntryName(fh.fileName)
+                if (norm.isEmpty() || norm.endsWith('/')) continue
+                if (norm.startsWith("__MACOSX/") || norm == ".DS_Store" || norm.endsWith("/.DS_Store")) continue
+                require(validArchivePath(norm)) { "ZIP 路径无效：$norm" }
+                if (!seen.add(norm.lowercase())) continue
+                val sz = fh.uncompressedSize.coerceAtLeast(0L)
+                totalUnpacked += sz
+                require(entries.size < 100_000) { "ZIP 文件过多" }
+                require(totalUnpacked <= (32L shl 30)) { "ZIP 展开过大" }
+                entries.add(fh to norm)
+            }
+            require(entries.isNotEmpty()) { "ZIP 没有可导入的文件" }
+            return zf to entries
+        } catch (e: Throwable) {
+            runCatching { zf.close() }
+            throw e
+        }
+    }
+
+    private fun mapZipException(e: ZipException, encrypted: Boolean): Exception {
+        return when (e.type) {
+            ZipException.Type.WRONG_PASSWORD,
+            ZipException.Type.CHECKSUM_MISMATCH,
+            -> IllegalArgumentException("解压密码错误")
+            ZipException.Type.UNKNOWN_COMPRESSION_METHOD -> IllegalArgumentException("不支持的压缩方式")
+            else -> {
+                val msg = e.message.orEmpty()
+                if (encrypted && (
+                        msg.contains("password", ignoreCase = true) ||
+                            msg.contains("crc", ignoreCase = true) ||
+                            msg.contains("mac", ignoreCase = true) ||
+                            msg.contains("auth", ignoreCase = true)
+                        )
+                ) {
+                    IllegalArgumentException("解压密码错误")
+                } else {
+                    IllegalArgumentException("无法读取压缩包")
+                }
+            }
+        }
+    }
+
+    private fun previewEngineFromZip4j(
+        zf: Zip4jFile,
+        entries: List<Pair<FileHeader, String>>,
+        rules: List<NativeBridge.FormatRule>,
+        encrypted: Boolean,
+    ): EngineHint? {
         if (rules.isEmpty()) return null
-        val index = HashMap<String, MutableList<ZipEntryMeta>>()
+        val index = HashMap<String, MutableList<Pair<FileHeader, String>>>()
         for (r in rules) index.getOrPut(r.file) { mutableListOf() }
-        for (e in entries) {
-            val leaf = e.name.substringAfterLast('/').lowercase()
-            index[leaf]?.add(e)
+        for (pair in entries) {
+            val leaf = pair.second.substringAfterLast('/').lowercase()
+            index[leaf]?.add(pair)
             var dot = leaf.indexOf('.', 1)
             while (dot >= 0) {
-                index[leaf.substring(dot)]?.add(e)
+                index[leaf.substring(dot)]?.add(pair)
                 dot = leaf.indexOf('.', dot + 1)
             }
         }
-        val cache = HashMap<Long, ByteArray>()
-        RandomAccessFile(file, "r").use { raf ->
-            for (rule in rules) {
-                val list = index[rule.file] ?: continue
-                for (e in list) {
-                    if (rule.prefix.isNotEmpty()) {
-                        if (e.unpacked < rule.prefix.size) continue
-                        if (cache.size >= 64 && e.localOffset !in cache) continue
-                        val prefix = cache.getOrPut(e.localOffset) { readEntryPrefix(raf, e) }
-                        if (prefix.size < rule.prefix.size) continue
-                        var ok = true
-                        for (i in rule.prefix.indices) if (prefix[i] != rule.prefix[i]) { ok = false; break }
-                        if (!ok) continue
+        val cache = HashMap<String, ByteArray>()
+        for (rule in rules) {
+            val list = index[rule.file] ?: continue
+            for ((fh, norm) in list) {
+                if (rule.prefix.isNotEmpty()) {
+                    if (encrypted || fh.isEncrypted) continue
+                    if (fh.uncompressedSize < rule.prefix.size) continue
+                    if (cache.size >= 64 && norm !in cache) continue
+                    val prefix = cache.getOrPut(norm) {
+                        runCatching {
+                            zf.getInputStream(fh).use { input ->
+                                val buf = ByteArray(64)
+                                var off = 0
+                                while (off < buf.size) {
+                                    val n = input.read(buf, off, buf.size - off)
+                                    if (n <= 0) break
+                                    off += n
+                                }
+                                if (off == buf.size) buf else buf.copyOf(off)
+                            }
+                        }.getOrDefault(ByteArray(0))
                     }
-                    return EngineHint(rule.id, rule.name)
+                    if (prefix.size < rule.prefix.size) continue
+                    var ok = true
+                    for (i in rule.prefix.indices) if (prefix[i] != rule.prefix[i]) { ok = false; break }
+                    if (!ok) continue
                 }
+                return EngineHint(rule.id, rule.name)
             }
         }
         return null
     }
 
-    private fun readEntryPrefix(raf: RandomAccessFile, e: ZipEntryMeta): ByteArray {
-        val header = ByteArray(30)
-        raf.seek(e.localOffset)
-        raf.readFully(header)
-        val nameLen = ByteBuffer.wrap(header, 26, 2).order(ByteOrder.LITTLE_ENDIAN).short.toInt() and 0xFFFF
-        val extraLen = ByteBuffer.wrap(header, 28, 2).order(ByteOrder.LITTLE_ENDIAN).short.toInt() and 0xFFFF
-        val dataOffset = e.localOffset + 30 + nameLen + extraLen
-        val toRead = minOf(e.packed, if (e.method == 8) 4096L else 64L).toInt()
-        val raw = ByteArray(toRead)
-        raf.seek(dataOffset)
-        raf.readFully(raw)
-        if (e.method == 0 || raw.isEmpty()) return raw
-        val inflater = Inflater(true)
-        return try {
-            inflater.setInput(raw)
-            val out = ByteArray(64)
-            val n = inflater.inflate(out)
-            if (n > 0) out.copyOf(n) else ByteArray(0)
-        } catch (_: Exception) {
-            ByteArray(0)
+    private fun extractContainerZip(
+        file: File,
+        destDir: File,
+        password: String?,
+        totalBytes: Long,
+        onProgress: (ImportProgress) -> Unit,
+    ): List<Pair<String, Long>> {
+        val (zf, entries) = openContainerZip(file, password)
+        val hasEncrypted = entries.any { it.first.isEncrypted }
+        if (hasEncrypted && password.isNullOrEmpty()) {
+            runCatching { zf.close() }
+            throw IllegalArgumentException("请输入解压密码")
+        }
+
+        val canonicalRoot = destDir.canonicalPath + File.separator
+        val extracted = ArrayList<Pair<String, Long>>(entries.size)
+        val buf = ByteArray(256 * 1024)
+        var done = 0L
+        var lastEmit = 0L
+        val total = if (totalBytes > 0) totalBytes else entries.sumOf { it.first.uncompressedSize.coerceAtLeast(0L) }
+
+        try {
+            for ((fh, norm) in entries) {
+                val outFile = File(destDir, norm)
+                require(outFile.canonicalPath.startsWith(canonicalRoot)) { "ZIP 路径越界：$norm" }
+                outFile.parentFile?.mkdirs()
+
+                var written = 0L
+                val expected = fh.uncompressedSize
+                try {
+                    zf.getInputStream(fh).use { input ->
+                        FileOutputStream(outFile).use { out ->
+                            while (true) {
+                                val n = input.read(buf)
+                                if (n <= 0) break
+                                written += n
+                                done += n
+                                require(done <= (32L shl 30)) { "ZIP 展开过大" }
+                                if (expected > 0L) {
+                                    require(written <= expected) { "解压数据超过声明大小" }
+                                }
+                                out.write(buf, 0, n)
+                                val now = System.currentTimeMillis()
+                                if (now - lastEmit >= 80 || done == total) {
+                                    lastEmit = now
+                                    onProgress(ImportProgress(done, total.coerceAtLeast(done), norm))
+                                }
+                            }
+                        }
+                    }
+                } catch (e: ZipException) {
+                    outFile.delete()
+                    throw mapZipException(e, encrypted = hasEncrypted || fh.isEncrypted)
+                } catch (e: IOException) {
+                    outFile.delete()
+                    val cause = e.cause
+                    if (cause is ZipException) {
+                        throw mapZipException(cause, encrypted = hasEncrypted || fh.isEncrypted)
+                    }
+                    if (fh.isEncrypted) {
+                        throw IllegalArgumentException("解压密码错误")
+                    }
+                    throw IOException("解压失败：$norm", e)
+                }
+                extracted.add(norm to written)
+            }
+            onProgress(ImportProgress(done, total.coerceAtLeast(done), ""))
+            return extracted
         } finally {
-            inflater.end()
+            runCatching { zf.close() }
         }
     }
 

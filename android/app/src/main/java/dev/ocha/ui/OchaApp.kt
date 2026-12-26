@@ -122,6 +122,13 @@ fun OchaApp(
     val nav = rememberOchaNavigator("home")
     val tabState = rememberOchaTabScaffoldState()
     val importerSheet = rememberOchaSheetState()
+    var pendingImportUri by remember { mutableStateOf<Uri?>(null) }
+    val launchImportPicker: () -> Unit = {
+        pickers.pickGame { uri ->
+            pendingImportUri = uri
+            importerSheet.show()
+        }
+    }
     var showUpdateDialog by remember { mutableStateOf(false) }
     var activeRuntime by remember { mutableStateOf<OchaContainer?>(null) }
     var activeControlsEditor by remember { mutableStateOf<Pair<ContainerProfile, (ContainerProfile) -> Unit>?>(null) }
@@ -208,7 +215,7 @@ fun OchaApp(
                                     pickers = pickers,
                                     toast = toast,
                                     dragBridge = dragBridge,
-                                    onImport = { importerSheet.show() },
+                                    onImport = launchImportPicker,
                                     onOpen = { openRuntime(it) },
                                     onOpenSettings = { nav.push("container/${it.id}") },
                                     onOpenWorkshop = { tabState.select(2) },
@@ -358,6 +365,8 @@ fun OchaApp(
                 store = store,
                 pickers = pickers,
                 toast = toast,
+                pendingUri = pendingImportUri,
+                onUriConsumed = { pendingImportUri = null },
             )
 
             if (showUpdateDialog && activity != null) {

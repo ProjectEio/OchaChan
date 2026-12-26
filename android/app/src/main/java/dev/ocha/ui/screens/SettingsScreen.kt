@@ -301,9 +301,9 @@ fun SettingsScreen(
             actions = {
                 OchaIconButton(
                     onClick = { aboutSheet.hide() },
-                    size = 32.dp,
+                    size = 34.dp,
                 ) {
-                    OchaIcon("x", tint = cs.onSurfaceVariant, size = 16.dp, contentDescription = "关闭")
+                    OchaIcon("x", tint = cs.onSurfaceVariant, size = 18.dp, contentDescription = "关闭")
                 }
             },
         )

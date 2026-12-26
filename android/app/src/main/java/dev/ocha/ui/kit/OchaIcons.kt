@@ -374,6 +374,19 @@ private val LUCIDE_GLYPHS: Map<String, VectorGlyphSpec> = mapOf(
             "m2 2 20 20",
         ),
     ),
+    "lock" to VectorGlyphSpec(
+        strokePaths = listOf(
+            "M5 11h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2z",
+            "M7 11V7a5 5 0 0 1 10 0v4",
+        ),
+    ),
+    "alert-circle" to VectorGlyphSpec(
+        strokePaths = listOf(
+            "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20z",
+            "M12 8v4",
+        ),
+        fillPaths = listOf("M12 15.2a1.1 1.1 0 1 0 0 2.2 1.1 1.1 0 0 0 0-2.2z"),
+    ),
     "log-out" to VectorGlyphSpec(
         strokePaths = listOf(
             "M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4",

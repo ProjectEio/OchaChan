@@ -4,20 +4,21 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.neverEqualPolicy
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.zIndex
 
 internal class OchaOverlayEntry(
     val id: Any,
     val zOrder: Float,
-    val contentProvider: () -> (@Composable () -> Unit),
+    val contentState: MutableState<@Composable () -> Unit>,
 )
 
 @Stable
@@ -46,11 +47,16 @@ fun OchaOverlayHost(
         val sorted = registry.entries.sortedBy { it.zOrder }
         for (entry in sorted) {
             key(entry.id) {
-                Box(Modifier.fillMaxSize().zIndex(entry.zOrder)) {
-                    entry.contentProvider().invoke()
-                }
+                OchaOverlaySlot(entry)
             }
         }
+    }
+}
+
+@Composable
+private fun OchaOverlaySlot(entry: OchaOverlayEntry) {
+    Box(Modifier.fillMaxSize().zIndex(entry.zOrder)) {
+        entry.contentState.value.invoke()
     }
 }
 
@@ -69,9 +75,12 @@ internal fun OchaOverlayPortal(
         return
     }
     val id = remember { Any() }
-    val latestContent by rememberUpdatedState(content)
+    // Use neverEqualPolicy() because Compose's ComposableLambdaImpl mutates its internal block in place
+    // while keeping the exact same object identity across recompositions.
+    val contentState = remember { mutableStateOf(content, neverEqualPolicy()) }
+    contentState.value = content
     DisposableEffect(registry, id) {
-        val entry = OchaOverlayEntry(id, zOrder) { latestContent }
+        val entry = OchaOverlayEntry(id, zOrder, contentState)
         registry.register(entry)
         onDispose { registry.unregister(id) }
     }

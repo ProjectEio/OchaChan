@@ -97,4 +97,5 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("io.github.kyant0:backdrop:1.0.6")
+    implementation("net.lingala.zip4j:zip4j:2.11.5")
 }
