@@ -75,6 +75,22 @@ object NativeBridge {
         }
     }
 
+    // Input device IDs matching sdk/include/ocha/abi.h
+    object Device {
+        const val POINTER = 1
+        const val KEY = 2
+        const val GAMEPAD = 3
+        const val SYSTEM = 4
+    }
+
+    // Input phase IDs matching sdk/include/ocha/abi.h
+    object Phase {
+        const val DOWN = 1
+        const val UP = 2
+        const val CANCEL = 3
+        const val MOVE = 4
+    }
+
     data class FormatRule(val id: String, val name: String, val file: String, val prefix: ByteArray) {
         override fun equals(other: Any?): Boolean =
             this === other || (other is FormatRule && id == other.id && name == other.name && file == other.file && prefix.contentEquals(other.prefix))
