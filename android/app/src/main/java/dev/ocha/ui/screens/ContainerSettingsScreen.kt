@@ -1,11 +1,15 @@
 package dev.ocha.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -48,11 +52,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import dev.ocha.NativeBridge
 import dev.ocha.core.ContainerProfile
 import dev.ocha.core.ContainerStorageSnapshot
 import dev.ocha.core.CoverArt
 import dev.ocha.core.InputMode
 import dev.ocha.core.OchaContainer
+import dev.ocha.core.OchaPlugin
 import dev.ocha.core.OchaStore
 import dev.ocha.core.OverlayKey
 import dev.ocha.core.PluginKind
@@ -113,8 +119,17 @@ fun ContainerSettingsScreen(
     val isDark = cs.isDark
     var draft by remember(initialItem.id) { mutableStateOf(initialItem) }
     var tabIndex by remember { mutableIntStateOf(0) }
+    var activeConfigPlugin by remember { mutableStateOf<OchaPlugin?>(null) }
     var storageSnap by remember { mutableStateOf<ContainerStorageSnapshot?>(null) }
     var showSavePrompt by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = activeConfigPlugin != null) {
+        activeConfigPlugin = null
+    }
+
+    BackHandler(enabled = activeConfigPlugin == null && draft != initialItem) {
+        showSavePrompt = true
+    }
 
     val nameSheet = rememberOchaSheetState()
     val coverSheet = rememberOchaSheetState()
@@ -133,6 +148,151 @@ fun ContainerSettingsScreen(
         draft = draft.copy(profile = transform(draft.profile))
     }
 
+    val curEngine = store.engineFor(draft.id)
+
+    fun containerControlsFor(plugin: OchaPlugin): List<NativeBridge.PluginControl> {
+        val schema = store.pluginSchema(plugin.id)
+        return if (plugin.containerConfigIds.isNotEmpty()) {
+            schema.filter { it.id in plugin.containerConfigIds }
+        } else {
+            schema
+        }
+    }
+
+    AnimatedContent(
+        targetState = activeConfigPlugin,
+        transitionSpec = {
+            if (targetState != null) {
+                (slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { it / 3 } + fadeIn(tween(180))) togetherWith
+                    (slideOutHorizontally(tween(240, easing = FastOutSlowInEasing)) { -it / 6 } + fadeOut(tween(150)))
+            } else {
+                (slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { -it / 6 } + fadeIn(tween(180))) togetherWith
+                    (slideOutHorizontally(tween(240, easing = FastOutSlowInEasing)) { it / 3 } + fadeOut(tween(150)))
+            }
+        },
+        label = "containerExtensionDetail",
+    ) { configPlugin ->
+    if (configPlugin != null) {
+        val controls = containerControlsFor(configPlugin)
+        val saved = draft.profile.pluginConfig[configPlugin.id]
+            ?.mapNotNull { (k, v) -> k.toIntOrNull()?.let { it to v } }
+            ?.toMap()
+            .orEmpty()
+        val ctrlIds = controls.map { it.id }.toSet()
+        val hasOverride = saved.keys.any { it in ctrlIds }
+        val globalFallback = store.globalPluginConfig(configPlugin.id)
+        val kindLabel = if (configPlugin.kind == PluginKind.ENGINES) {
+            classifyEngine(configPlugin).label
+        } else {
+            configPlugin.kind.label
+        }
+
+        OchaCompactTitleScaffold(
+            title = configPlugin.label,
+            navigationIcon = { OchaBackButton(onClick = { activeConfigPlugin = null }) },
+            actions = {
+                if (isDirty) {
+                    OchaBarButton(
+                        text = "保存",
+                        onClick = {
+                            store.updateContainer(draft)
+                            toast.show("已保存")
+                            activeConfigPlugin = null
+                            onBack()
+                        },
+                    )
+                }
+            },
+            contentSpacing = 20.dp,
+        ) {
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    val badgeShape = OchaRoundedRectangle(14.dp)
+                    val accent = if (configPlugin.kind == PluginKind.ENGINES) cs.primary else cs.green
+                    Box(
+                        Modifier
+                            .size(44.dp)
+                            .clip(badgeShape)
+                            .background(accent.copy(alpha = if (cs.isDark) 0.22f else 0.12f), badgeShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        OchaIcon(
+                            if (configPlugin.kind == PluginKind.ENGINES) "cpu" else "blocks",
+                            tint = accent,
+                            size = 20.dp,
+                        )
+                    }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        OchaText(
+                            configPlugin.label,
+                            style = OchaTheme.textStyles.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = cs.onSurface,
+                        )
+                        OchaText(
+                            "$kindLabel  v${configPlugin.version}",
+                            style = OchaTheme.textStyles.footnote,
+                            color = cs.onSurfaceVariant,
+                        )
+                    }
+                }
+                if (configPlugin.description.isNotBlank()) {
+                    OchaText(
+                        configPlugin.description,
+                        style = OchaTheme.textStyles.subhead,
+                        color = cs.onSurfaceVariant,
+                    )
+                }
+            }
+
+            if (controls.isEmpty()) {
+                OchaListSection(header = "容器配置") {
+                    OchaListRow(title = "无可调配置项", enabled = false)
+                }
+            } else {
+                OchaListSection(header = "容器配置") {
+                    PluginConfigControlRows(
+                        controls = controls,
+                        values = saved,
+                        fallbackValues = globalFallback,
+                        onChange = { ctrlId, value ->
+                            updateProfile { p ->
+                                val next = p.pluginConfig.toMutableMap()
+                                val inner = (next[configPlugin.id] ?: emptyMap()).toMutableMap()
+                                inner[ctrlId.toString()] = value
+                                next[configPlugin.id] = inner
+                                p.copy(pluginConfig = next)
+                            }
+                        },
+                    )
+                }
+                if (hasOverride) {
+                    OchaListSection {
+                        OchaListButton(
+                            text = "恢复全局默认",
+                            centered = true,
+                            onClick = {
+                                updateProfile { p ->
+                                    val cur = p.pluginConfig[configPlugin.id].orEmpty()
+                                    val remaining = cur.filterKeys { k -> (k.toIntOrNull() ?: -1) !in ctrlIds }
+                                    val next = p.pluginConfig.toMutableMap()
+                                    if (remaining.isEmpty()) next.remove(configPlugin.id) else next[configPlugin.id] = remaining
+                                    p.copy(pluginConfig = next)
+                                }
+                                toast.show("已恢复全局默认")
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    } else {
     OchaCompactTitleScaffold(
         title = "容器设置",
         navigationIcon = {
@@ -210,7 +370,7 @@ fun ContainerSettingsScreen(
         OchaSegmentedControl(
             selectedIndex = tabIndex,
             onSelect = { tabIndex = it },
-            items = listOf("基础", "画面", "操控", "引擎"),
+            items = listOf("基础", "画面", "操控", "扩展"),
             modifier = Modifier.fillMaxWidth(),
         )
 
@@ -521,7 +681,7 @@ fun ContainerSettingsScreen(
                     }
 
                     else -> {
-                        val curEngine = store.engineFor(draft.id)
+                        val engControls = curEngine?.let { containerControlsFor(it) }.orEmpty()
                         OchaListSection(header = "运行引擎") {
                             OchaListRow(
                                 title = curEngine?.label ?: "未选择",
@@ -530,129 +690,44 @@ fun ContainerSettingsScreen(
                                 chevron = true,
                                 onClick = { engineSheet.show() },
                             )
-                        }
-
-                        if (curEngine != null) {
-                            val engSchema = store.pluginSchema(curEngine.id)
-                            val engControls = if (curEngine.containerConfigIds.isNotEmpty()) {
-                                engSchema.filter { it.id in curEngine.containerConfigIds }
-                            } else {
-                                engSchema
-                            }
-                            val engSaved = draft.profile.pluginConfig[curEngine.id]
-                                ?.mapNotNull { (k, v) -> k.toIntOrNull()?.let { it to v } }
-                                ?.toMap()
-                                .orEmpty()
-                            val engGlobal = store.globalPluginConfig(curEngine.id)
-
-                            if (engControls.isNotEmpty()) {
-                                OchaListSection(header = "${curEngine.label} 配置") {
-                                    PluginConfigControlRows(
-                                        controls = engControls,
-                                        values = engSaved,
-                                        fallbackValues = engGlobal,
-                                        onChange = { ctrlId, value ->
-                                            updateProfile { p ->
-                                                val next = p.pluginConfig.toMutableMap()
-                                                val inner = (next[curEngine.id] ?: emptyMap()).toMutableMap()
-                                                inner[ctrlId.toString()] = value
-                                                next[curEngine.id] = inner
-                                                p.copy(pluginConfig = next)
-                                            }
-                                        },
-                                    )
-                                    if (engSaved.isNotEmpty()) {
-                                        OchaListDivider()
-                                        OchaListButton(
-                                            text = "恢复全局默认",
-                                            centered = true,
-                                            onClick = {
-                                                updateProfile { p ->
-                                                    p.copy(pluginConfig = p.pluginConfig - curEngine.id)
-                                                }
-                                            },
-                                        )
-                                    }
-                                }
-                            } else if (curEngine.containerConfigIds.isNotEmpty() || engSaved.isNotEmpty()) {
-                                OchaListSection(header = "${curEngine.label} 配置") {
-                                    OchaListRow(
-                                        title = "独立配置",
-                                        subtitle = "运行容器后自动载入可调项",
-                                        value = "${maxOf(curEngine.containerConfigIds.size, engSaved.size)} 项",
-                                    )
-                                    if (engSaved.isNotEmpty()) {
-                                        OchaListDivider()
-                                        OchaListButton(
-                                            text = "恢复全局默认",
-                                            centered = true,
-                                            onClick = {
-                                                updateProfile { p ->
-                                                    p.copy(pluginConfig = p.pluginConfig - curEngine.id)
-                                                }
-                                            },
-                                        )
-                                    }
-                                }
+                            if (curEngine != null && engControls.isNotEmpty()) {
+                                OchaListDivider(startIndent = 50.dp)
+                                OchaListRow(
+                                    title = "引擎配置",
+                                    leading = { OchaGlyph("sliders-horizontal") },
+                                    chevron = true,
+                                    onClick = { activeConfigPlugin = curEngine },
+                                )
                             }
                         }
 
                         val featurePlugins = store.available.filter { it.kind == PluginKind.PLUGINS }
-                        OchaListSection(header = "扩展插件") {
+                        OchaListSection(header = "功能插件") {
                             if (featurePlugins.isEmpty()) {
-                                OchaListRow(title = "暂无扩展插件", enabled = false)
+                                OchaListRow(title = "暂无功能插件", enabled = false)
                             } else {
                                 featurePlugins.forEachIndexed { idx, p ->
                                     if (idx > 0) OchaListDivider()
                                     val on = store.pluginEnabled(p.id, draft.id)
+                                    val pControls = containerControlsFor(p)
+                                    val canConfig = on && pControls.isNotEmpty()
                                     OchaListRow(
                                         title = p.label,
                                         subtitle = "v${p.version}",
+                                        onClick = if (canConfig) ({ activeConfigPlugin = p }) else null,
                                         trailing = {
-                                            OchaSwitch(on, { store.setPluginEnabled(p.id, draft.id, it) })
-                                        },
-                                    )
-                                }
-                            }
-                        }
-
-                        for (p in featurePlugins) {
-                            if (!store.pluginEnabled(p.id, draft.id)) continue
-                            val pSchema = store.pluginSchema(p.id)
-                            val pControls = if (p.containerConfigIds.isNotEmpty()) {
-                                pSchema.filter { it.id in p.containerConfigIds }
-                            } else {
-                                pSchema
-                            }
-                            if (pControls.isEmpty()) continue
-                            val pSaved = draft.profile.pluginConfig[p.id]
-                                ?.mapNotNull { (k, v) -> k.toIntOrNull()?.let { it to v } }
-                                ?.toMap()
-                                .orEmpty()
-                            val pGlobal = store.globalPluginConfig(p.id)
-                            OchaListSection(header = "${p.label} 配置") {
-                                PluginConfigControlRows(
-                                    controls = pControls,
-                                    values = pSaved,
-                                    fallbackValues = pGlobal,
-                                    onChange = { ctrlId, value ->
-                                        updateProfile { prof ->
-                                            val next = prof.pluginConfig.toMutableMap()
-                                            val inner = (next[p.id] ?: emptyMap()).toMutableMap()
-                                            inner[ctrlId.toString()] = value
-                                            next[p.id] = inner
-                                            prof.copy(pluginConfig = next)
-                                        }
-                                    },
-                                )
-                                if (pSaved.isNotEmpty()) {
-                                    OchaListDivider()
-                                    OchaListButton(
-                                        text = "恢复全局默认",
-                                        centered = true,
-                                        onClick = {
-                                            updateProfile { prof ->
-                                                prof.copy(pluginConfig = prof.pluginConfig - p.id)
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            ) {
+                                                OchaSwitch(on, { store.setPluginEnabled(p.id, draft.id, it) })
+                                                if (canConfig) {
+                                                    OchaIcon(
+                                                        "chevron-right",
+                                                        tint = cs.onSurfaceVariant.copy(alpha = 0.45f),
+                                                        size = 16.dp,
+                                                    )
+                                                }
                                             }
                                         },
                                     )
@@ -663,6 +738,8 @@ fun ContainerSettingsScreen(
                 }
             }
         }
+    }
+    }
     }
 
     OchaSheet(state = nameSheet) {

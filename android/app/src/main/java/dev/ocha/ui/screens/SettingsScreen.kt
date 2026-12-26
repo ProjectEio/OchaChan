@@ -34,6 +34,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import dev.ocha.NativeBridge
 import dev.ocha.R
 import dev.ocha.core.AppInfo
 import dev.ocha.core.OchaBackgroundType
@@ -206,6 +207,60 @@ fun SettingsScreen(
                     )
                 },
             )
+        }
+
+        // Dynamic plugin-declared global defaults (from installed plugins' ui_global + ui_schema / ocha_ui)
+        val sharedGlobalConfigs = remember(store.available, store.pluginRevision) {
+            data class Key(
+                val id: Int,
+                val kind: NativeBridge.ControlKind,
+                val label: String,
+                val min: Int,
+                val max: Int,
+                val step: Int,
+                val options: List<String>,
+                val slot: String,
+            )
+            val grouped = LinkedHashMap<Key, Pair<NativeBridge.PluginControl, MutableList<Pair<String, String>>>>()
+            for (plugin in store.available) {
+                if (plugin.globalConfigIds.isEmpty()) continue
+                val schema = store.pluginSchema(plugin.id).filter { it.id in plugin.globalConfigIds }
+                for (ctrl in schema) {
+                    val key = Key(ctrl.id, ctrl.kind, ctrl.label, ctrl.min, ctrl.max, ctrl.step, ctrl.options, ctrl.slot)
+                    val entry = grouped.getOrPut(key) { ctrl to mutableListOf() }
+                    entry.second.add(plugin.id to plugin.label)
+                }
+            }
+            grouped.values.map { (ctrl, owners) ->
+                val displayCtrl = if (owners.size == 1) ctrl.copy(label = "${owners.first().second} ${ctrl.label}") else ctrl
+                displayCtrl to owners.map { it.first }
+            }
+        }
+
+        if (sharedGlobalConfigs.isNotEmpty()) {
+            OchaListSection(header = "扩展默认") {
+                val resolvedControls = sharedGlobalConfigs.mapIndexed { idx, (ctrl, _) ->
+                    // Use synthetic sequential key if two different plugins reuse an ID with different schemas
+                    ctrl.copy(id = idx + 1)
+                }
+                val resolvedValues = buildMap {
+                    sharedGlobalConfigs.forEachIndexed { idx, (ctrl, pluginIds) ->
+                        val votes = pluginIds.map { pid ->
+                            store.globalPluginConfig(pid)[ctrl.id] ?: ctrl.value
+                        }
+                        val majority = votes.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key ?: ctrl.value
+                        put(idx + 1, majority)
+                    }
+                }
+                PluginConfigControlRows(
+                    controls = resolvedControls,
+                    values = resolvedValues,
+                    onChange = { syntheticId, nextVal ->
+                        val (ctrl, pluginIds) = sharedGlobalConfigs.getOrNull(syntheticId - 1) ?: return@PluginConfigControlRows
+                        store.setGlobalPluginConfigBatch(pluginIds, ctrl.id, nextVal)
+                    },
+                )
+            }
         }
 
         OchaListSection(header = "通用") {

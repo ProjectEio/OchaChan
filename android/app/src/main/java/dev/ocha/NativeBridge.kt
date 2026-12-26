@@ -200,6 +200,7 @@ object NativeBridge {
         val max: Int = 1,
         val step: Int = 1,
         val options: List<String> = emptyList(),
+        val slot: String = "engine",
     ) {
         val buttonId: String get() = "button:$plugin:$id"
     }

@@ -2,6 +2,7 @@
 #include "detection.hpp"
 #include "elf_loader.hpp"
 #include "frame_buffer.hpp"
+#include "json.hpp"
 #include "tlv.hpp"
 #include <ocha.h>
 #include <algorithm>
@@ -178,6 +179,15 @@ struct Module {
     vector<pair<string, string>> formats;
 
     vector<detection::Detector> detectors;
+    struct RegisteredConfig {
+        unsigned scope = 0;
+        int slot = OCHA_UI_SLOT_ENGINE;
+        int kind = 0, id = 0, value = 0, min = 0, max = 0, step = 1;
+        string label;
+        vector<string> options;
+    };
+    vector<RegisteredConfig> configs;
+
     static int addDetector(void *context, const OchaDetector *rule) {
         auto &m = *static_cast<Module *>(context);
         if (!ocha_valid_detector(rule) || m.detectors.size() >= OCHA_MAX_FORMATS) return -1;
@@ -190,8 +200,80 @@ struct Module {
         return 0;
     }
 
+    static int addConfig(void *context, unsigned scope, int slot, const OchaControl *item) {
+        auto &m = *static_cast<Module *>(context);
+        if (!item || m.configs.size() >= OCHA_MAX_CONTROLS) return -1;
+        if ((scope & (OCHA_UI_SCOPE_GLOBAL | OCHA_UI_SCOPE_CONTAINER)) == 0) return -1;
+        if (item->id <= 0 || !item->label || !*item->label || strlen(item->label) > 1024) return -1;
+        if (any_of(m.configs.begin(), m.configs.end(),
+                   [id = item->id](const auto &c) { return c.id == id; }))
+            return -1;
+        RegisteredConfig cfg{};
+        cfg.scope = scope & (OCHA_UI_SCOPE_GLOBAL | OCHA_UI_SCOPE_CONTAINER);
+        cfg.slot = slot;
+        cfg.kind = item->kind;
+        cfg.id = item->id;
+        cfg.value = item->value;
+        cfg.min = item->min;
+        cfg.max = item->max;
+        cfg.step = item->step;
+        cfg.label = item->label;
+        switch (item->kind) {
+        case OCHA_TOGGLE:
+            if (item->count || item->min != 0 || item->max != 1 || item->step != 1) return -1;
+            if (item->value < 0 || item->value > 1) return -1;
+            break;
+        case OCHA_SLIDER:
+            if (item->count || item->min >= item->max || item->step <= 0) return -1;
+            if (item->value < item->min || item->value > item->max) return -1;
+            break;
+        case OCHA_SELECT:
+            if (!item->options || !item->count || item->count > OCHA_MAX_CONTROLS ||
+                item->min != 0 || item->max != int(item->count) - 1 || item->step != 1)
+                return -1;
+            if (item->value < 0 || item->value >= int(item->count)) return -1;
+            cfg.options.reserve(item->count);
+            for (unsigned i = 0; i < item->count; ++i) {
+                if (!item->options[i] || strlen(item->options[i]) > 512) return -1;
+                cfg.options.emplace_back(item->options[i]);
+            }
+            break;
+        default:
+            return -1;
+        }
+        m.configs.push_back(std::move(cfg));
+        return 0;
+    }
+
     string catalogRow() const {
-        return string(kind()) + "s\t" + id + "\t" + name + "\t" + description + "\t" + version + "\t" + clean(soPath);
+        string row = string(kind()) + "s\t" + id + "\t" + name + "\t" + description + "\t" + version + "\t" + clean(soPath);
+        if (!configs.empty()) {
+            row += "\t[";
+            for (size_t i = 0; i < configs.size(); ++i) {
+                if (i) row += ',';
+                const auto &c = configs[i];
+                row += "{\"id\":" + to_string(c.id) +
+                       ",\"scope\":" + to_string(c.scope) +
+                       ",\"slot\":" + to_string(c.slot) +
+                       ",\"kind\":" + to_string(c.kind) +
+                       ",\"label\":" + quoteJson(c.label) +
+                       ",\"value\":" + to_string(c.value) +
+                       ",\"min\":" + to_string(c.min) +
+                       ",\"max\":" + to_string(c.max) +
+                       ",\"step\":" + to_string(c.step);
+                if (!c.options.empty()) {
+                    row += ",\"options\":[";
+                    for (size_t j = 0; j < c.options.size(); ++j) {
+                        if (j) row += ',';
+                        row += quoteJson(c.options[j]);
+                    }
+                    row += ']';
+                }
+                row += '}';
+            }
+            row += ']';
+        }
+        return row;
     }
 
     Fields readManifest(const string &path) {
@@ -212,7 +294,7 @@ struct Module {
         binary.load(soPath);
         auto init = binary.symbolAs<OchaModuleInit>("ocha_module_register");
         require(init != nullptr, soPath + " 缺少插件注册入口 ocha_module_register");
-        const OchaModuleEnv env{OCHA_ABI, sizeof(OchaModuleEnv), this, addDetector};
+        const OchaModuleEnv env{OCHA_ABI, sizeof(OchaModuleEnv), this, addDetector, addConfig};
         if (init(&env, &api) != 0) throw runtime_error(soPath + " 注册失败");
         require(ocha_valid_exports(&api) && api.id,
                 "插件 ABI 版本不匹配 (需要 v" + to_string(OCHA_ABI) + ") " + soPath);

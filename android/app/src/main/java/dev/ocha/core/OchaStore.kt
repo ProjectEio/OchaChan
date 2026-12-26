@@ -99,7 +99,8 @@ class OchaStore(val context: Context) {
 
     var version by mutableIntStateOf(0)
         private set
-    private var pluginRevision by mutableIntStateOf(0)
+    var pluginRevision by mutableIntStateOf(0)
+        private set
 
     private var pendingSave = false
     private val pluginScopes = mutableMapOf<String, PluginScope>()
@@ -679,7 +680,17 @@ class OchaStore(val context: Context) {
     fun pluginSchema(pluginId: String): List<NativeBridge.PluginControl> {
         @Suppress("UNUSED_EXPRESSION")
         pluginRevision
-        return pluginSchemas[pluginId] ?: emptyList()
+        val declared = available.firstOrNull { it.id == pluginId }?.declaredControls.orEmpty()
+        val runtime = pluginSchemas[pluginId].orEmpty()
+        if (declared.isEmpty()) return runtime
+        if (runtime.isEmpty()) return declared
+        val merged = LinkedHashMap<Int, NativeBridge.PluginControl>()
+        for (c in declared) merged[c.id] = c
+        for (c in runtime) {
+            val prev = merged[c.id]
+            merged[c.id] = if (prev != null) c.copy(slot = prev.slot) else c
+        }
+        return merged.values.toList()
     }
 
     fun recordPluginSchema(pluginId: String, items: List<NativeBridge.PluginControl>) {
@@ -721,6 +732,23 @@ class OchaStore(val context: Context) {
         map[id] = value
         pluginRevision++
         save(bumpVersion = false)
+    }
+
+    fun setGlobalPluginConfigBatch(pluginIds: Collection<String>, id: Int, value: Int) {
+        if (id <= 0 || pluginIds.isEmpty()) return
+        var changed = false
+        for (pid in pluginIds) {
+            if (!validPluginId(pid)) continue
+            val map = globalPluginConfig.getOrPut(pid) { mutableMapOf() }
+            if (map[id] != value) {
+                map[id] = value
+                changed = true
+            }
+        }
+        if (changed) {
+            pluginRevision++
+            save(bumpVersion = false)
+        }
     }
 
     fun clearGlobalPluginConfig(pluginId: String) {

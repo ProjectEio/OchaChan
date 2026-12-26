@@ -206,6 +206,7 @@ fun RuntimeScreen(
     var fullscreen by remember { mutableStateOf(true) }
     var controlsHidden by remember { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
+    var isModal by remember { mutableStateOf(false) }
     var layoutEditing by remember { mutableStateOf(false) }
     var showConfirmExit by remember { mutableStateOf(false) }
     var exiting by remember { mutableStateOf(false) }
@@ -231,12 +232,18 @@ fun RuntimeScreen(
     val activeEngine = store.engineFor(container.id)
     val engineFillCtrl = panel?.items?.firstOrNull { it.id == ENGINE_FILL_MODE_CONTROL_ID }
     val engineControlsFill = engineFillCtrl != null ||
-        (activeEngine != null && ENGINE_FILL_MODE_CONTROL_ID in activeEngine.globalConfigIds)
-    val engineFillStretch = engineControlsFill && (engineFillCtrl?.value == 2)
+        (activeEngine != null && (ENGINE_FILL_MODE_CONTROL_ID in activeEngine.globalConfigIds ||
+            ENGINE_FILL_MODE_CONTROL_ID in activeEngine.containerConfigIds))
+    val savedFillMode = activeEngine?.let { eng ->
+        profile.pluginConfig[eng.id]?.get(ENGINE_FILL_MODE_CONTROL_ID.toString())
+            ?: store.globalPluginConfig(eng.id)[ENGINE_FILL_MODE_CONTROL_ID]
+    }
+    val engineFillStretch = engineControlsFill && ((engineFillCtrl?.value ?: savedFillMode) == 2)
 
     val latestSessionId by rememberUpdatedState(sessionId)
     val latestEventMask by rememberUpdatedState(eventMask)
     val latestPointerMode by rememberUpdatedState(activePointer)
+    val latestPointerSpeed by rememberUpdatedState(profile.pointerSpeed)
     val latestMenuOpen by rememberUpdatedState(menuOpen)
     val latestLayoutEditing by rememberUpdatedState(layoutEditing)
     val latestEngineControlsFill by rememberUpdatedState(engineControlsFill)
@@ -477,6 +484,48 @@ fun RuntimeScreen(
 
                 var lastTexts: List<NativeBridge.FrameText> = emptyList()
                 var lastPanel: NativeBridge.PluginPanel? = null
+                val replayedConfigs = mutableSetOf<Pair<String, Int>>()
+
+                fun syncPanelAndReplay(id: Long, p: NativeBridge.PluginPanel): NativeBridge.PluginPanel {
+                    store.recordPluginSchema(p.plugin, p.items)
+                    val meta = store.available.firstOrNull { it.id == p.plugin }
+                    val globalIds = meta?.globalConfigIds.orEmpty()
+                    val containerIds = meta?.containerConfigIds.orEmpty()
+                    val globalCfg = store.globalPluginConfig(p.plugin)
+                    val perContainer = profile.pluginConfig[p.plugin].orEmpty()
+                    val updatedItems = p.items.map { ctrl ->
+                        if (ctrl.kind == NativeBridge.ControlKind.BUTTON ||
+                            !replayedConfigs.add(p.plugin to ctrl.id)
+                        ) {
+                            ctrl
+                        } else {
+                            val saved = if (ctrl.id in globalIds && ctrl.id !in containerIds) {
+                                globalCfg[ctrl.id]
+                            } else {
+                                perContainer[ctrl.id.toString()] ?: globalCfg[ctrl.id]
+                            }
+                            if (saved != null && saved != ctrl.value) {
+                                NativeBridge.nativeSubmit(
+                                    id,
+                                    NativeBridge.Event.CONFIG,
+                                    0,
+                                    NativeBridge.Device.POINTER,
+                                    ctrl.id,
+                                    saved,
+                                    p.revision,
+                                    null,
+                                    0f,
+                                    0f,
+                                    NativeBridge.REQ_POST,
+                                )
+                                ctrl.copy(value = saved)
+                            } else {
+                                ctrl
+                            }
+                        }
+                    }
+                    return p.copy(items = updatedItems)
+                }
 
                 val cb = object : NativeBridge.SessionCallback {
                     override fun onEvent(id: Long, delivery: Int, flags: Int, events: Int, data: ByteArray?) {
@@ -488,55 +537,20 @@ fun RuntimeScreen(
                                 when (delivery) {
                                     NativeBridge.DELIVERY_OPENED -> {
                                         eventMask = NativeBridge.Event.dispatchMask(events)
+                                        isModal = (flags and NativeBridge.FLAG_MODAL) != 0
                                         texts = lastTexts
                                         ready = true
-                                        lastPanel?.let { p ->
-                                            store.recordPluginSchema(p.plugin, p.items)
-                                            val meta = store.available.firstOrNull { it.id == p.plugin }
-                                            val globalIds = meta?.globalConfigIds.orEmpty()
-                                            val containerIds = meta?.containerConfigIds.orEmpty()
-                                            val globalCfg = store.globalPluginConfig(p.plugin)
-                                            val perContainer = profile.pluginConfig[p.plugin].orEmpty()
-                                            val updatedItems = p.items.map { ctrl ->
-                                                if (ctrl.kind == NativeBridge.ControlKind.BUTTON) {
-                                                    ctrl
-                                                } else {
-                                                    val saved = if (ctrl.id in globalIds && ctrl.id !in containerIds) {
-                                                        globalCfg[ctrl.id]
-                                                    } else {
-                                                        perContainer[ctrl.id.toString()] ?: globalCfg[ctrl.id]
-                                                    }
-                                                    if (saved != null && saved != ctrl.value) {
-                                                        NativeBridge.nativeSubmit(
-                                                            id,
-                                                            NativeBridge.Event.CONFIG,
-                                                            0,
-                                                            NativeBridge.Device.POINTER,
-                                                            ctrl.id,
-                                                            saved,
-                                                            p.revision,
-                                                            null,
-                                                            0f,
-                                                            0f,
-                                                            NativeBridge.REQ_POST,
-                                                        )
-                                                        ctrl.copy(value = saved)
-                                                    } else {
-                                                        ctrl
-                                                    }
-                                                }
-                                            }
-                                            lastPanel = p.copy(items = updatedItems)
-                                        }
+                                        lastPanel?.let { p -> lastPanel = syncPanelAndReplay(id, p) }
                                         panel = lastPanel
                                         if (events and (NativeBridge.Event.bit(NativeBridge.Event.FRAME) or NativeBridge.Event.bit(NativeBridge.Event.TIMER)) != 0) {
                                             NativeBridge.nativeSubmit(id, NativeBridge.Event.START_CLOCK, 0, 0, 0, 0, 0, null, 0f, 0f, NativeBridge.REQ_POST)
                                         }
                                     }
                                     NativeBridge.DELIVERY_UPDATE -> {
+                                        isModal = (flags and NativeBridge.FLAG_MODAL) != 0
                                         if (frame.texts != null) texts = lastTexts
                                         if (frame.panel != null) {
-                                            lastPanel?.let { p -> store.recordPluginSchema(p.plugin, p.items) }
+                                            lastPanel?.let { p -> lastPanel = syncPanelAndReplay(id, p) }
                                             panel = lastPanel
                                         }
                                     }
@@ -618,6 +632,21 @@ fun RuntimeScreen(
             }
             showConfirmExit -> showConfirmExit = false
             menuOpen -> menuOpen = false
+            isModal && sessionId > 0L -> {
+                NativeBridge.nativeSubmit(
+                    sessionId,
+                    NativeBridge.Event.BACK,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    null,
+                    0f,
+                    0f,
+                    NativeBridge.REQ_POST,
+                )
+            }
             else -> menuOpen = true
         }
     }
@@ -679,7 +708,7 @@ fun RuntimeScreen(
                                     moved = true
                                 }
                                 val speed = hypot(delta.x, delta.y)
-                                val gain = (1.18f + (speed / 42f).coerceIn(0f, 0.72f))
+                                val gain = (1.18f + (speed / 42f).coerceIn(0f, 0.72f)) * latestPointerSpeed.coerceIn(0.4f, 3.0f)
                                 val baseSpan = min(size.width.toFloat(), size.height.toFloat()).coerceAtLeast(1f)
                                 cursorX = (cursorX + (delta.x / (baseSpan * LOGICAL_ASPECT)) * gain).coerceIn(0f, 1f)
                                 cursorY = (cursorY + (delta.y / baseSpan) * gain).coerceIn(0f, 1f)
@@ -929,6 +958,12 @@ fun RuntimeScreen(
                             if (t.text.isEmpty() || t.size <= 0f) continue
                             textPaint.color = t.color
                             textPaint.textSize = t.size
+                            val alpha = (t.color ushr 24) and 0xFF
+                            val luma = (((t.color ushr 16) and 0xFF) * 299 +
+                                ((t.color ushr 8) and 0xFF) * 587 +
+                                (t.color and 0xFF) * 114) / 1000
+                            val shadowAlpha = if (luma > 128) (alpha * 128 / 255) else (alpha * 56 / 255)
+                            textPaint.setShadowLayer(1.4f, 1.0f, 1.2f, shadowAlpha shl 24)
                             val boxW = (if (t.width > 1f) t.width else (LOGICAL_WIDTH - t.x)).roundToInt().coerceAtLeast(1)
                             val alignment = if (t.centered) Layout.Alignment.ALIGN_CENTER else Layout.Alignment.ALIGN_NORMAL
                             val layout = StaticLayout.Builder
@@ -1217,6 +1252,11 @@ fun RuntimeScreen(
                 )
             }
 
+            val initConfigIds = remember(panel?.plugin, store.available) {
+                val pid = panel?.plugin ?: return@remember emptySet()
+                store.available.firstOrNull { it.id == pid }?.declaredControls?.map { it.id }?.toSet().orEmpty()
+            }
+
             RuntimeHudDock(
                 visible = menuOpen && !layoutEditing,
                 isLandscape = isLandscape,
@@ -1225,6 +1265,7 @@ fun RuntimeScreen(
                 hasButtons = hasOverlayControls || (pluginButtons.isNotEmpty() && pluginButtonsVisible),
                 buttonsShown = anyOnScreenButtons,
                 panel = panel,
+                initConfigIds = initConfigIds,
                 confirmingExit = showConfirmExit,
                 onDismiss = {
                     showConfirmExit = false
@@ -1357,6 +1398,7 @@ private fun RuntimeHudDock(
     hasButtons: Boolean,
     buttonsShown: Boolean,
     panel: NativeBridge.PluginPanel?,
+    initConfigIds: Set<Int>,
     confirmingExit: Boolean,
     onDismiss: () -> Unit,
     onSelectPointer: (SurfaceMode) -> Unit,
@@ -1371,7 +1413,10 @@ private fun RuntimeHudDock(
     val cs = OchaTheme.colorScheme
     val glassOn = OchaTheme.glass.glassEnabled
     var panelTrayOpen by remember { mutableStateOf(false) }
-    val hasDynamicUi = panel?.items?.isNotEmpty() == true
+    val inGameItems = remember(panel, initConfigIds) {
+        panel?.items?.filter { it.kind == NativeBridge.ControlKind.BUTTON || it.id !in initConfigIds }.orEmpty()
+    }
+    val hasDynamicUi = inGameItems.isNotEmpty()
 
     LaunchedEffect(visible) {
         if (!visible) panelTrayOpen = false
@@ -1544,8 +1589,8 @@ private fun RuntimeHudDock(
                     exit = shrinkVertically(tween(150)) + fadeOut(tween(100)),
                 ) {
                     val activePanel = panel ?: return@AnimatedVisibility
-                    val buttons = activePanel.items.filter { it.kind == NativeBridge.ControlKind.BUTTON }
-                    val configs = activePanel.items.filter { it.kind != NativeBridge.ControlKind.BUTTON }
+                    val buttons = inGameItems.filter { it.kind == NativeBridge.ControlKind.BUTTON }
+                    val configs = inGameItems.filter { it.kind != NativeBridge.ControlKind.BUTTON }
                     val trayShape = OchaRoundedRectangle(24.dp)
                     val trayMod = if (glassOn) {
                         Modifier.drawBackdrop(

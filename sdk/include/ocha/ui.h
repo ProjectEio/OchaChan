@@ -27,6 +27,16 @@ static inline int ocha_ui(ocha_session s, const OchaControl *items, unsigned cou
     return s->ui(s->context, items, count);
 }
 
+/* Register a static config control during OchaModuleInit (global / container UI). */
+static inline int ocha_register_config(ocha_module_env env, unsigned scope, int slot,
+                                       OchaControl item) {
+    if (!env || env->abi != OCHA_ABI ||
+        env->size < offsetof(OchaModuleEnv, add_config) + sizeof(env->add_config) ||
+        !env->add_config)
+        return 0;
+    return env->add_config(env->context, scope, slot, &item);
+}
+
 #ifdef __cplusplus
 #include <initializer_list>
 inline int ocha_ui(ocha_session s, std::initializer_list<OchaControl> items) {

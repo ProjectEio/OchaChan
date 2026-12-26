@@ -138,8 +138,8 @@ class Storage(
                     val parent = File(plugin.path).parentFile ?: return@map plugin
                     val m = PluginManifest.read(parent)
                     plugin.copy(
-                        globalConfigIds = m.globalConfigIds,
-                        containerConfigIds = m.containerConfigIds,
+                        globalConfigIds = plugin.globalConfigIds + m.globalConfigIds,
+                        containerConfigIds = plugin.containerConfigIds + m.containerConfigIds,
                     )
                 } catch (_: Exception) {
                     plugin
