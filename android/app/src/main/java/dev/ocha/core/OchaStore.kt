@@ -267,17 +267,20 @@ class OchaStore(val context: Context) {
         runCatching { storage.cleanupTempDirs() }
             .onFailure { android.util.Log.w("Ocha", "cleanupTempDirs failed", it) }
         updates.restore()
+        runCatching { installBuiltinPluginsIfNeeded(reload = false) }
+            .onFailure { android.util.Log.w("Ocha", "installBuiltinPluginsIfNeeded failed", it) }
         val loaded = runCatching { storage.catalog() }
             .onFailure { android.util.Log.e("Ocha", "catalog load failed at startup", it) }
             .getOrDefault(emptyList())
         android.util.Log.i("Ocha", "startup loaded ${loaded.size} plugins from ${baseDir.absolutePath}")
         withContext(Dispatchers.Main) {
             available = loaded
+            pluginRevision++
             version++
         }
     }
 
-    suspend fun installBuiltinPluginsIfNeeded(): Int = withContext(Dispatchers.IO) {
+    suspend fun installBuiltinPluginsIfNeeded(reload: Boolean = true): Int = withContext(Dispatchers.IO) {
         val hasPlugins = File(storage.pluginsDir, "active.txt").isFile
         val digest = try {
             val md = java.security.MessageDigest.getInstance("SHA-256")
@@ -309,7 +312,7 @@ class OchaStore(val context: Context) {
                 .putBoolean(KEY_BUILTIN, true)
                 .putString(KEY_BUILTIN_DIGEST, digest)
                 .apply()
-            if (count > 0 || !hasPlugins) reloadPlugins()
+            if (reload && (count > 0 || !hasPlugins)) reloadPlugins()
             count
         } finally {
             temp.delete()
@@ -320,6 +323,7 @@ class OchaStore(val context: Context) {
         val loaded = runCatching { storage.catalog() }.getOrDefault(available)
         withContext(Dispatchers.Main) {
             available = loaded
+            pluginRevision++
             version++
         }
     }

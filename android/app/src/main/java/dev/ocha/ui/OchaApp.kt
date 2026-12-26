@@ -137,9 +137,6 @@ fun OchaApp(
     LaunchedEffect(Unit) {
         store.startup()
         launch {
-            runCatching { store.installBuiltinPluginsIfNeeded() }
-        }
-        launch {
             runCatching {
                 store.checkUpdates()
                 if (store.updates.available) showUpdateDialog = true
